@@ -165,5 +165,20 @@
     "chase_cam_bss": "0x017FDF40",
     "chase_cam_v211": true,
     "gt5p_allocwatch": false
+  },
+  "BCUS98296": {
+    "description": "US disc, Gran Turismo 6 v01.00 (EMAIN.SELF); bring-up, minimal",
+    "title_id": "BCUS98296",
+    "exe_name": "gt6",
+    "code_end": "0x00F9AC50",
+    "seeds": "config/extra_seeds_bcus98296.json",
+    "setjmp": "0x00B98168",
+    "longjmp": "0x00B9828C",
+    "spu_registry": "src/gen/spu_workloads_bcus98296.c",
+    "boot_from": "bdvd",
+    "hdd_title": false,
+    "spurs_synth_job_done": false,
+    "gcm_ctrl_base": "0x03000000",
+    "gt5p_allocwatch": false
   }
 }

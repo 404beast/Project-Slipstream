@@ -14,7 +14,8 @@ Support only this build until it works. Change this file (and log why in
 | `EMAIN.SELF` (encrypted) | 8,843,160 bytes, SHA-256 `a6e344cc539a1e806e4af5640dc48d62b838a07a16ef3ef15e05d71e60e728a1` | Measured 2026-11-30 |
 | `EBOOT.BIN` (encrypted) | 72,920 bytes, SHA-256 `8987edca962a67cf9f0ccc100aa2b9050f3fd908b16ee3706cc5cc5c17af54cb` | Measured 2026-11-30 |
 | `GT.VOL` | 15,407,310,848 bytes | ISO listing |
-| Decrypted ELF SHA-256 | *not yet recorded* | After decryption |
+| Decrypted `EMAIN.ELF` | 22,371,400 bytes, SHA-256 `fc834ef41709d38081a6aa01e5156a8295200600ae9214b87646da2f44f24f3f` | RPCS3 Decrypt PS3 Binaries, 2026-11-30 |
+| `code_end` | `0xF9AC50` | Last executable section end; see `docs/GT5_vs_GT6.md` |
 
 ## Disc layout
 

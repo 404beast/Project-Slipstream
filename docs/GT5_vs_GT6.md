@@ -24,8 +24,8 @@ All GT6 outputs are in the gitignored `analysis/` folder:
 
 Notes:
 
-- The GT6 ELF is 32-bit-sized code in a PPC64 ELF like the others:
-  ELF64 big-endian, machine `0x15`, OS ABI `0x66` (CellOS LV-2). Eight
+- The GT6 ELF has the same format as GT5's: ELF64 big-endian PowerPC,
+  machine `0x15`, OS ABI `0x66` (CellOS LV-2). Eight
   program headers, 31 sections; text is one `0xF80694`-byte section at
   `0x10230` plus two small ones.
 - GT6 has **less code than GT5 but more functions found** (~8% more). The

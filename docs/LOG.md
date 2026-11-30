@@ -16,6 +16,47 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-11-30 — Minimal `BCUS98296` target in `config/targets.json`
+
+- **Symptom:** scripts that read the target (`find_setjmp.py`,
+  `jumptables.py`, `code_labels.py`, the lifter steps) refused GT6:
+  `unknown target 'BCUS98296'`.
+- **Fix:** added a `BCUS98296` entry with only the keys CMake requires plus
+  the measured ones: `code_end` `0x00F9AC50`, `setjmp` `0x00B98168`,
+  `longjmp` `0x00B9828C`, `exe_name` `gt6`, `title_id`, an empty seed file
+  `config/extra_seeds_bcus98296.json`, and `spu_registry`
+  `src/gen/spu_workloads_bcus98296.c` (**file not created yet**; it is
+  written by `lift_spu_jobs.py`, or the first build uses
+  `-DGT5P_ENABLE_SPU=OFF`). Runtime choices copied from GT5 01.04, not
+  measured for GT6: `boot_from` `bdvd`, `hdd_title` false,
+  `spurs_synth_job_done` false, `gcm_ctrl_base` `0x03000000`.
+- **Left out on purpose:** every GT5 patch address and the WWS job-manager
+  keys (`wws_job_pm_*`, `wws_job_bodies`); not known for GT6 yet.
+  `lift_spu_jobs.py` needs `wws_job_pm_ea`/`_size` before it can run.
+- **Verified:** `scripts/target.py` prints the entry; `find_setjmp.py` runs
+  on its own target with the same pair; `jumptables.py` (dry run) finds 361
+  jump tables / 4,245 targets; `code_labels.py` (dry run) finds 367 code
+  labels; CMake's `string(JSON)` reads every required key (`cmake -P`). A
+  full CMake configure was not run: no compiler installed yet.
+- **Files touched:** `config/targets.json`,
+  `config/extra_seeds_bcus98296.json` (new), `docs/LOG.md`.
+
+## 2026-11-30 — First GT6 executable triage
+
+- **Input:** user decrypted `EMAIN.SELF` with RPCS3; copied to
+  `input/EMAIN.ELF` (ignored by git), `input/target` = `BCUS98296`.
+- **Measured:** code end `0xF9AC50`; 67,322 functions (65,444 below code
+  end, no seeds); 46 import modules / 747 functions, 458 handled by the
+  pinned runtime (lower bound); 4 embedded SPU ELFs; setjmp `0x00B98168`,
+  longjmp `0x00B9828C`. Details and GT5 comparison in `docs/GT5_vs_GT6.md`.
+- **Likely new runtime work:** cellFiber (1/13 handled; GT5 does not import
+  it), missing SPURS entry points, `sys_prx_*` module loading, save data.
+- **Workaround used:** `scripts/find_setjmp.py` refuses unknown targets, so it
+  ran with `GT5P_TARGET=BCUS98114-v104` (only its code end is used, as a scan
+  limit). Needs a `BCUS98296` entry in `config/targets.json` next.
+- **Files touched:** `docs/GT5_vs_GT6.md` (new), `docs/TARGET.md`,
+  `docs/LOG.md`. Outputs in `analysis/` (ignored).
+
 ## 2026-11-30 — Disc image inspected; dev environment started
 
 - **Disc:** `PARAM.SFO` says BCUS98296, version 01.00, system 4.50. The game
