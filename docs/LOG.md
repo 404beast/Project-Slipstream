@@ -26,6 +26,28 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-11-30 — GPURingArray job 0 loads but never runs
+
+- After the `0xA2C` fix, workload 6's lane loads job 0: `[spurs-pm] DMA`
+  of its command list (`0x41494F10`, 0x60 to LS `0xC00`), its **code**
+  (`0x4FFBA000`, 0x2050 bytes to LS `0x9400`, tag 1) and parameters
+  (`0x41494FA0`, 0x30 to LS `0x9280`, tag 8). Then nothing: no
+  `[spurs-job] ENTER` for it. The four image-14 runs in the log are another
+  job (`0x400A6280`, code `0x0139D280`).
+- Snapshot: `wid=6 busy=0 working=0 ready=0 dispatches=1`; the lane last
+  sat at `0x2F60` (lr `0x5BF0`, int 1, 109 steps), in the manager's buffer
+  setup (`GetLogicalBuffer`/`BufferTag` per the runtime's own notes). With
+  ready 0 nothing dispatches workload 6 again, so the job's
+  decrement of `0x41495FD8` never happens.
+- `SPU_DUMP_MISS` (headless rounds, then a windowed boot): no miss, no new
+  capture (still 15). The 0x2050-byte code at `0x4FFBA000` matches none of
+  the captured sizes; it is never branched to, so the miss path never fires.
+- **Next:** follow the lane after the parameter DMA (`SPU_IRQTRACE`, the
+  runtime's PM pc trace) to see why it leaves before running the job:
+  whether it waits for a second stall-notify (the list had one element
+  left at `RESUME`), or for DMA tag 1/8, and why the ready count drops to 0
+  while a job is half-loaded.
+
 ## 2026-11-30 — Job manager's interrupt handler was not lifted for GT6
 
 - **What the type-2 command is (read from the lifted job manager):** the
