@@ -12255,6 +12255,408 @@ index ea160aa4..789557de 100644
  s32 sceNpManagerRegisterCallback(SceNpManagerCallback callback, void* arg);
  s32 sceNpManagerUnregisterCallback(void);
  s32 sceNpManagerGetNpId(SceNpId* npId);
+diff --git a/libs/spurs/cellFiberPpuSched.c b/libs/spurs/cellFiberPpuSched.c
+new file mode 100644
+index 00000000..8c8ee2d3
+--- /dev/null
++++ b/libs/spurs/cellFiberPpuSched.c
+@@ -0,0 +1,396 @@
++/*
++ * ps3recomp - libfiber PPU scheduler API (cellFiberPpu* with a scheduler)
++ *
++ * The SDK's fiber library runs cooperative fibers on whichever PPU thread calls
++ * cellFiberPpuRunFibers(scheduler). Each fiber is guest code with its own guest
++ * stack (supplied by the title) and its own register state. Here each guest
++ * fiber gets:
++ *   - a Windows host fiber, so a blocking call (WaitFlag, WaitSignal,
++ *     JoinFiber, Exit) can leave the lifted code mid-call and resume it later;
++ *   - its own ppu_context: r1 on the title's stack, r2 from the entry OPD, r3
++ *     the argument, the creating thread's id.
++ *
++ * Gran Turismo 6 (BCUS98296) runs engine tasks on fibers (entry OPD
++ * 0x014E0848). Without this the fibers never ran and the main thread waited
++ * forever on a request a fiber should have served.
++ *
++ * Calling conventions were read from GT6's own call sites, not from SDK
++ * headers (not available here):
++ *   _cellFiberPpuInitialize()
++ *   _cellFiberPpuSchedulerAttributeInitialize(attr, sdkVersion)
++ *   cellFiberPpuInitializeScheduler(scheduler, attr)
++ *   cellFiberPpuFinalizeScheduler(scheduler)
++ *   _cellFiberPpuAttributeInitialize(attr, sdkVersion)
++ *   cellFiberPpuCreateFiber(scheduler, fiber, entryOpd, arg, priority,
++ *                           eaStack, sizeStack, attr)
++ *   cellFiberPpuRunFibers(scheduler)        return value unused by GT6
++ *   cellFiberPpuCheckFlags(scheduler)
++ *   cellFiberPpuWaitFlag(eaFlag, flagValue) waits until *eaFlag == flagValue
++ *   cellFiberPpuWaitSignal(...)
++ *   cellFiberPpuSendSignal(fiber, eaNumWorker)
++ *   cellFiberPpuJoinFiber(fiber, eaStatus)
++ *   cellFiberPpuExit(status)
++ * Semantics beyond that (priority order: lower value first; WaitSignal
++ * consumes one pending signal) are assumptions, logged as such.
++ *
++ * Registered as context handlers (ppu_sysprx.cpp), which are dispatched before
++ * the generated NID table, so they shadow libs/spurs/cellFiber.c's simplified
++ * cellFiberPpuCreateFiber, whose argument list does not match the SDK.
++ *
++ * CELL_FIBER_SCHED=0 leaves these unregistered (old behaviour).
++ * CELL_FIBER_TRACE=1 logs every switch.
++ */
++#ifdef _WIN32
++
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <stdint.h>
++
++#include "../../runtime/ppu/ppu_context.h"
++#include "../../runtime/ppu/ppu_memory.h"
++#include "../../include/ps3emu/nid.h"
++
++extern void ps3_hle_register_ctx(uint32_t nid, const char* name, void (*fn)(ppu_context*));
++extern int  ppu_opd_resolve(uint32_t opd, uint32_t* code, uint32_t* toc);
++extern void* ppu_lookup_code(uint32_t code);                 /* ppu_loader.cpp */
++extern PPU_THREAD_LOCAL ppu_context* g_active_ctx;           /* ppu_loader.cpp */
++extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);      /* ppu_loader.cpp */
++
++#define FIB_OK            0
++#define FIB_ERR_INVAL     0x80760002u   /* assumption: libfiber error base */
++#define FIB_ERR_NOMEM     0x80760004u
++#define FIB_ERR_STAT      0x8076000Fu
++#define FIB_MAX           256
++#define FIB_HOST_STACK    (16u << 20)   /* reserve; lifted code nests deeply */
++
++enum { F_FREE, F_READY, F_RUNNING, F_WAIT_FLAG, F_WAIT_SIGNAL, F_WAIT_JOIN, F_EXITED };
++
++typedef struct Fib {
++    int         state;
++    uint32_t    sched, ea;          /* guest scheduler and fiber object */
++    uint32_t    code, toc;          /* resolved entry */
++    uint64_t    arg;
++    uint32_t    prio;
++    uint32_t    stack, stack_size;
++    uint32_t    flag_ea, flag_val;  /* F_WAIT_FLAG */
++    uint32_t    join_ea;            /* F_WAIT_JOIN: fiber waited for */
++    uint32_t    signals;
++    int32_t     status;
++    uint64_t    thread_id;
++    LPVOID      host;
++    LPVOID      return_to;          /* the RunFibers host fiber to go back to */
++    ppu_context ctx;
++} Fib;
++
++static Fib              s_fib[FIB_MAX];
++static CRITICAL_SECTION s_lock;
++static INIT_ONCE        s_once = INIT_ONCE_STATIC_INIT;
++static PPU_THREAD_LOCAL Fib* t_cur;     /* fiber running on this host thread */
++static int              s_trace = -1;
++
++static BOOL CALLBACK init_once(PINIT_ONCE o, PVOID p, PVOID* c)
++{ (void)o; (void)p; (void)c; InitializeCriticalSection(&s_lock); return TRUE; }
++static void lock(void)   { InitOnceExecuteOnce(&s_once, init_once, NULL, NULL); EnterCriticalSection(&s_lock); }
++static void unlock(void) { LeaveCriticalSection(&s_lock); }
++static int  trace(void)  { if (s_trace < 0) { const char* e = getenv("CELL_FIBER_TRACE"); s_trace = e && e[0] == '1'; } return s_trace; }
++
++static Fib* find(uint32_t ea)
++{
++    for (int i = 0; i < FIB_MAX; i++) if (s_fib[i].state != F_FREE && s_fib[i].ea == ea) return &s_fib[i];
++    return NULL;
++}
++
++/* Back to the RunFibers that switched us in. Called on the fiber itself, with
++ * its state already set; returns when the scheduler switches us in again. */
++static void park(Fib* f)
++{
++    ppu_context* saved = g_active_ctx;
++    LPVOID back = f->return_to;
++    if (trace()) fprintf(stderr, "[cellFiber] park %08X state=%d\n", f->ea, f->state);
++    SwitchToFiber(back);
++    /* resumed */
++    t_cur = f;
++    g_active_ctx = saved;
++}
++
++static void wake_joiners(uint32_t ea)
++{
++    for (int i = 0; i < FIB_MAX; i++)
++        if (s_fib[i].state == F_WAIT_JOIN && s_fib[i].join_ea == ea) s_fib[i].state = F_READY;
++}
++
++static void finish(Fib* f, int32_t status)
++{
++    lock();
++    f->status = status;
++    f->state = F_EXITED;
++    wake_joiners(f->ea);
++    unlock();
++    if (trace()) fprintf(stderr, "[cellFiber] exit %08X status=%d\n", f->ea, status);
++    SwitchToFiber(f->return_to);   /* never resumed */
++}
++
++static void CALLBACK fib_main(LPVOID p)
++{
++    Fib* f = (Fib*)p;
++    t_cur = f;
++    g_active_ctx = &f->ctx;
++    void (*fn)(ppu_context*) = (void (*)(ppu_context*))ppu_lookup_code(f->code);
++    if (fn) {
++        fn(&f->ctx);
++        while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(&f->ctx); }
++    } else {
++        fprintf(stderr, "[cellFiber] fiber %08X: entry code %08X not lifted\n", f->ea, f->code);
++    }
++    finish(f, (int32_t)f->ctx.gpr[3]);
++}
++
++/* A WaitFlag fiber is ready once its flag holds the value it waits for. */
++static void check_flags_locked(uint32_t sched)
++{
++    for (int i = 0; i < FIB_MAX; i++) {
++        Fib* f = &s_fib[i];
++        if (f->state == F_WAIT_FLAG && (!sched || f->sched == sched) && vm_read32(f->flag_ea) == f->flag_val)
++            f->state = F_READY;
++    }
++}
++
++/* ---- handlers ---------------------------------------------------------- */
++
++static void ret(ppu_context* c, uint32_t v) { c->gpr[3] = v; }
++
++static void hle_initialize(ppu_context* c)        { ret(c, FIB_OK); }
++static void hle_sched_attr_init(ppu_context* c)   { ret(c, FIB_OK); }   /* title fills its own attr */
++static void hle_fiber_attr_init(ppu_context* c)   { ret(c, FIB_OK); }
++
++static void hle_init_scheduler(ppu_context* c)
++{
++    fprintf(stderr, "[cellFiber] InitializeScheduler(sched=0x%08X attr=0x%08X)\n",
++            (uint32_t)c->gpr[3], (uint32_t)c->gpr[4]);
++    ret(c, c->gpr[3] ? FIB_OK : FIB_ERR_INVAL);
++}
++
++static void hle_finalize_scheduler(ppu_context* c)
++{
++    uint32_t sched = (uint32_t)c->gpr[3];
++    int left = 0;
++    lock();
++    for (int i = 0; i < FIB_MAX; i++)
++        if (s_fib[i].state != F_FREE && s_fib[i].sched == sched) {
++            if (s_fib[i].state != F_EXITED) left++;
++            if (s_fib[i].host && s_fib[i].state == F_EXITED) { DeleteFiber(s_fib[i].host); s_fib[i].host = NULL; }
++            if (s_fib[i].state == F_EXITED) s_fib[i].state = F_FREE;
++        }
++    unlock();
++    fprintf(stderr, "[cellFiber] FinalizeScheduler(0x%08X): %d fiber(s) not exited\n", sched, left);
++    ret(c, FIB_OK);
++}
++
++static void hle_create_fiber(ppu_context* c)
++{
++    uint32_t sched = (uint32_t)c->gpr[3], ea = (uint32_t)c->gpr[4], opd = (uint32_t)c->gpr[5];
++    uint64_t arg = c->gpr[6];
++    uint32_t prio = (uint32_t)c->gpr[7], stack = (uint32_t)c->gpr[8], size = (uint32_t)c->gpr[9];
++    if (!sched || !ea || !opd || !stack || size < 0x200) { ret(c, FIB_ERR_INVAL); return; }
++    uint32_t code = 0, toc = 0;
++    ppu_opd_resolve(opd, &code, &toc);
++    lock();
++    Fib* f = find(ea);
++    if (f && f->state != F_EXITED) { unlock(); ret(c, FIB_ERR_STAT); return; }
++    if (!f) for (int i = 0; i < FIB_MAX; i++) if (s_fib[i].state == F_FREE) { f = &s_fib[i]; break; }
++    if (!f) { unlock(); ret(c, FIB_ERR_NOMEM); return; }
++    if (f->host) { DeleteFiber(f->host); f->host = NULL; }
++    memset(f, 0, sizeof *f);
++    f->sched = sched; f->ea = ea; f->code = code; f->toc = toc; f->arg = arg;
++    f->prio = prio; f->stack = stack; f->stack_size = size;
++    f->thread_id = c->thread_id;
++    ppu_context* x = &f->ctx;
++    uint32_t sp = (stack + size - 0x100u) & ~0xFu;
++    vm_write64(sp, 0);                       /* terminate the back chain */
++    x->gpr[1] = sp; x->gpr[2] = toc; x->gpr[3] = arg;
++    x->gpr[13] = c->gpr[13];                 /* replaced by the host thread's at each switch-in */
++    x->cia = code; x->thread_id = c->thread_id;
++    f->host = CreateFiberEx(0x10000, FIB_HOST_STACK, FIBER_FLAG_FLOAT_SWITCH, fib_main, f);
++    if (!f->host) { f->state = F_FREE; unlock(); ret(c, FIB_ERR_NOMEM); return; }
++    f->state = F_READY;
++    unlock();
++    fprintf(stderr, "[cellFiber] CreateFiber(sched=0x%08X fiber=0x%08X entry=%08X/%08X arg=0x%llX prio=%u stack=0x%08X+0x%X)\n",
++            sched, ea, code, toc, (unsigned long long)arg, prio, stack, size);
++    ret(c, FIB_OK);
++}
++
++static void hle_check_flags(ppu_context* c)
++{
++    lock(); check_flags_locked((uint32_t)c->gpr[3]); unlock();
++    ret(c, FIB_OK);
++}
++
++static void hle_run_fibers(ppu_context* c)
++{
++    uint32_t sched = (uint32_t)c->gpr[3];
++    if (t_cur) { ret(c, FIB_ERR_STAT); return; }          /* not from inside a fiber */
++    if (!IsThreadAFiber()) ConvertThreadToFiberEx(NULL, FIBER_FLAG_FLOAT_SWITCH);
++    LPVOID self = GetCurrentFiber();
++    ppu_context* saved = g_active_ctx;
++    int ran = 0;
++    for (;;) {
++        lock();
++        check_flags_locked(sched);
++        Fib* pick = NULL;
++        for (int i = 0; i < FIB_MAX; i++) {
++            Fib* f = &s_fib[i];
++            if (f->state == F_READY && f->sched == sched && (!pick || f->prio < pick->prio)) pick = f;
++        }
++        if (pick) { pick->state = F_RUNNING; pick->return_to = self; }
++        unlock();
++        if (!pick) break;
++        if (trace()) fprintf(stderr, "[cellFiber] run %08X\n", pick->ea);
++        /* r13 (thread pointer) and the thread identity belong to the thread
++         * hosting the fiber, not the one that created it: GT6 keeps its
++         * "current fiber" in TLS at r13-0x6FF4, and lwmutex ownership is by
++         * thread id. Giving the fiber its creator's r13 made it read and
++         * write another thread's TLS. */
++        pick->ctx.gpr[13]  = c->gpr[13];
++        pick->ctx.thread_id = c->thread_id;
++        t_cur = pick;
++        SwitchToFiber(pick->host);
++        t_cur = NULL;
++        g_active_ctx = saved;
++        ran++;
++    }
++    if (trace()) fprintf(stderr, "[cellFiber] RunFibers(0x%08X): %d switch(es)\n", sched, ran);
++    ret(c, FIB_OK);
++}
++
++static void hle_wait_flag(ppu_context* c)
++{
++    uint32_t ea = (uint32_t)c->gpr[3], want = (uint32_t)c->gpr[4] ? 1u : 0u;
++    Fib* f = t_cur;
++    if (!ea) { ret(c, FIB_ERR_INVAL); return; }
++    if (!f) {                                 /* plain thread: poll */
++        while ((vm_read32(ea) ? 1u : 0u) != want) Sleep(1);
++        ret(c, FIB_OK); return;
++    }
++    lock();
++    if ((vm_read32(ea) ? 1u : 0u) == want) { unlock(); ret(c, FIB_OK); return; }
++    f->flag_ea = ea; f->flag_val = want; f->state = F_WAIT_FLAG;
++    unlock();
++    park(f);
++    ret(c, FIB_OK);
++}
++
++static void hle_wait_signal(ppu_context* c)
++{
++    Fib* f = t_cur;
++    if (!f) { ret(c, FIB_ERR_STAT); return; }
++    lock();
++    if (f->signals) { f->signals--; unlock(); ret(c, FIB_OK); return; }
++    f->state = F_WAIT_SIGNAL;
++    unlock();
++    park(f);
++    lock(); if (f->signals) f->signals--; unlock();
++    ret(c, FIB_OK);
++}
++
++static void hle_send_signal(ppu_context* c)
++{
++    uint32_t ea = (uint32_t)c->gpr[3], out = (uint32_t)c->gpr[4];
++    lock();
++    Fib* f = find(ea);
++    if (!f) { unlock(); ret(c, FIB_ERR_INVAL); return; }
++    f->signals++;
++    if (f->state == F_WAIT_SIGNAL) f->state = F_READY;
++    unlock();
++    if (out) vm_write32(out, 0);
++    ret(c, FIB_OK);
++}
++
++static void hle_join_fiber(ppu_context* c)
++{
++    uint32_t ea = (uint32_t)c->gpr[3], out = (uint32_t)c->gpr[4];
++    Fib* me = t_cur;
++    for (;;) {
++        lock();
++        Fib* t = find(ea);
++        if (!t) { unlock(); ret(c, FIB_ERR_INVAL); return; }
++        if (t->state == F_EXITED) {
++            int32_t st = t->status;
++            unlock();
++            if (out) vm_write32(out, (uint32_t)st);
++            ret(c, FIB_OK); return;
++        }
++        if (me) { me->join_ea = ea; me->state = F_WAIT_JOIN; unlock(); park(me); continue; }
++        unlock();
++        Sleep(1);                              /* plain thread: poll */
++    }
++}
++
++static void hle_exit(ppu_context* c)
++{
++    Fib* f = t_cur;
++    if (!f) { ret(c, FIB_ERR_STAT); return; }
++    finish(f, (int32_t)c->gpr[3]);
++}
++
++/* Each live fiber with its registers and guest back chain. Racy reads of
++ * live contexts, for stall snapshots only (gt5p_debug_snapshot). */
++void cellfiber_sched_debug_dump(FILE* out)
++{
++    static const char* kState[] = { "free", "ready", "running", "wait_flag", "wait_signal", "wait_join", "exited" };
++    for (int i = 0; i < FIB_MAX; i++) {
++        Fib* f = &s_fib[i];
++        if (f->state == F_FREE) continue;
++        fprintf(out, "Fiber %08X sched=%08X state=%s prio=%u entry=%08X flag=%08X/%u signals=%u r1=%08X lr=%08X r3=%08X\n",
++                f->ea, f->sched, kState[f->state], f->prio, f->code, f->flag_ea, f->flag_val, f->signals,
++                (uint32_t)f->ctx.gpr[1], (uint32_t)f->ctx.lr, (uint32_t)f->ctx.gpr[3]);
++        /* The words at r3: when the fiber is blocked in a call such as
++         * sys_lwmutex_lock, r3 is still the object (lwmutex owner at +0). */
++        __try {
++            uint32_t a = (uint32_t)f->ctx.gpr[3];
++            if (a >= 0x10000u && a < 0xF0000000u)
++                fprintf(out, "  [r3]: %08X %08X %08X %08X %08X %08X\n", vm_read32(a), vm_read32(a + 4),
++                        vm_read32(a + 8), vm_read32(a + 12), vm_read32(a + 16), vm_read32(a + 20));
++        } __except (EXCEPTION_EXECUTE_HANDLER) { fprintf(out, "  [r3]: unavailable\n"); }
++        fprintf(out, "  callers:");
++        __try {
++            uint32_t sp = (uint32_t)f->ctx.gpr[1];
++            for (int k = 0; k < 16; ++k) {
++                uint32_t back = (uint32_t)vm_read64(sp);
++                if (back <= sp || back - sp > 0x100000u || back >= 0xF0000000u) break;
++                fprintf(out, " %08X", (uint32_t)vm_read64(back + 16));
++                sp = back;
++            }
++        } __except (EXCEPTION_EXECUTE_HANDLER) { fprintf(out, " unavailable"); }
++        fprintf(out, "\n");
++    }
++}
++
++void cellfiber_sched_register_ctx(void)
++{
++    const char* e = getenv("CELL_FIBER_SCHED");
++    if (e && e[0] == '0') return;
++#define R(n, f) ps3_hle_register_ctx(ps3_compute_nid(n), n, f)
++    R("_cellFiberPpuInitialize",                  hle_initialize);
++    R("_cellFiberPpuSchedulerAttributeInitialize", hle_sched_attr_init);
++    R("cellFiberPpuInitializeScheduler",           hle_init_scheduler);
++    R("cellFiberPpuFinalizeScheduler",             hle_finalize_scheduler);
++    R("_cellFiberPpuAttributeInitialize",          hle_fiber_attr_init);
++    R("cellFiberPpuCreateFiber",                   hle_create_fiber);
++    R("cellFiberPpuRunFibers",                     hle_run_fibers);
++    R("cellFiberPpuCheckFlags",                    hle_check_flags);
++    R("cellFiberPpuWaitFlag",                      hle_wait_flag);
++    R("cellFiberPpuWaitSignal",                    hle_wait_signal);
++    R("cellFiberPpuSendSignal",                    hle_send_signal);
++    R("cellFiberPpuJoinFiber",                     hle_join_fiber);
++    R("cellFiberPpuExit",                          hle_exit);
++#undef R
++}
++
++#else  /* !_WIN32: not implemented; the generic table keeps its old entries */
++#include <stdio.h>
++void cellfiber_sched_register_ctx(void) {}
++void cellfiber_sched_debug_dump(FILE* out) { (void)out; }
++#endif
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
 index 688ff041..cdf21860 100644
 --- a/libs/spurs/cellSpurs.c
@@ -52667,10 +53069,10 @@ index acbaf126..b09e0ac4 100644
  }
  
 diff --git a/runtime/ppu/ppu_loader.cpp b/runtime/ppu/ppu_loader.cpp
-index e73a1512..b23b946c 100644
+index e73a1512..502ac3fd 100644
 --- a/runtime/ppu/ppu_loader.cpp
 +++ b/runtime/ppu/ppu_loader.cpp
-@@ -1,3870 +1,4601 @@
+@@ -1,3870 +1,4605 @@
 -/*
 - * ps3recomp - PPU runtime loader
 - *
@@ -58194,6 +58596,10 @@ index e73a1512..b23b946c 100644
 +
 +extern "C" uint32_t ppu_function_count(void) { return g_fn_count; }
 +
++/* The lifted function at a guest code address, for libraries that run guest
++ * code on their own contexts (libs/spurs/cellFiberPpuSched.c). NULL if none. */
++extern "C" void* ppu_lookup_code(uint32_t code) { return (void*)ppu_lookup(code); }
++
 +/* Correct native memmove override for the game's hand-optimized memmove at
 + * guest 0x0036FA74. The lifted 1306-instruction version is mis-lifted (flagged
 + * elsewhere as writing OPDs byte-swapped); it corrupts bulk copies -- notably a
@@ -61141,7 +61547,7 @@ index e73a1512..b23b946c 100644
 +}
 +
 diff --git a/runtime/ppu/ppu_sysprx.cpp b/runtime/ppu/ppu_sysprx.cpp
-index d857f308..f81c7d26 100644
+index d857f308..922dfdbb 100644
 --- a/runtime/ppu/ppu_sysprx.cpp
 +++ b/runtime/ppu/ppu_sysprx.cpp
 @@ -16,6 +16,9 @@
@@ -62196,7 +62602,15 @@ index d857f308..f81c7d26 100644
      ctx->gpr[3] = 0;
  }
  
-@@ -584,6 +1304,38 @@ static void hle_net_socket(ppu_context* ctx) { static uint32_t s_fd = 3; ctx->gp
+@@ -536,6 +1256,7 @@ static void hle_cellGcmInitBody(ppu_context* ctx)
+ #define SYS_NET_EWOULDBLOCK_V 35
+ extern "C" void ps3_net_host_register(unsigned int (*guest_alloc)(unsigned int, unsigned int));
+ extern "C" void np_score_register_ctx(void);   /* libs/network/sceNpScore.c */
++extern "C" void cellfiber_sched_register_ctx(void);   /* libs/spurs/cellFiberPpuSched.c */
+ static uint32_t g_net_errno_ea = 0;
+ static void hle_net_errno_loc(ppu_context* ctx)
+ {
+@@ -584,6 +1305,38 @@ static void hle_net_socket(ppu_context* ctx) { static uint32_t s_fd = 3; ctx->gp
  /* sendto: report the full length as sent (packets vanish into the void, matching
   * the RPCS3-offline oracle where broadcasts go out and nothing answers). */
  static void hle_net_sendto(ppu_context* ctx) { ctx->gpr[3] = (uint32_t)ctx->gpr[5]; }
@@ -62235,7 +62649,7 @@ index d857f308..f81c7d26 100644
  
  /* _sys_spu_image_import (sysPrxForUser NID 0xEBE5F72F) -- the user-space wrapper
   * libsre calls during cellSpursInitialize to load the SPURS SPU kernel into the
-@@ -822,7 +1574,7 @@ static void sys_spinlock_lock(ppu_context* ctx)
+@@ -822,7 +1575,7 @@ static void sys_spinlock_lock(ppu_context* ctx)
              unsigned long owner = spin_owner_of(ea);
              unsigned long me    = GetCurrentThreadId();
              static int reported = 0;
@@ -62244,7 +62658,17 @@ index d857f308..f81c7d26 100644
                  fprintf(stderr,
                          "[spinlock] STUCK on 0x%08X after 200k spins: guest lr=0x%08X, "
                          "held by tid %lu, this is tid %lu%s\n",
-@@ -875,6 +1627,9 @@ extern "C" void ppu_sysprx_register(void)
+@@ -865,6 +1618,9 @@ extern "C" void ppu_sysprx_register(void)
+     /* sceNpScore ranking calls take up to 15 arguments: the ones past r10
+      * come off the stack, so they need the full context. */
+     np_score_register_ctx();
++    /* libfiber scheduler API on Windows fibers running guest code; shadows
++     * cellFiber.c's simplified CreateFiber (CELL_FIBER_SCHED=0: off). */
++    cellfiber_sched_register_ctx();
+     /* sys_net offline model (NIDs from PSL1GHT libnet exports). Covers every
+      * sys_net NID LBP imports so none fall to the unresolved-NID default. */
+     ps3_hle_register_ctx(0x6005CDE1u, "_sys_net_errno_loc",     hle_net_errno_loc);
+@@ -875,6 +1631,9 @@ extern "C" void ppu_sysprx_register(void)
      ps3_hle_register_ctx(0x3F09E20Au, "sys_net_bnet_select",    hle_net_select);
      ps3_hle_register_ctx(0x139A9E9Bu, "netInitializeNetworkEx", hle_net_zero);   /* lib init ok */
      ps3_hle_register_ctx(0x9C056962u, "netSocket",              hle_net_socket);
@@ -62254,7 +62678,7 @@ index d857f308..f81c7d26 100644
      ps3_hle_register_ctx(0xB0A59804u, "netBind",                hle_net_zero);
      ps3_hle_register_ctx(0x88F03575u, "netSetSockOpt",          hle_net_zero);
      ps3_hle_register_ctx(0x9647570Bu, "netSendTo",              hle_net_sendto);
-@@ -911,6 +1666,14 @@ extern "C" void ppu_sysprx_register(void)
+@@ -911,6 +1670,14 @@ extern "C" void ppu_sysprx_register(void)
      ps3_hle_register_ctx(ps3_compute_nid("sys_lwcond_signal_all"), "sys_lwcond_signal_all", sys_lwcond_signal_all);
      ps3_hle_register_ctx(ps3_compute_nid("sys_lwcond_signal_to"),  "sys_lwcond_signal_to",  sys_lwcond_signal_to);
      ps3_hle_register_ctx(ps3_compute_nid("sys_lwcond_wait"),       "sys_lwcond_wait",       sys_lwcond_wait);
@@ -62269,7 +62693,7 @@ index d857f308..f81c7d26 100644
  
      /* Thread id + memory manager (high-frequency boot imports). The flat VM
       * means map/unmap/free are no-ops: the memory already exists everywhere. */
-@@ -919,7 +1682,7 @@ extern "C" void ppu_sysprx_register(void)
+@@ -919,7 +1686,7 @@ extern "C" void ppu_sysprx_register(void)
      ps3_hle_register_ctx(ps3_compute_nid("sys_ppu_thread_exit"),        "sys_ppu_thread_exit",        hle_ppu_thread_exit);
      ps3_hle_register_ctx(ps3_compute_nid("sys_mmapper_allocate_memory"), "sys_mmapper_allocate_memory", sys_mmapper_allocate_memory);
      ps3_hle_register_ctx(ps3_compute_nid("sys_mmapper_allocate_memory_from_container"), "sys_mmapper_allocate_memory_from_container", sys_mmapper_allocate_memory_from_container);
