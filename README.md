@@ -5,7 +5,7 @@
 
 # Project Slipstream
 
-**A fan recompilation project for a PS3 racing game: an unofficial native PC port, built on your PC from your own disc.**
+**A fan recompilation project for Gran Turismo 6: an unofficial native PC port, built on your PC from your own disc.**
 
 [![No game files](https://github.com/404beast/Project-Slipstream/actions/workflows/no-game-files.yml/badge.svg)](https://github.com/404beast/Project-Slipstream/actions/workflows/no-game-files.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
