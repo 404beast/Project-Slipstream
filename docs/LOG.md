@@ -16,6 +16,89 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-11-30 — Seed the memset store-ladder entry points
+
+- **Symptom:** first boot logged 60 unresolved indirect branches to 18
+  addresses in `0x00A4FE68`-`0x00A4FF24` (see the entry below).
+- **Cause:** a memset-style routine computes an address and `bctr`s into the
+  middle of one of two unrolled `std r4, N(r6)` ladders. Those entry points
+  are reached only by computed branch (no jump table), so neither
+  `jumptables.py` nor `find_functions.py` found them, and the lifter emitted
+  no entry there. The runtime logged and skipped each call, so those stores
+  never ran.
+- **Fix:** added every entry point of both ladders to
+  `config/extra_seeds_bcus98296.json`: `0x00A4FE68`-`0x00A4FEA4` and
+  `0x00A4FEE8`-`0x00A4FF24`, step 4 (16 each, 32 seeds; 4,612 -> 4,644).
+  Each becomes a 4-byte lifted function that stores and falls through to
+  the next via the trampoline; the last one carries on with the rest of the
+  routine. Checked in the generated code before building.
+- **Attempt 1 (30 seeds, 15 per ladder):** 60 -> 3 unresolved calls. The 3
+  left were the zero-store entries just past each ladder (`0x00A4FEA4`,
+  `0x00A4FF24`).
+- **Attempt 2 (all 32):** **0 unresolved indirect calls.** Lift: 70,111
+  functions below code end, 85,390 lifted, 28 warnings.
+- **Boot unchanged otherwise:** same 16 threads, same `timer_usleep(16000)`
+  loop from `lr=0x00A37464` (~60/s), no file opened in 30 s. The skipped
+  stores were not the cause of the stall. Remaining unresolved NIDs:
+  `cellSpursInitializeWithAttribute2`, cellSpurs 0x2DDBCC0A,
+  `_cellFiberPpuInitialize`, cellSysutilAvconfExt 0xFAA275A4.
+- **Files touched:** `config/extra_seeds_bcus98296.json`, `docs/LOG.md`.
+  Logs: `scratch/smoke2.err`, `scratch/smoke3.err`.
+
+## 2026-11-30 — First GT6 lift, first build (SPU off), first headless boot
+
+**Lift.** `jumptables.py --write` (4,245 targets) and `code_labels.py --write`
+(367 labels) filled `config/extra_seeds_bcus98296.json` (4,612 seeds).
+`find_functions.py` with seeds: 71,957 functions, 70,079 below code end
+(65,444 without seeds). `gen_hle_stubs.py`: 747 stubs, 547 named, 200 unknown.
+`ppu_lifter.py`: 85,356 functions, 10 chunks, 339 MB, about 1 minute. 29
+warnings, all `has no continuation ... emitting halt` (list in
+`analysis/lift.out`). `setjmp_patch.py`: 21 call sites wrapped, 14 arming
+functions guarded, longjmp rewritten. `spin_patch`, `ui_mask_patch`,
+`script_error_patch`, `guest_eh_patch`: nothing for BCUS98296 (expected).
+
+**Build failure 1.** Symptom: with `-DGT5P_ENABLE_SPU=OFF`,
+`src/gt5p_spu_native.c` and `src/gt5p_native_cull.c`: `'spu_context.h' file
+not found`. Cause: those native files (and `gt5p_native_eiger.c`) are always
+compiled, but their include path was set only inside `if(GT5P_ENABLE_SPU)`;
+upstream never builds with SPU off. Fix: moved the three
+`set_source_files_properties` calls above that `if`. SPU-on builds unchanged.
+
+**Build failure 2.** Symptom: link error, undefined `gt5p_spu_register_all`
+from `main.cpp`. Cause: it is defined in the SPU registry, which is not
+compiled with SPU off. Fix: `GT5P_ENABLE_SPU=0/1` added to the main.cpp-only
+`GT5P_MAIN_DEFS`; `main.cpp` skips the call when 0 and logs
+`[GT5P] SPU images not built (GT5P_ENABLE_SPU=OFF)`. SPU-on builds unchanged.
+
+**Result.** `scripts\build.cmd -DGT5P_TARGET=BCUS98296 -DGT5P_ENABLE_SPU=OFF
+-DGT5P_PGO_AUTO=OFF` builds `build\gt6.exe` (227,619,840 bytes). Full compile
+about 9 minutes with `CMAKE_BUILD_PARALLEL_LEVEL=4`.
+
+**First boot** (`PS3_HEADLESS=1 PS3_VERBOSE=0 GT5P_NO_SETTINGS=1`, 30 s, no
+`input/pkg` yet; logs `scratch/smoke.{out,err}`):
+- CRT runs (`sys_initialize_tls` ok), guest threads are created (tids 2-5,
+  all entering the OPD at `0x014E0898`).
+- **60 unresolved indirect branches** to 18 addresses in
+  `0x00A4FE68`-`0x00A4FF24`. Disassembly: two unrolled `std r4, N(r6)`
+  ladders (a memset-style routine) entered by a computed `mtctr`/`bctr`
+  into the middle of the ladder. Not a jump table, so `jumptables.py` misses
+  the entry points and the lifter has no entry there; the runtime logs and
+  skips the call, so those stores (probably memory clears) never happen.
+  GT5's seed files have no such run, so this is new for GT6.
+- Unresolved NIDs as predicted by the triage:
+  `cellSpursInitializeWithAttribute2` (0x30AA96C4), one unnamed cellSpurs
+  (0x2DDBCC0A), `_cellFiberPpuInitialize` (0x55870804), cellSysutilAvconfExt
+  0xFAA275A4.
+- Then a steady loop: `timer_usleep(16000)` from `lr=0x00A37464`, ~60/s,
+  no file opened in 30 s. Hypothesis: waiting on work that the skipped
+  memsets, SPURS or fibers should have done. Not yet investigated.
+- GT5-only runtime defaults in `src/main.cpp` (`gt5` = title `BCUS98114`)
+  are not applied to GT6.
+
+**Files touched:** `CMakeLists.txt`, `src/main.cpp`,
+`config/extra_seeds_bcus98296.json`, `docs/LOG.md`. Generated output in
+`generated/`, `analysis/`, `build/`, `scratch/` (all ignored).
+
 ## 2026-11-30 — Minimal `BCUS98296` target in `config/targets.json`
 
 - **Symptom:** scripts that read the target (`find_setjmp.py`,
