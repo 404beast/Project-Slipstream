@@ -512,6 +512,79 @@ static LONG CALLBACK fault_commit(EXCEPTION_POINTERS* ep)
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
+/* GT5P_WRITEWATCH=<hex guest ea>[,<delay ms>]: who writes these 8 guest
+ * bytes. Lifted PPU stores are inlined, so after the delay (default 2000 ms)
+ * the host page holding them is made read-only; every write to that page
+ * faults here, is single-stepped with the page writable again, and the page
+ * is re-protected. Writes that touch the watched bytes are logged with the
+ * guest thread, guest lr and host rip, and the value after the write (64
+ * lines). Writes from other threads while one is stepping can be missed. */
+static uint32_t s_ww_ea;
+static uint8_t* s_ww_page;
+static thread_local int t_ww_step, t_ww_hit;
+static thread_local unsigned long long t_ww_old;
+static unsigned long long ww_read(void)
+{
+    unsigned long long v; memcpy(&v, vm_base + s_ww_ea, 8); return _byteswap_uint64(v);
+}
+static LONG CALLBACK write_watch(EXCEPTION_POINTERS* ep)
+{
+    const EXCEPTION_RECORD* er = ep->ExceptionRecord;
+    if (er->ExceptionCode == EXCEPTION_SINGLE_STEP && t_ww_step) {
+        t_ww_step = 0;
+        if (t_ww_hit) {
+            t_ww_hit = 0;
+            static volatile LONG n = 0;
+            if (InterlockedIncrement(&n) <= 64) {
+                ppu_context* c = g_active_ctx;
+                fprintf(stderr, "[writewatch] 0x%08X: %016llX -> %016llX by tid %llu lr=0x%08X host rip exe+0x%llX\n",
+                        s_ww_ea, t_ww_old, ww_read(), c ? (unsigned long long)c->thread_id : 0ull,
+                        c ? (unsigned)c->lr : 0u,
+                        (unsigned long long)((uintptr_t)er->ExceptionAddress - (uintptr_t)GetModuleHandleW(NULL)));
+                fflush(stderr);
+            }
+        }
+        DWORD o; VirtualProtect(s_ww_page, 0x1000, PAGE_READONLY, &o);
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (!s_ww_page || er->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || er->NumberParameters < 2 ||
+        er->ExceptionInformation[0] != 1)
+        return EXCEPTION_CONTINUE_SEARCH;
+    uintptr_t at = (uintptr_t)er->ExceptionInformation[1];
+    if (at < (uintptr_t)s_ww_page || at >= (uintptr_t)s_ww_page + 0x1000)
+        return EXCEPTION_CONTINUE_SEARCH;
+    DWORD o; VirtualProtect(s_ww_page, 0x1000, PAGE_READWRITE, &o);
+    uint32_t ga = (uint32_t)(at - (uintptr_t)vm_base);
+    if (ga < s_ww_ea + 8 && ga + 16 > s_ww_ea) { t_ww_hit = 1; t_ww_old = ww_read(); }
+    ep->ContextRecord->EFlags |= 0x100;   /* trap after the store */
+    t_ww_step = 1;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static DWORD WINAPI write_watch_arm(void* p)
+{
+    Sleep((DWORD)(uintptr_t)p);
+    uint8_t* page = (uint8_t*)((uintptr_t)(vm_base + s_ww_ea) & ~(uintptr_t)0xFFF);
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery(page, &mi, sizeof mi) || mi.State != MEM_COMMIT) {
+        fprintf(stderr, "[writewatch] 0x%08X not committed; not armed\n", s_ww_ea);
+        return 0;
+    }
+    s_ww_page = page;
+    DWORD o; VirtualProtect(page, 0x1000, PAGE_READONLY, &o);
+    fprintf(stderr, "[writewatch] armed on 0x%08X (value %016llX)\n", s_ww_ea, ww_read());
+    return 0;
+}
+static void write_watch_start(void)
+{
+    const char* e = getenv("GT5P_WRITEWATCH");
+    if (!e || !*e) return;
+    char* end = nullptr;
+    s_ww_ea = (uint32_t)strtoul(e, &end, 16) & ~7u;
+    unsigned long ms = (end && *end == ',') ? strtoul(end + 1, nullptr, 10) : 2000;
+    AddVectoredExceptionHandler(1, write_watch);
+    CloseHandle(CreateThread(nullptr, 0, write_watch_arm, (void*)(uintptr_t)ms, 0, nullptr));
+}
+
 static LONG CALLBACK report_crash(EXCEPTION_POINTERS* ep)
 {
     const EXCEPTION_RECORD* er = ep->ExceptionRecord;
@@ -1040,6 +1113,7 @@ int main(int argc, char* argv[])
     ps3_install_guest_ptr_trap();
     if (!getenv("GT5P_NO_FAULT_COMMIT"))
         AddVectoredExceptionHandler(1, fault_commit);
+    write_watch_start();   /* after fault_commit, so it runs first */
     SetUnhandledExceptionFilter(report_crash);
     /* GT5P_CRASH_TEST=<ms>: after that delay a host thread raises a write
      * access violation at a host address outside guest memory (a real write

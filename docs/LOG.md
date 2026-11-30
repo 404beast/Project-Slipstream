@@ -26,6 +26,79 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-11-30 — The counter's owner expires before the fiber starts waiting on it
+
+- **Whose counter:** `func_001AF770` is the tail of `func_001AF714` (real
+  entry; OPD `0x0149D0F8`), **slot 20** (`+0x50`) of the vtable at
+  `0x0142C198` (typeinfo `0x0142C220`; slot 14 is `func_001AC230`). Probe:
+  called on object `0x42644000` by tid 30, ~60/s, for a few seconds, then
+  never. fncount: the step's broadcast `func_007FA608` stays at ~60/s while
+  this object's slot 14 and slot 20 stop.
+- **List dump** (probe on `func_007FA608`, every 2 s): list `0x016B2590`
+  holds `0x42644000` (vt `0x0142C198`) and `0x4FFD8E88` (vt `0x01470638`);
+  between ~6 and ~8 s `0x42644000` drops out for good.
+- **Who removes it:** `GT5P_WRITEWATCH=016B2590,2000` caught tid 30 changing
+  the list head from node `0x4264404C` (embedded at `obj+0x4C`) to
+  `0x4FFD8ED4`, lr `0x00A18A64` (in `func_00A18A28(list,node)`, the locked
+  list remove). Entry probe on it, filtered to this list: stack
+  `007DFA80 007DFD80 007DFE8C 00801FE4 007E0050 007E0050 007F9504 007FABDC
+  007FAF08`: the tick step calls `func_007F938C` -> a broadcast -> the
+  object's **slot 4** (`0x00801F44`) -> `0x007DFE5C` (detach) ->
+  `0x007DFA68` -> remove. (The stack walk needs the back chain's low word,
+  `sp+4`, since `stdu` stores 64 bits.)
+- **Why:** slot 4 is an expiry check: deadline `*(u64*)(this+0x68)` against
+  the game's own clocks (`0x00A155B0` -> `*(u64*)0x0164AC40`, `0x00A155A0`
+  -> `*(u64*)0x0164AC60`); once past, it detaches the object; before, it
+  calls slot 13 (`+0x34`). So the object has a lifetime of about 6 s
+  (presumably the opening card's display time) and expires by design.
+- **So:** the fiber starts its "counter + 10" wait (`func_003E4F68`, counter
+  `0x178` ~ 6.3 s of frames) just as that object expires, and the counter is
+  never updated again. On hardware the fiber presumably reaches that wait
+  while the object is alive. The deadline uses the game's frame clock, not a
+  host timer, so the likely cause is the fiber's own work running late here
+  (it runs once per frame from tid 32's update), not a fast clock. Not yet
+  established.
+- **Next:** time the fiber's progress (when it starts the wait vs. the
+  object's deadline at `+0x68` and the clock values), see what the fiber did
+  before the wait and whether one step there is slow (file reads, the HDD
+  cache, a 10 ms sleep elsewhere).
+- Tools: entry probes and stack walks on lifted functions (scratchpad
+  `probe_entry.py`), `GT5P_WRITEWATCH` on a list head.
+
+## 2026-11-30 — The fiber sleeps on a frame counter that stops being updated
+
+- **The fiber's new wait** is `func_003E4F68`: target = `*(u64*)*(this+0x18)
+  + 10` (`func_003E7958(this,-1)`), then `while (counter < target) { if
+  (byte 0x0164AB90) break; sys_timer_usleep(10000) }` (`0x00A3088C` is
+  `sc 0x8D`). It sleeps, it does not yield the fiber. Probe: entered once,
+  `this=0x4FE0E000`, counter at `0x4FE0C000` = `0x178`, so it waits for
+  `0x182`.
+- **Call counts** (fncount, 60 s): tick step `func_007FA9A4` (tid 30) ~60/s
+  throughout; tick-thread loop `func_007FB090`, the `RunFibers` wrapper
+  `0x00A2FAD0` (from `0x00567D7C`) and the wait: **once each**. So tid 32
+  (the fiber host) is held inside `RunFibers` by the fiber's sleep loop.
+- **Who updates the counter:** new diagnostic `GT5P_WRITEWATCH=<hex ea>[,ms]`
+  (`src/main.cpp`, off by default: read-only guard page + vectored handler
+  + single-step, logs guest thread, guest lr, host rip and the new value).
+  Armed at 3 s: writes `0x92 -> 0x93 -> ...` by **tid 30**, lr `0x003F1658`.
+  Armed at 15 s: value `0x16D`, **no writes**. The store is at the end of
+  `func_003F1444` (`bl 0x007D43F4; std r3,0(r31)`: the counter is set to a
+  frame/tick number on every path), called only from `func_001AF770`
+  (a large per-frame update), which is reached from the broadcast loop at
+  `0x007DFFF8` (the helper the tick step uses to send slot 14 to list
+  `0x016B2590`). fncount: `func_001AF770` and `func_003F1444` are called in
+  the first 10 s window and never again.
+- `SPU_PUTWATCH=0x4FE0C000,16`: no SPU writes.
+- **Reading so far:** the per-frame listener that keeps the counter moving
+  stops being reached at about the time the fiber starts its 10-tick wait;
+  the fiber then sleeps on tid 32 for ever. Not yet established why the
+  listener stops (whether it depends on tid 32's tick loop, which the
+  fiber now blocks).
+- **Next:** count the step's broadcast (`func_007FA608` / `0x007DFFF8`) and
+  the listener's own entry to see which link stops first; compare with
+  what tid 32's `func_007FB090` does per tick.
+- **Files touched:** `src/main.cpp` (write watch), `docs/LOG.md`.
+
 ## 2026-11-30 — Three-minute boot: stays on the opening card
 
 - **Run:** windowed, 180 s, screenshots at 15/30/45/60/90/120/150/180 s,
