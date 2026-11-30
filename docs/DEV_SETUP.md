@@ -1,0 +1,29 @@
+# Developer setup (GT6 target)
+
+Where things live on a development machine. Paths are placeholders; keep
+your real ones in the gitignored `AGENTS.local.md`. For the inherited GT5
+player setup, see `docs/setup.md`.
+
+| What | Expected location | Notes |
+| --- | --- | --- |
+| This repo | `<REPOS>\Project-Slipstream` | |
+| ps3recomp runtime | `<REPOS>\ps3recomp-tourline5` | Created by `scripts/setup_runtime.py`; override with `PS3RECOMP_DIR`. |
+| Disc image | `<GAME>\<image>.iso` | Your own BCUS98296 disc. Never inside the repo. |
+| Extracted disc files | `<GAME>\extracted\` (`PS3_DISC.SFB`, `PS3_GAME\...`) | `7z x <image>.iso -o<GAME>\extracted` |
+| Decrypted executable | `<GAME>\extracted\PS3_GAME\USRDIR\EMAIN.elf` | RPCS3 **Utilities → Decrypt PS3 Binaries** on `EMAIN.SELF`. |
+| Port input | `input\EMAIN.ELF`, `input\target` (`BCUS98296`) | Copy of the decrypted ELF. `input\` is gitignored. |
+| Disc data for the VFS | `input\pkg\PARAM.SFO`, `input\pkg\USRDIR\GT.VOL` | The port maps `/dev_bdvd/PS3_GAME/` here. A hard link to the extracted GT.VOL avoids a second 15 GB copy (same drive only). |
+| Guest hard disk | `gamedata\dev_hdd0\` | Written at run time; gitignored. |
+| RPCS3 | `<TOOLS>\rpcs3\` | Decryption and behaviour comparison only. |
+
+## One-time steps
+
+```powershell
+git config core.hooksPath .githooks
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python scripts/setup_runtime.py
+```
+
+Compilers: Visual Studio 2022 Community (C++ workload) and LLVM 18+
+`clang-cl`, both at their default paths (`scripts/build.cmd` expects them).
