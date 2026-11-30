@@ -16,6 +16,112 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-11-30 — Disc data in place: GT.VOL read, PDIPFS cache started
+
+- **Done:** extracted `PS3_GAME/PARAM.SFO` (1,192 B) and
+  `PS3_GAME/USRDIR/GT.VOL` (15,407,310,848 B) from the user's ISO with 7-Zip
+  into `input/pkg/PARAM.SFO` and `input/pkg/USRDIR/GT.VOL`. Both ignored by
+  git (`.gitignore` `input/`). The ISO was only read.
+- **Boot (30 s headless, `scratch/smoke8.*`) vs before (`smoke7`):** cellFs
+  opens 2 -> 27, reads 0 -> 13. The game:
+  1. opens `/dev_bdvd/PS3_GAME/USRDIR/GT.VOL`, reads a 160-byte header and a
+     514,436-byte block;
+  2. builds its PDIPFS cache on `/dev_hdd0/game/BCUS98296/USRDIR/`: stats,
+     mkdirs, writes `PDIPFS/K/4D` and `K/E9` through `*.psctmp99999` +
+     rename, with `PDIPFS_bdmark/K/*` markers (`gamedata/`, ignored). The
+     runtime's volmap records them as links into GT.VOL
+     (`[volmap] install ... -> [0x800, +0x7D984)`);
+  3. reads `K/E9` back, stats `/dev_hdd1/pditsm`;
+  4. starts the second SPURS instance and dispatches its first job:
+     `[spurs-job] dispatch MISS fp=0xF523F26F69764538 size=64912`, then
+     goes quiet (ticker loop only).
+  All 12 "failed" opens/stats are the cache's check-then-create pattern.
+- **Next blocker:** SPU code. The build has `GT5P_ENABLE_SPU=OFF`, so no job
+  image is registered. Needs: the WWS job-manager policy module address
+  (`wws_job_pm_ea`/`_size`; the SPURS log shows `pm=0x013FFE00
+  size=12160` for the first instance's workloads, unverified as the same
+  thing), `SPU_DUMP_MISS` captures, `lift_spu_jobs.py`, a GT6 SPU registry.
+- **Files touched:** `docs/LOG.md`. Data in `input/pkg/`, `gamedata/`.
+
+## 2026-11-30 — Real lwcond waits for GT6 (null reads traced and fixed)
+
+- **Symptom:** 16 null reads (`func_009F4500`, NULL+0x4 / +0x44), 10 null
+  writes (`func_00A08F98`, NULL+0x55), 4 `longjmp` unwinds on every boot.
+- **Trace (static):** all of them use one field, `+0x1C2C` of a large object.
+  `func_00A08ED0` (vtable, OPD `0x014DFEA8`) submits a request by storing it
+  there and signalling; worker `func_00A08ADC` waits (`0x00A21D50` ->
+  `0x00A21CBC`), then calls `0x009F44D8(*(obj+0x1C2C), ...)`;
+  `func_00A08A00` is the stop routine. The game's wait object
+  (`0x00A21CBC`) calls `sys_lwcond_wait` (stub `0x00F99A98`) **once**, with
+  no predicate loop, under `sys_lwmutex_lock`. The runtime's default lwcond
+  wait returns after 1 ms signalled or not, so the worker ran with no
+  request. Exactly the GT5 Phase 3 case the runtime comment describes;
+  `PS3_LWCOND_REAL=1` was applied only when the title is `BCUS98114`.
+  (Side note: the function finder splits `0x009F44D8`, which opens with
+  `mfcr r12`, at its `mflr r0`; the fall-through keeps `r3`, so harmless.)
+- **Measured (30 s headless):** `PS3_LWCOND_REAL=1` alone: null reads
+  16 -> 0, null writes 10 -> 0, longjmp 4 -> 0, log 285 -> 153 lines. All
+  five GT5-only defaults together: no further visible change.
+- **Fix:** `src/main.cpp` `apply_env_defaults`: `PS3_LWCOND_REAL=1` also for
+  `BCUS98296`. Verified with no environment override (`scratch/smoke7.err`):
+  0 / 0 / 0. The other GT5-only defaults stay off for GT6 until measured.
+- **Next blockers seen in that boot:**
+  - `cellFs Open('/dev_bdvd/PS3_GAME/USRDIR/GT.VOL')` fails: not in
+    `input/pkg/USRDIR/` yet. Also `Stat('/dev_hdd1/pditsm')`.
+  - `[spurs-job] dispatch MISS fp=0xF523F26F69764538 size=64912`: the first
+    SPU job, expected with `GT5P_ENABLE_SPU=OFF`. Needs SPU capture/lift.
+  - Unresolved: `_cellFiberPpuInitialize`, cellSpurs 0x2DDBCC0A,
+    cellSysutilAvconfExt 0xFAA275A4.
+- **Files touched:** `src/main.cpp`, `docs/LOG.md`.
+
+## 2026-11-30 — `cellSpursInitializeWithAttribute2`; the stall is elsewhere
+
+**The 16 ms loop is not the stall.** `lr=0x00A37464` is inside
+`func_00A37430`, a background ticker thread (reached only through its OPD at
+`0x014E0B10`): while a flag at `+0x48` is set it sleeps 16 ms, locks, calls
+`cellSysutilCheckCallback` (stub `0x00F98D40`) and an optional callback, and
+unlocks. Running ~60/s is its normal behaviour.
+
+**SPURS init.** `func_007EE5EC` calls `_cellSpursAttributeInitialize(attr,
+2, 0x330000, ...)` then `cellSpursInitializeWithAttribute2(0x0159D600,
+attr)` (stub `0x00F97B88`, NID 0x30AA96C4) without checking the result. The
+runtime had no handler, so no SPURS instance was made.
+- **Fix (runtime):** `cellSpursInitializeWithAttribute2` forwards to
+  `cellSpursInitializeWithAttribute`. On hardware it takes the same
+  arguments for a larger `CellSpurs2`; this runtime keys instances by EA and
+  does not depend on the guest object's size. `SPURS_INIT2_OFF=1` restores
+  the old behaviour. Recorded as
+  `patches/incremental/spurs-initialize-with-attribute2.patch` and folded
+  into the main patch. Method: `git add -N .` + `git diff --binary` in the
+  runtime checkout reproduced the existing main patch byte for byte before
+  the edit, so the refreshed patch differs only by this change.
+  `setup_runtime.py --check` passes. `src/gen/ppu_hle_nids.cpp` regenerated
+  (registers 0x30AA96C4).
+- **Result:** the instance is created (`[spurs-kern] "" poll thread live:
+  ea=0x0159D600`). **Nothing else changed:** 16 null reads, 10 null writes,
+  4 longjmps, same ticker loop, no file opened (`scratch/smoke4.err` vs
+  `smoke3.err`).
+- **Hypothesis disproved:** the null reads at `0x009F4500` come *before*
+  this SPURS call and the unnamed cellSpurs NID 0x2DDBCC0A, so SPURS init
+  did not cause them.
+
+**Where the null reads come from.** `func_009F4500` does `lwz r30, 4(r3)`
+with `r3 = 0`. Its code has no stack-frame setup: the real function starts
+at `0x009F44D8` (`mfcr r12; stdu r1, -0x90(r1); ...`) and the function
+finder split it at the `mflr r0` at `0x009F4500`. The fall-through keeps
+`r3`, so the split is probably harmless and the caller really passes a null
+object. Not yet checked: who calls `0x009F44D8` with `r3 = 0`. Same pattern
+to check for the null write at `0x00A08F98`.
+
+**Still unresolved:** `_cellFiberPpuInitialize` (0x55870804, called early),
+cellSpurs 0x2DDBCC0A (called from `func_00B6E6A0` with `r5=1, r6=0`; name
+unknown), cellSysutilAvconfExt 0xFAA275A4.
+
+**Files touched:** `patches/ps3recomp-5244db9-local.patch`,
+`patches/incremental/spurs-initialize-with-attribute2.patch` (new),
+`patches/incremental/README.md`, `src/gen/ppu_hle_nids.cpp`, `docs/LOG.md`;
+runtime checkout `libs/spurs/cellSpurs.{c,h}`.
+
 ## 2026-11-30 — Seed the memset store-ladder entry points
 
 - **Symptom:** first boot logged 60 unresolved indirect branches to 18

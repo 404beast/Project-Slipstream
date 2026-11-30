@@ -828,6 +828,10 @@ static int locate_project_root(void)
  *   PS3_USER_MEM_ACCOUNT, PS3_PAGE_FAULT=2, PS3_MMAPPER_LV2_AREA (Phase 9;
  *   PS3_MMAPPER_SHM=1 still corrupts the heap), PS3_TIMER_ONESHOT,
  *   GCM_SUBCH1_M2MF (Phase 21), GCM_PARK_TIMEOUT_MS=3000 (Phase 23).
+ * - GT6 (BCUS98296) also gets PS3_LWCOND_REAL: like GT5, a worker waits once
+ *   on an lwcond and then reads the request it was handed; the 1 ms poll let
+ *   it run with none (null reads at 0x009F4500, null write at 0x00A08F98,
+ *   longjmp). The other GT5-only defaults are not measured for GT6 yet.
  * - SPURS_LANE_PIN=2: render lanes on cores of their own (Phase 64).
  * - SPURS_LANE_STAGGER_MS=0, GT5 only: start all of a job list's lanes
  *   together (GT5 Phase 44); unless either stagger variable is set.
@@ -854,6 +858,7 @@ static int locate_project_root(void)
 static void apply_env_defaults()
 {
     const bool gt5 = !strcmp(GT5P_TITLE_ID, "BCUS98114");
+    const bool gt6 = !strcmp(GT5P_TITLE_ID, "BCUS98296");
     const char* pad = getenv("GT5P_PACER_PAD");
     const bool pacer = !(pad && pad[0] == '1');
     const char* scope = getenv("GT5P_RACE_SCOPE");
@@ -876,7 +881,7 @@ static void apply_env_defaults()
         {"GT5P_LISTBOX_RANGE",   GT5P_LISTBOX_RANGE, true},
         {"PAD_AUTO_INSTALL",     GT5P_INSTALL_PROMPT_FILE, auto_install},
         {"SPURS_READY_GATE",     "1",                true},
-        {"PS3_LWCOND_REAL",      "1",                gt5},
+        {"PS3_LWCOND_REAL",      "1",                gt5 || gt6},
         {"PS3_USER_MEM_ACCOUNT", "1",                gt5},
         {"PS3_TIMER_ONESHOT",    "1",                gt5},
         {"PS3_PAGE_FAULT",       "2",                gt5},
