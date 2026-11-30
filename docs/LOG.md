@@ -26,6 +26,72 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-11-30 — The bad frame comes from a stale host drain frame after the interrupt
+
+- **Who wrote `0x5B90`:** `SPU_LS_WATCH=0x3F850` (existing runtime watch;
+  the lifted code needs `-DGT5P_SPU_PROBES=ON` for it) caught exactly one
+  write: the prologue of `0x17B0` (`stqd $r0,0x10($r1)`), with r0 =
+  `0x5B90`. The DMA side of the watch (always on) saw no DMA to it. The
+  caller is `bisl $r0,$r5` at `0x32BC` (E bit set: enables interrupts),
+  which should give r0 = `0x32C0`; the lifted code does set that.
+- **Interleaved trace + watch** (traced job manager, probes on, `SPU_TRACE=1`
+  on stderr, `SPU_IRQTRACE=1`): stall-notify interrupt taken at
+  `srr0=0x2D30`, list resumed, `IRET at depth 1 unwinds to the driver`;
+  the lane then runs the main loop after `ei` (`0x2D38` -> `0x35FC` ->
+  `0x2D44` -> `0x2638`), and right after `rdch SPU_RdDec` at `0x264C` the
+  runtime prints `drain-resume return_pc=0x032C0 at lifted entry 0x017B0
+  depth=2 ... r0=0x5B90 r2=0x5B74 sp=0x3F840`. The drain frame waiting for
+  `0x32C0` (the pre-interrupt `bisl` call) was still alive and was resumed
+  with the current registers, so `0x17B0` ran a second time with a
+  wrong r0, stored it, and the later epilogue at `0x1A48` returned to
+  `0x5B90`.
+- `0x5B90`/`0x5B74` are not call-return sites in any lifted image (computed
+  values). Only one interrupt was taken in the run. Other job-manager lanes
+  (wid 5/7) trace image 1 at the same time, so neighbouring trace lines may
+  belong to them; the drain-resume and watch lines are this lane's.
+- **Conclusion (not yet fixed):** the runtime's interrupt unwind
+  (`spu_irq_regs_maybe_restore` -> `spu_restart_dispatch`, `spu_drain.c` /
+  `spu_channels.c`) leaves an older host drain frame live; GT6's job
+  manager reaches it, GT5's evidently does not. Also noted: the handler's
+  tail jumps to the saved r78 (`0x3FEA0`) instead of `iret` when it is
+  non-zero, which would leave the host register snapshot armed.
+- **Next:** decide the runtime fix: make the IRET unwind discard every host
+  frame above the interrupted one (or make drain-resume refuse a frame whose
+  call was abandoned), behind an env switch, then re-test wid 6.
+- Tools: `SPU_LS_WATCH`, `-DGT5P_SPU_PROBES=ON`, traced job-manager lift
+  (scratch wrapper). The normal lift and a probes-off build were restored.
+
+## 2026-11-30 — Job manager run for GPURingArray ends through a bad frame
+
+- `SPURS_PM_PIPE=1`: workload 6's only run ends with `runJob=0`,
+  `nextLoad=1` (job 0 promoted to running) and `halt_pc=0x2F60`;
+  `[pm-end]` says the run did not end at the runtime's exit-to-kernel
+  intercept (`SPURS_PM_EXIT_TO_KERNEL_LS` = `0x9C0`): its last pcs are
+  `... 030D8 031FC 01A48 05BA0 05BA8`.
+- **Per-instruction trace** (job manager lifted with the lifter's `--trace`
+  through a scratch wrapper around `scripts/lift_spu_jobs.py`'s `lift()`,
+  `SPU_TRACE_FILE`, `SPU_TRACE_IMG=1`; the normal lift restored after): the
+  run reads ahead to the type-2 command, checks the counter at `0x2508`
+  (reads `0x00010601`, non-zero), returns 0 (`0x2554`), and takes
+  `0x30D8` -> `0x31FC`, which branches to the continuation stored at LS
+  `0x15C0` (`0x1A48`). `0x1A48` is a function epilogue: `lqd r0,0x90(r1)`
+  gives **`0x5B90`** and the back chain is `0x3F840`, so it "returns" to
+  `0x5B90`, outside the job manager image (`0xA00`-`0x3980`), instead of
+  reaching the exit-to-kernel call. No traced register ever held `0x5B90`:
+  that stack slot was written by something the trace does not cover (the
+  interrupt save/restore stub at `0x3FEC0`, the runtime's interrupt
+  unwinding, or a DMA landing on the stack). GT5's job manager calls
+  exitToKernel at `0x3588`; GT6's is a newer, larger build (12,160 bytes vs
+  12,032) and may also need more hidden entry points (the oldest GT5 target
+  lists `0x3258`, `0x3260` as well as `0xA2C`).
+- Because the run never reaches exitToKernel the runtime never sees a clean
+  "waiting on a dependency" exit; job 0 is left promoted but not run.
+- **Next:** find who writes LS `0x3F850` (the slot holding `0x5B90`):
+  the interrupt path (`0xA2C` handler, `0x3FEC0` stub, runtime IRET unwind)
+  is the first suspect, since this run took the stall-notify interrupt at
+  `srr0=0x2D30`. Then check how the job manager is meant to reach
+  exitToKernel from `0x31FC`.
+
 ## 2026-11-30 — GPURingArray job 0 loads but never runs
 
 - After the `0xA2C` fix, workload 6's lane loads job 0: `[spurs-pm] DMA`
