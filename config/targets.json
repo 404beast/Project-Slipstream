@@ -176,6 +176,7 @@
     "longjmp": "0x00B9828C",
     "wws_job_pm_ea": "0x013FFE00",
     "wws_job_pm_size": 12160,
+    "wws_job_pm_extra_funcs": "0xA2C",
     "spu_registry": "src/gen/spu_workloads_bcus98296.c",
     "boot_from": "bdvd",
     "hdd_title": false,

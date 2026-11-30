@@ -26,6 +26,44 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-11-30 — Job manager's interrupt handler was not lifted for GT6
+
+- **What the type-2 command is (read from the lifted job manager):** the
+  command loop at `0x24A8` switches on the command's type half-word (0 ->
+  `0x2554`, 1 job / 3 -> `0x24E0`, 4 -> `0x2560`, else -> `0x2508`). At
+  `0x2508` a type-2 command DMAs the 16 bytes at its address and proceeds
+  only when the half-word there is 0; otherwise the manager stops (`0x2554`).
+  So it is a dependency wait, and `0x41495FD8` holds counter `0x0001`.
+- **Who should release it:** job 0's command list (`0x41494F10`, 0x60
+  bytes) contains `00000800 41495FD8` (command 8 with that address; read as
+  "decrement dependency", an inference from the layout). Job 2's list has no
+  such command. `00010601` reads as counter 1, workload 6, ready count 1
+  (assumption).
+- **Why job 0 never ran:** `SPU_IRQTRACE=1` showed the stall-notify interrupt
+  taken over and over at `srr0=0x2D30`, never returning (no IRET), with the
+  list stall never acknowledged (`parked=0x1`). The vector at LS 0 is
+  `bra 0xA2C`; `0xA2C`-`0xA5C` is the handler prologue (saves r76-r79, sets
+  r76=`0x3FEC0`, r78=`0x130`, r79=`0x804` for the loop at `0xA60` that
+  builds the save/restore stub). Only `0xA60` was a lifted entry, so the
+  loop ran with stale registers. Every GT5 target lists
+  `"wws_job_pm_extra_funcs": "0xA2C"` in `config/targets.json`; the GT6
+  entry did not.
+- **Fix:** `config/targets.json` BCUS98296 `wws_job_pm_extra_funcs: "0xA2C"`,
+  then `scripts/lift_spu_jobs.py` (+ `spu_native_patch`, `spu_regpromo`,
+  `spu_region`). The registry file came out unchanged.
+- **Result:** workload 6 is dispatched once instead of millions of times
+  (`dispatches=1 ready=0 busy=0`); the interrupt is taken once, the parked
+  list resumes (`[mfc-list] RESUME`), and job image 14 enters and returns to
+  the job manager 4 times. **Main still waits:** the counter at
+  `0x41495FD8` still reads `0x0001` and the queue progress is still 1, so the
+  step still polls at `func_00B628B0(1)`.
+- Tried, no change: `SPU_SN_DEFER=4` (GT5's `spu_sn_defer`) before the fix.
+- **Next:** see whether the image-14 runs are workload 6's job 0, and if so
+  why its command 8 (decrement `0x41495FD8`) does not take effect; compare
+  with GT5's other target keys GT6 lacks (`spu_sn_defer` etc.).
+- **Files touched:** `config/targets.json`, `docs/LOG.md` (generated SPU
+  code is not committed).
+
 ## 2026-11-30 — The tick step was starved, then waits on the GPU ring job queue
 
 Correction to the entry below: the tick step `func_007FA9A4` is not left
