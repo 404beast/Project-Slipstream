@@ -26,6 +26,153 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-11-30 — The tick step was starved, then waits on the GPU ring job queue
+
+Correction to the entry below: the tick step `func_007FA9A4` is not left
+uncalled. It runs from its own loop, `func_007FAE7C` (thread entry OPD near
+`0x014D33B0`, tid 30 `gFKsE`; not the fiber host tid 32), which is
+`while ((*this)->vt[+8]()) { step(); arm 1,668 us priority timer; }`. A
+probe in the lifted loop showed: check true, step, return; check true, step,
+**never returns**. Fncount had seen one entry per 10 s window.
+
+**1. Fixed: priority restore into the IDLE band.** The step raises its
+thread's priority (`func_007FA010`: count `+0x30`, save priority, raise)
+and restores it (`func_007F9FA4`: count down, `sys_ppu_thread_set_priority`
+at zero). Call tracing inside the step (every call, 2nd entry only) stopped
+at `0x007FAB44` -> `func_007F9FA4`; `LWM_TRACE_ADDR` on its lwmutex
+(`this+0x228`) showed the lock taken and released normally, so the stop was
+after the unlock, at the priority restore. The runtime maps guest priorities
+above 1001 to `THREAD_PRIORITY_IDLE` unless `PS3_PPU_PRIO_LOW=lowest` (a
+GT5-only default); at IDLE the thread got no CPU again. With
+`PS3_PPU_PRIO_LOW=lowest` (whole band) the step continues.
+- **Fix:** `src/main.cpp` defaults `PS3_PPU_PRIO_LOW=lowest` for GT6 too
+  (no `PS3_PPU_PRIO_LOW_MAX`, GT5's cap of 2240 stays GT5-only). Verified
+  with the default alone (no environment set): the step passes `0x007FAB44`.
+- `0x007F9E60` is not a wait: it arms a one-shot timer (`sc 0x49`) whose
+  event thread (`0x007F9F14`, tid 31) adjusts the priority.
+
+**2. Open: the step now waits for the `GPURingArray` job queue.** The next
+stop is `0x007FAC78` -> `func_007F908C` -> `func_00B6E484` ->
+`func_00B6E428(0x01681E00)` -> `func_00B6E33C` -> `func_00B628B0(1)`, which
+polls `func_00A6E938(0x01681B90)` every 100 us (`sys_timer_usleep`, tid 30
+in the snapshot) until SPURS workload 6 (`Wws_Job/GPURingArray`, data
+`0x01681C00`, maxContention 1) is idle: per-SPU progress at `queue+0x40`
+caught up and `cellSpursGetWorkloadInfo` contention (`+0x20`) and ready count
+(`+0x23`) both 0 (offsets as the runtime fills them).
+- The first step queued, on queue `0x01681BB0`: job `0x0060000141494F10`
+  (push `0x00A6F12C`), then a **type-2 command** `0x0000000241495FD8`
+  (`0x00A6F1BC`, address from `*(func_00B5BEC8()+0xC)`), then job
+  `0x0050000141494EA0`; ready count 1.
+- The job manager ran job 0 (head 1, progress 1) and stops at the type-2
+  command: the lane re-dispatches millions of times (`dispatches=4206450`,
+  `ready=1`) and the PPU never sees idle. The memory at `0x41495FD8` reads
+  `00010601 00000000 40BB6080 40BB64C0 40BB6448 41494F80 41494F80 0` and does
+  not change during the wait.
+- **Assumption (from memory, not code):** type 2 is a WWS barrier/dependency
+  wait on a counter at that address, released by another job or a GPU-driven
+  step (GT5 has the `GPUSyncArray` workload, wid 5 here, for that).
+- Earlier entry said `GPURingArray`'s re-dispatching was "probably an idle
+  poll, not the blocker"; it is the current blocker.
+- Tried, no change at this point: `SPURS_LANE_RETRY=0` +
+  `SPURS_SPU_KICK_WAKE=1` (GT5-only defaults).
+- **Next:** find what the job manager expects at a type-2 command (lifted PM
+  `generated/spu_lifted/wwsjob`, command dispatch near `0x2C60`) and who
+  should change `0x41495FD8`'s first word (`func_00B5BEC8`'s object: a GPU
+  sync object?).
+
+Tools (scratchpad, not in the repo): a capstone PPU disassembler with import
+names, a call-site/word xref scanner, and two generated-code probes (trace
+every call inside listed functions on the step's thread; entry hooks on the
+job-queue push/poll). All probes restored after use.
+- Runtime: `patches/incremental/fiber-dump-flag-now.patch` (diagnostic from
+  the entry below) folded into the main patch; `setup_runtime.py --check`
+  passes.
+- **Files touched:** `src/main.cpp`, `patches/ps3recomp-5244db9-local.patch`,
+  `patches/incremental/fiber-dump-flag-now.patch`,
+  `patches/incremental/README.md`, `docs/LOG.md`.
+
+## 2026-11-30 — Slot 14 is broadcast by a tick step that ran only once
+
+- Slot 12 (per-frame update) reaches the object through a broadcast helper:
+  `func_007DFF44(manager, methodThunk, dt)` walks a listener list and calls
+  the thunk on each. Three entry points (`0x007DF504`/`0x007DF540`/
+  `0x007DF57C`) pass thunks for vtable `+0x30` (slot 12), `+0x2C`, `+0x0C`.
+- The `+0x38` (slot 14) thunk is `0x007DF92C` (OPD `0x014D2A08`); its only
+  user is `func_007FA608`, which (after draining two queues at
+  `this+0x20/+0x2C` and `+0x38/+0x44`) broadcasts it to the list at
+  `0x016B2590` through helper `0x007DFFF8`. Callers: `func_007FA79C`, and
+  `func_007FA9A4` (three sites).
+- **Call counts** (windowed, 25 s): `func_007FA9A4` **once** (from
+  `0x007FAF08`), `func_007FA608` **once** (from `0x007FACB0`),
+  `func_007FA79C` never. The helper `0x007DFFF8` runs ~60/s, but from
+  `0x007DF4F4` with list `0x016B2550` and thunk `0x014D29F0` (another
+  per-frame broadcast). Slot 14 itself: 0 calls, so the object was not yet
+  on list `0x016B2590` at the single broadcast.
+- **So:** the tick step `func_007FA9A4` is meant to run repeatedly from the
+  tick thread (`0x007FAF08` sits next to its wait, `func_007FAFB0`), and
+  ran only once. After that the tick thread's ready check (the object at
+  `*this`, its vtable `+8`) never returns true again.
+- **Next:** find that ready check: what object `*this` of the tick thread
+  is (`this` = `0x4FFD4AA8` in this run), its vtable `+8` function, and what
+  it tests; then why that state never becomes true after the first tick.
+
+## 2026-11-30 — The missing piece is one virtual call that never happens
+
+- **GCM handlers are fine** (`GCM_PUMP_DBG=1`, existing runtime switch):
+  vblank delivered ~60/s (1,198 in ~20 s), 2 flips. The vblank idea in the
+  entry below is ruled out.
+- **The fiber is re-run constantly** (`CELL_FIBER_TRACE`: 2,474 runs in
+  28 s); its host thread does wake it. It stays in `func_00567FF8`, waiting
+  for the 64-bit counter at `obj+0x2A0` to reach its target.
+- **The increment:** `func_00568154` adds 1 to `obj+0x2A0` atomically
+  (`ldarx`/`stdcx.` via `addi r9, r3, 0x2A0`), only once the counter is
+  non-zero, and clears `+0x298`. Its only caller is `func_006D5068`, which is
+  slot 14 (offset `+0x38`) of the vtable at `0x01470634` (OPD `0x014CD800`).
+- **Call counts** (`scripts/diag/fncount_patch.py`, then `--restore`;
+  windowed, 32 s): `0x006D5068` (slot 14) **0 calls**; `0x00568154` 0;
+  `0x00567FF8` entered once; `0x006D5044` ~60/s, called from slot 12
+  `func_006D51B0` (the per-frame update: reads a child object at
+  `this+0x70`, calls the child's vtable `+0x12C`, then `0x00567D74`).
+- **So:** the object's per-frame update runs, but nothing dispatches its
+  slot 14 (the tick), so the counter never moves, the fiber never finishes
+  the request, and main waits forever.
+- **Next:** find who should call vtable `+0x38` on this class (very common
+  offset; narrow by callers that hold this object type, e.g. the code that
+  calls slot 12, and by what slot 14 does first: `0x006D5044` gate,
+  `0x00A13644`, `0x00567F14`, a global byte at `0x0159CD84`-ish
+  (`lbz -0x327C`)).
+
+## 2026-11-30 — The remaining stall is a chain of waits ending at a tick thread
+
+With the heap fix in, nothing deadlocks; everything is waiting:
+
+1. **Main** waits in `func_00568C94` for its request (`obj+0x48 = 1`, wait on
+   `obj+0x18`).
+2. The **server** is `func_00568658` (clears `+0x48`, posts the event), and
+   it runs on the **fiber** (`0x00568878` is in the fiber's back chain).
+3. The **fiber** is parked in `WaitFlag` (flag `task+0x40` still **1**, the
+   fiber dump now prints the flag's current value) inside the counter loop
+   `func_00567FF8`: it yields until a 64-bit counter at `obj+0x2A0`
+   advances. Now that it is recognised as a fiber, the yield goes through
+   `WaitFlag` as designed.
+4. Its **host thread** tid 32 (`9qstY`) is in `sys_lwcond_wait` in its tick
+   loop: `func_007FB1F0` -> `func_007FB090` (per-tick update under a lock)
+   -> `func_007FAFB0`, which, when byte `+0x210` is set, waits on the lwcond
+   at `obj+0x38` until a virtual check (vtable `+8`) returns true, with a
+   timeout; otherwise it sleeps (`0x00A37DFC`). It is the thread that clears
+   the fiber's flag and runs `RunFibers` (via wrapper `0x00A2FAD0`).
+5. Nobody makes that check true. Candidate source: the game's vblank handler
+   (`0x00B7BB28` -> `0x00B799EC`; the runtime does fire it,
+   `cellGcmSys.c:735`) or flip handler (`0x00B7BA28` -> `0x00B79AD0`).
+   Only 1 frame has been flipped.
+
+Not established yet: what vtable `+8` of the tick object checks, and whether
+the vblank handler reaches it. Next: trace calls of the four guest GCM
+handlers and of `func_007FAFB0`'s check, then follow whichever is missing.
+
+Diagnostic change (runtime, uncommitted): the fiber dump prints the current
+value of a `WaitFlag` fiber's flag.
+
 ## 2026-11-30 — Heap lock leak fixed with GT5's memory defaults; main still waits
 
 - **Diagnostics added (runtime, off by default):** `LWM_TRACE_ADDR=<hex>`

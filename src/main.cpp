@@ -824,6 +824,12 @@ static int locate_project_root(void)
  *   (WPR trace, docs/progress-gt5.md). =idle the old level.
  *   PS3_PPU_PRIO_LOW_MAX=2240: only up to the frame thread's priority; the
  *   whole band (=0) cost about 1 FPS in quiet races.
+ *   GT6 (BCUS98296) gets PS3_PPU_PRIO_LOW=lowest too, for the whole band (no
+ *   LOW_MAX): its tick-step thread raises its own priority for the step and
+ *   restores it with sys_ppu_thread_set_priority (func_007FA010 /
+ *   func_007F9FA4). Restored into the IDLE band, the thread got no CPU again
+ *   and never returned from the restore (measured: step's 2nd call stuck at
+ *   0x007FAB44; with lowest it continues).
  * - PS3_USLEEP_SKIP_LR: skip the title's frame-pacer sleep (Phase 106);
  *   GT5P_PACER_PAD=1 keeps it.
  * - PAD_MILESTONE_FILES, RSX_SCOPE_LABELS, GT5P_SCREEN_ROLES,
@@ -890,7 +896,7 @@ static void apply_env_defaults()
     const struct { const char* name; const char* value; bool when; } defaults[] = {
         {"PS3_PPU_PRIO_SCHED",   "2",                true},
         {"PS3_PPU_CORES",        "topo-ht",          true},
-        {"PS3_PPU_PRIO_LOW",     "lowest",           gt5},
+        {"PS3_PPU_PRIO_LOW",     "lowest",           gt5 || gt6},
         {"PS3_PPU_PRIO_LOW_MAX", "2240",             gt5},
         {"PS3_USLEEP_SKIP_LR",   GT5P_PACER_LR,      pacer},
         {"PAD_MILESTONE_FILES",  GT5P_SCREEN_FILES,  race_scope},

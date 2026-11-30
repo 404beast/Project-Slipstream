@@ -12257,10 +12257,10 @@ index ea160aa4..789557de 100644
  s32 sceNpManagerGetNpId(SceNpId* npId);
 diff --git a/libs/spurs/cellFiberPpuSched.c b/libs/spurs/cellFiberPpuSched.c
 new file mode 100644
-index 00000000..b2b2c3ed
+index 00000000..6193b531
 --- /dev/null
 +++ b/libs/spurs/cellFiberPpuSched.c
-@@ -0,0 +1,396 @@
+@@ -0,0 +1,399 @@
 +/*
 + * ps3recomp - libfiber PPU scheduler API (cellFiberPpu* with a scheduler)
 + *
@@ -12609,6 +12609,9 @@ index 00000000..b2b2c3ed
 +        fprintf(out, "Fiber %08X sched=%08X state=%s prio=%u entry=%08X flag=%08X/%u signals=%u r1=%08X lr=%08X r3=%08X\n",
 +                f->ea, f->sched, kState[f->state], f->prio, f->code, f->flag_ea, f->flag_val, f->signals,
 +                (uint32_t)f->ctx.gpr[1], (uint32_t)f->ctx.lr, (uint32_t)f->ctx.gpr[3]);
++        if (f->state == F_WAIT_FLAG && f->flag_ea)
++            __try { fprintf(out, "  flag now: %08X (waiting for %u)\n", vm_read32(f->flag_ea), f->flag_val); }
++            __except (EXCEPTION_EXECUTE_HANDLER) { fprintf(out, "  flag now: unavailable\n"); }
 +        /* The words at r3: when the fiber is blocked in a call such as
 +         * sys_lwmutex_lock, r3 is still the object (lwmutex owner at +0). */
 +        __try {
