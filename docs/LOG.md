@@ -26,6 +26,33 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-11-30 — Three-minute boot: stays on the opening card
+
+- **Run:** windowed, 180 s, screenshots at 15/30/45/60/90/120/150/180 s,
+  snapshot at 170 s. Every screenshot shows the opening publisher card with
+  its loading indicator (the dot position changes between shots). The
+  window's client area read 1920x1009 for the first three shots and
+  1280x720 after; not investigated.
+- **Rendering:** steady ~60 fps (10,186 frames at 170 s), 14 draws.
+- **Files:** 425 file opens. The game reads `GT.VOL` and builds its HDD cache
+  under `/dev_hdd0/game/BCUS98296/USRDIR/PDIPFS/K/<id>` (+ `.fdupm`,
+  `.fdupi`, and markers in `PDIPFS_bdmark`): 92 files, 585 KB, none written
+  after ~150 s. The last entry (`WD`) creates its index files but, unlike
+  earlier entries, has no `GT.VOL` read after them (may be a different kind
+  of load; not established).
+- **Save data:** `AutoLoad2` of `BCJS37016-GAME6` and then `BCJS37016-BKUP6`;
+  the game's status callback returns `-4` for both (read as "no data",
+  normal with no save; constant from memory, not checked). No further
+  save-data or file activity after that; `cellSysmodule` loads and unloads
+  module `0xF044` (unnamed in the runtime).
+- **Threads:** main still waits at the same place (`00568CCC` <-
+  `006C54CC` ...). The fiber is no longer parked in the counter wait
+  (`func_00567FF8`): it is `running`, lr `0x003E4FFC`, callers `003E5320
+  003FC644 0019AEFC 0019F2F0 00C11568 ... 009EEA90`, r3 = `0x2710`.
+- **Next:** what the fiber is doing now (a 10,000 us wait/poll?) and what
+  main's request is waiting for; what the game expects after "no save
+  data" (a dialog via sysutil, creating new data); module `0xF044`.
+
 ## 2026-11-30 — First real screen: the job body's span was too large
 
 - **Symptom:** with the job body lifted, workload 6's run still ended
