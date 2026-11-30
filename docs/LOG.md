@@ -26,6 +26,40 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-11-30 — Heap lock leak fixed with GT5's memory defaults; main still waits
+
+- **Diagnostics added (runtime, off by default):** `LWM_TRACE_ADDR=<hex>`
+  logs every `sys_lwmutex_lock`/`unlock` of that lwmutex with thread id, lr
+  and 8 guest caller frames (`runtime/ppu/ppu_sysprx.cpp`). The fiber trace
+  now names the host thread of each `run`.
+- **Trace of lwmutex `0x016A8D08`:** main (tid 1) locks/unlocks it 72 times
+  in pairs, then locks it once from `0x00DED900` <- `0x005CA94C` <-
+  `0x005EBE88` and never unlocks. The fiber (on tid 32) then blocks on it.
+- **Cause:** the lock is libc lock 1 (`func_00B97434(1)`, table at
+  `0x016A8CC8`), taken by `func_00B8EFCC`, an atexit-style registration
+  table (count `+0`, end `+4`, capacity `+0x108`). When its static area is
+  full it grows the table with the game's realloc (`0x00A4BF2C`, here
+  `malloc(0x80)` via `memalign(4, n)` on the heap at `0x01675320`). That
+  returned NULL, and the function's error path (`0x00B8F0EC`) returns 1
+  **without unlocking**: the game's own behaviour on allocation failure.
+- **Fix:** GT5's memory switches for GT6 as well (`src/main.cpp`):
+  `PS3_USER_MEM_ACCOUNT=1`, `PS3_PAGE_FAULT=2`, `PS3_MMAPPER_LV2_AREA=1`,
+  `PS3_TIMER_ONESHOT=1`. Measured: all four together, 148 locks / 148
+  unlocks, no deadlock; alone, `USER_MEM_ACCOUNT` still leaks (74/72),
+  `PAGE_FAULT=2` and `MMAPPER_LV2_AREA` change the boot path so the lock is
+  barely reached. Verified as defaults with no environment overrides.
+- **After the fix:** the fiber completes its task and idles in `WaitFlag`
+  (state `wait_flag`, its normal idle). Main still waits in
+  `func_00568C94` (sets `obj+0x48 = 1`, waits on `obj+0x18`); still 1 GPU
+  frame. No function in `0x0056xxxx` both reads `+0x48` and calls the event
+  post `0x00A21E04`, so the server signals elsewhere or through a wrapper.
+- **Lead:** the game's GCM handlers (flip `0x00B7BA28`, user `0x00B7BA80`,
+  second-V `0x00B7BAFC`, vblank `0x00B7BB28`) call `0x00B79AD0` /
+  `0x00B799EC`. Whether main's wait depends on frame completion is not
+  established. Next: identify main's request object class and its server.
+- **Files touched:** `src/main.cpp`, runtime `ppu_sysprx.cpp` and
+  `cellFiberPpuSched.c` (diagnostics only), `docs/LOG.md`.
+
 ## 2026-11-30 — Fiber TLS fix; fiber now deadlocks on a mutex main holds
 
 - **Cause of the counter spin (entry below):** GT6 keeps its "current fiber"

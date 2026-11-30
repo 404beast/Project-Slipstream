@@ -845,7 +845,14 @@ static int locate_project_root(void)
  * - GT6 (BCUS98296) also gets PS3_LWCOND_REAL: like GT5, a worker waits once
  *   on an lwcond and then reads the request it was handed; the 1 ms poll let
  *   it run with none (null reads at 0x009F4500, null write at 0x00A08F98,
- *   longjmp). The other GT5-only defaults are not measured for GT6 yet.
+ *   longjmp).
+ * - GT6 also gets GT5's memory set: PS3_USER_MEM_ACCOUNT, PS3_PAGE_FAULT=2,
+ *   PS3_MMAPPER_LV2_AREA, PS3_TIMER_ONESHOT. Without them the game's heap
+ *   returned NULL for malloc(0x80) during boot; its atexit-style registration
+ *   (func_00B8EFCC) then returned on its error path holding libc lock 1
+ *   (lwmutex 0x016A8D08), and the first fiber deadlocked on it. Measured
+ *   together (148 locks / 148 unlocks); no one of them alone is enough. The
+ *   remaining GT5-only switches are not measured for GT6.
  * - SPURS_LANE_PIN=2: render lanes on cores of their own (Phase 64).
  * - SPURS_LANE_STAGGER_MS=0, GT5 only: start all of a job list's lanes
  *   together (GT5 Phase 44); unless either stagger variable is set.
@@ -896,10 +903,10 @@ static void apply_env_defaults()
         {"PAD_AUTO_INSTALL",     GT5P_INSTALL_PROMPT_FILE, auto_install},
         {"SPURS_READY_GATE",     "1",                true},
         {"PS3_LWCOND_REAL",      "1",                gt5 || gt6},
-        {"PS3_USER_MEM_ACCOUNT", "1",                gt5},
-        {"PS3_TIMER_ONESHOT",    "1",                gt5},
-        {"PS3_PAGE_FAULT",       "2",                gt5},
-        {"PS3_MMAPPER_LV2_AREA", "1",                gt5},
+        {"PS3_USER_MEM_ACCOUNT", "1",                gt5 || gt6},
+        {"PS3_TIMER_ONESHOT",    "1",                gt5 || gt6},
+        {"PS3_PAGE_FAULT",       "2",                gt5 || gt6},
+        {"PS3_MMAPPER_LV2_AREA", "1",                gt5 || gt6},
         {"GCM_SUBCH1_M2MF",      "1",                gt5},
         {"GCM_PARK_TIMEOUT_MS",  "3000",             gt5},
         {"SPURS_LANE_PIN",       "2",                true},
