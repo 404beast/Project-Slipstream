@@ -72334,10 +72334,10 @@ index 90f3221e..5b5bd7f8 100644
                        spu->image_id, value, spu->mfc_tag_mask, mfc->tag_completed,
                        spu->mfc_tag_status,
 diff --git a/runtime/spu/spu_drain.c b/runtime/spu/spu_drain.c
-index 931d3b34..7492490a 100644
+index 931d3b34..0360018e 100644
 --- a/runtime/spu/spu_drain.c
 +++ b/runtime/spu/spu_drain.c
-@@ -1,471 +1,684 @@
+@@ -1,471 +1,693 @@
 -/* SPU_DRAIN trampoline model -- runtime state + stub hooks (faithful-adopt).
 - *
 - * Milestone 1 lands the execution-model plumbing; the per-transfer hooks
@@ -73460,7 +73460,16 @@ index 931d3b34..7492490a 100644
 +                                ctx->gpr[126]._u32[0], ctx->gpr[19]._u32[0], ctx->gpr[26]._u32[0],
 +                                ctx->gpr[27]._u32[0], ctx->gpr[2]._u32[0], ctx->gpr[0]._u32[0],
 +                                ctx->gpr[1]._u32[0],
-+                                ctx->ls[pc], ctx->ls[pc + 1], ctx->ls[pc + 2], ctx->ls[pc + 3]); } }
++                                ctx->ls[pc], ctx->ls[pc + 1], ctx->ls[pc + 2], ctx->ls[pc + 3]);
++                    /* This host thread's last dispatches: how the drain got
++                     * here, without other lanes' lines mixed in. */
++                    { uint32_t rp[48]; unsigned rn = spu_recent_pcs(rp, 48);
++                      fprintf(stderr, "[spu]   irq: srr0=0x%05X int=%u saved=%d resume=0x%05X evstat=0x%X evmask=0x%X frame=%p\n",
++                              ctx->srr0 & SPU_LS_MASK, ctx->int_enable, ctx->irq_saved,
++                              ctx->irq_resume_pc & SPU_LS_MASK, ctx->event_status, ctx->event_mask, ctx->irq_frame);
++                      fprintf(stderr, "[spu]   recent:");
++                      for (unsigned i = 0; i < rn; i++) fprintf(stderr, " %05X", rp[i]);
++                      fprintf(stderr, "\n"); } } }
 +                g_spu_trampoline_fn = spu_indirect_branch;
 +                continue;
 +            }

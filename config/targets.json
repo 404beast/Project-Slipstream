@@ -177,6 +177,7 @@
     "wws_job_pm_ea": "0x013FFE00",
     "wws_job_pm_size": 12160,
     "wws_job_pm_extra_funcs": "0xA2C",
+    "wws_job_bodies": [["0x01325900", 21312, "0x4000"]],
     "spu_registry": "src/gen/spu_workloads_bcus98296.c",
     "boot_from": "bdvd",
     "hdd_title": false,

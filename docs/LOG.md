@@ -26,6 +26,45 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-11-30 — GPURingArray's job body was never lifted (correction to the entry below)
+
+- **Correction:** the drain frame in the entry below was not stale. With
+  this host thread's own dispatch history added to the `drain-resume`
+  message (no other lanes mixed in) and its interrupt state (`srr0` still
+  `0x2D30`, nothing saved, no frame armed), there is no second interrupt:
+  after the IRET the job manager runs `0x2C80` -> `0x3208` and `bisl
+  $r0,$r5` at `0x32BC` **runs job 0** (`r5 = LS[0x1320] + entry`, the
+  `ChangeLoadToRunJob` path). `SPU_LS_WATCH=0x1320,0x4000,0x4010` showed
+  the code buffer is LS `0x4000`, filled by DMA from **`0x01325900`** in the
+  executable (16 KB, then `0x01329900` -> LS `0x8000`, `0x1340` bytes); the
+  `0x4FFBA000` -> `0x9400` transfer is data. That body was not lifted, so the
+  job ran through the fallback; `0x5B90`/`0x5B74` are its own return
+  addresses (`0x4000 + 0x1B90`), and its call into the job-manager service
+  at `0x17B0` and the return to `0x5B90` were legitimate. The runtime's
+  interrupt unwinding is not at fault; no runtime fix was made.
+- **Fix:** `SPU_DUMP_OVL=analysis/spu/ovl,0x4000` found one body,
+  `0x01325900`, 21,312 bytes. `config/targets.json` BCUS98296
+  `"wws_job_bodies": [["0x01325900", 21312, "0x4000"]]` (the key GT5's
+  targets use for dozens of bodies), then `scripts/lift_spu_jobs.py`:
+  850 functions in `generated/spu_lifted/b01325900`; the registry gains the
+  body's `spu_overlay_register_region`.
+- **Result:** the job now runs as lifted code (`... 05BA0 05BA8 05F1C 05F24
+  05BBC 05BC4 02F60 03010 03060 05BF4 ...`), further than before. The run
+  now ends at `pc=0x1788` (lr `0x5C28` in the job): the job calls the
+  job-manager service `0x1788` -> `0x28C8`, which allocates a slot from the
+  bitmask at LS `0x1290`; when the mask is full it enables interrupts and
+  goes to `0x33D0` to wait for one to free, keeping `0x28C8` to retry. Queue
+  head still 1, counter `0x41495FD8` still 1, screen still black.
+- **Next:** what the `0x1290` slots are (DMA tags or output buffers),
+  why all are taken on the job's first request, and what is meant to free
+  them (an interrupt-driven tag completion?).
+- Runtime diagnostic kept: `patches/incremental/drain-resume-history.patch`
+  (folded into the main patch; `setup_runtime.py --check` passes).
+- **Files touched:** `config/targets.json`, `src/gen/spu_workloads_bcus98296.c`
+  (generated registry), `patches/ps3recomp-5244db9-local.patch`,
+  `patches/incremental/drain-resume-history.patch`,
+  `patches/incremental/README.md`, `docs/LOG.md`.
+
 ## 2026-11-30 — The bad frame comes from a stale host drain frame after the interrupt
 
 - **Who wrote `0x5B90`:** `SPU_LS_WATCH=0x3F850` (existing runtime watch;
