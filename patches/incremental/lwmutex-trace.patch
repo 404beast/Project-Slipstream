@@ -1,0 +1,60 @@
+diff --git a/libs/spurs/cellFiberPpuSched.c b/libs/spurs/cellFiberPpuSched.c
+index 8c8ee2d..b2b2c3e 100644
+--- a/libs/spurs/cellFiberPpuSched.c
++++ b/libs/spurs/cellFiberPpuSched.c
+@@ -247,7 +247,7 @@ static void hle_run_fibers(ppu_context* c)
+         if (pick) { pick->state = F_RUNNING; pick->return_to = self; }
+         unlock();
+         if (!pick) break;
+-        if (trace()) fprintf(stderr, "[cellFiber] run %08X\n", pick->ea);
++        if (trace()) fprintf(stderr, "[cellFiber] run %08X on tid %llu\n", pick->ea, (unsigned long long)c->thread_id);
+         /* r13 (thread pointer) and the thread identity belong to the thread
+          * hosting the fiber, not the one that created it: GT6 keeps its
+          * "current fiber" in TLS at r13-0x6FF4, and lwmutex ownership is by
+diff --git a/runtime/ppu/ppu_sysprx.cpp b/runtime/ppu/ppu_sysprx.cpp
+index 922dfdb..04d3bc3 100644
+--- a/runtime/ppu/ppu_sysprx.cpp
++++ b/runtime/ppu/ppu_sysprx.cpp
+@@ -447,10 +447,34 @@ static void lwm_stamp(uint32_t lwm, uint32_t own, uint32_t rec)
+  * diagnostic code may set it around a suspect wait to uncap the [LWM-BLOCK]
+  * logging during that window only (park hunts: gate on state, not counts). */
+ volatile int g_nd_inpump = 0;
++/* LWM_TRACE_ADDR=<hex ea>: log every lock and unlock of that one lwmutex with
++ * the caller's thread id and return address (diagnostic; GT6 bring-up). */
++static uint32_t lwm_trace_addr(void)
++{
++    static long v = -1;
++    if (v < 0) { const char* e = getenv("LWM_TRACE_ADDR"); v = e ? (long)strtoul(e, NULL, 16) : 0; }
++    return (uint32_t)v;
++}
++static void lwm_trace(ppu_context* ctx, uint32_t lwm, const char* op)
++{
++    if (lwm != lwm_trace_addr() || !lwm) return;
++    fprintf(stderr, "[LWM-TRACE] %s lwm=0x%08X tid=%llu lr=0x%08X owner=%u recur=%u callers:", op, lwm,
++            (unsigned long long)ctx->thread_id, (uint32_t)ctx->lr, lwm_owner(lwm), lwm_recur(lwm));
++    uint32_t sp = (uint32_t)ctx->gpr[1];
++    for (int k = 0; k < 8; ++k) {
++        uint32_t back = (uint32_t)vm_read64(sp);
++        if (back <= sp || back - sp > 0x100000u || back >= 0xF0000000u) break;
++        fprintf(stderr, " %08X", (uint32_t)vm_read64(back + 16));
++        sp = back;
++    }
++    fprintf(stderr, "\n");
++}
++
+ static void sys_lwmutex_lock(ppu_context* ctx)
+ {
+     uint32_t lwm = (uint32_t)ctx->gpr[3];
+     uint32_t self = LWM_SELF(ctx);
++    lwm_trace(ctx, lwm, "lock");
+     /* lv2 ABI: r4 = timeout in microseconds, 0 = infinite. The real kernel
+      * returns ETIMEDOUT (0x8001000B) when the wait expires; games rely on that
+      * (e.g. LBP's resource loader locks with a 2s timeout in a retry loop so a
+@@ -527,6 +551,7 @@ static void sys_lwmutex_unlock(ppu_context* ctx)
+ {
+     uint32_t lwm = (uint32_t)ctx->gpr[3];
+     uint32_t rc = lwm_recur(lwm);
++    lwm_trace(ctx, lwm, "unlock");
+     if (rc > 1) {                       /* recursive hold: count down, keep the lock */
+         lwm_stamp(lwm, lwm_owner(lwm), rc - 1);
+         lwm_order(lwm, LWM_SELF(ctx), "recursive-release");
