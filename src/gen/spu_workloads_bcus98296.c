@@ -169,10 +169,10 @@ void gt5p_spu_register_all(void)
     spu_workload_register_img(0xFE031AF67ED048DEULL, gt5p_jFE031AF6_spu_func_00000000, 16,
                               "jFE031AF6");
 
-    /* job body at 0x01325900, 21312 bytes, runs at LS 0x4000 */
+    /* job body at 0x01325900, 9616 bytes, runs at LS 0x4000 */
     spu_begin_image(17);
     gt5p_b01325900_spu_recomp_register();
-    spu_overlay_register_region(0x01325900u, 21312u, 17);
+    spu_overlay_register_region(0x01325900u, 9616u, 17);
 
     spu_begin_image(0);
 

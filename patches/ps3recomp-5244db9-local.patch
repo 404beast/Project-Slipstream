@@ -72334,10 +72334,10 @@ index 90f3221e..5b5bd7f8 100644
                        spu->image_id, value, spu->mfc_tag_mask, mfc->tag_completed,
                        spu->mfc_tag_status,
 diff --git a/runtime/spu/spu_drain.c b/runtime/spu/spu_drain.c
-index 931d3b34..0360018e 100644
+index 931d3b34..ca3515b7 100644
 --- a/runtime/spu/spu_drain.c
 +++ b/runtime/spu/spu_drain.c
-@@ -1,471 +1,693 @@
+@@ -1,471 +1,708 @@
 -/* SPU_DRAIN trampoline model -- runtime state + stub hooks (faithful-adopt).
 - *
 - * Milestone 1 lands the execution-model plumbing; the per-transfer hooks
@@ -73476,6 +73476,21 @@ index 931d3b34..0360018e 100644
 +        }
 +        {
 +            extern void spu_restart_dispatch(spu_context*);
++            /* A policy-module run's drain that finds no lifted code at pc
++             * unwinds the whole run: say which images it tried. */
++            if (ctx->policy_mode) {
++                static volatile long s_dm;
++                if (__atomic_add_fetch(&s_dm, 1, __ATOMIC_RELAXED) <= 16) {
++                    fprintf(stderr, "[spu] drain-miss pc=0x%05X return_pc=0x%05X img=%d ovl=%d task=%d depth=%u spans:",
++                            (unsigned)(ctx->pc & SPU_LS_MASK), (unsigned)(return_pc & SPU_LS_MASK),
++                            ctx->image_id, (int)ctx->resident_ovl, (int)ctx->resident_task, ctx->host_depth);
++                    for (unsigned slot = 0; slot < 4; ++slot)
++                        if (ctx->resident_code[slot].image_id)
++                            fprintf(stderr, " %d@0x%05X+0x%X", ctx->resident_code[slot].image_id,
++                                    ctx->resident_code[slot].lsa, ctx->resident_code[slot].size);
++                    fprintf(stderr, "\n");
++                }
++            }
 +            SPU_DRAIN_POP_IRQ();
 +            SPU_IRQSTAT(SPU_IST_DRAIN_RESTART);
 +            spu_restart_dispatch(ctx);

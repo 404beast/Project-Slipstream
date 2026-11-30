@@ -26,6 +26,41 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-11-30 — First real screen: the job body's span was too large
+
+- **Symptom:** with the job body lifted, workload 6's run still ended
+  outside the exit, at `pc=0x1788` (a job-manager service the job calls).
+  `SPU_LS_WATCH=0x1290` (the DMA-tag slot mask, initial `0x000000FF`) saw no
+  reads or writes, so the allocator at `0x28C8` never ran; the earlier
+  reading "all slots taken" was wrong.
+- **Cause:** a new `drain-miss` diagnostic (below) showed the drain giving up
+  at `0x5BF0`, inside the job, with `img=1` and **no resident code span**.
+  The body registered as 21,312 bytes from LS `0x4000` (to `0x9340`); the
+  job's parameter DMA lands at LS `0x9280` (0x30 bytes from `0x41494FA0`),
+  inside that span from another source address, so
+  `spu_overlay_note_get` evicted the body. Afterwards a return into job code
+  from a nested job-manager call resolved nowhere and the run unwound. The
+  body's content ends at offset `0x2590` (LS `0x6590`); the rest of the dump
+  is zeros (bss/scratch the job's buffers reuse).
+- **Fix:** `config/targets.json` body size 21,312 -> **9,616** (`0x2590`),
+  re-lift.
+- **Result (windowed, 35 s):** workload 6 runs every frame (1,787
+  dispatches) and each run ends at the exit-to-kernel `0x9C0`; job 0 is
+  stored (`lastStore=1`) and the queue drains (head 3). **1,785 frames
+  presented with 11 draws each** (was 1). Screenshots at 10/20/35 s show the
+  game's opening publisher card with an animated loading indicator: the
+  first real GT6 screen. The main thread's snapshot stack is unchanged
+  (`00568CCC` ...), so its first request may still be pending while the
+  per-frame pipeline runs.
+- Runtime diagnostic kept: `patches/incremental/drain-miss-images.patch`
+  (folded into the main patch; `setup_runtime.py --check` passes).
+- **Next:** see whether boot continues past the opening card (longer
+  windowed run, screenshots), whether main's wait ever returns, audio.
+- **Files touched:** `config/targets.json`, `src/gen/spu_workloads_bcus98296.c`,
+  `patches/ps3recomp-5244db9-local.patch`,
+  `patches/incremental/drain-miss-images.patch`,
+  `patches/incremental/README.md`, `docs/LOG.md`.
+
 ## 2026-11-30 — GPURingArray's job body was never lifted (correction to the entry below)
 
 - **Correction:** the drain frame in the entry below was not stale. With
