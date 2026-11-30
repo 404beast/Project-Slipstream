@@ -1210,7 +1210,11 @@ int main(int argc, char* argv[])
     /* Ticks a DMA-list stall-and-notify interrupt is held off
      * (config/targets.json spu_sn_defer; SPU_SN_DEFER=<n> overrides). */
     spu_sn_defer_set_default(GT5P_SPU_SN_DEFER);
+#if GT5P_ENABLE_SPU
     gt5p_spu_register_all();   /* after the ELF load: fingerprints the loaded image */
+#else
+    fprintf(stderr, "[GT5P] SPU images not built (GT5P_ENABLE_SPU=OFF): no SPU workloads registered\n");
+#endif
     gt5p_audio_select_native(); /* before any SPU job or lookup cache can run */
 
     uint32_t entry_addr = (uint32_t)elf.func_addr;

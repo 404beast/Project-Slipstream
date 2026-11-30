@@ -218,6 +218,17 @@ if(GT5P_ENABLE_SPU AND GT5P_SPU_SHUFB_OR)
         message(FATAL_ERROR "Shuffle OR requires the private candidate runtime; see docs/spu-codegen.md")
     endif()
 endif()
+# Native replacements hooked into lifted SPU blocks (scripts/spu_native_patch.py).
+# These are always compiled (add_executable below), so their include path must
+# not depend on GT5P_ENABLE_SPU: with SPU off they failed on spu_context.h.
+set_source_files_properties(src/gt5p_spu_native.c PROPERTIES
+    INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu")
+# The car render job's triangle loop as native code (jump hook at b0196FF40 0xAF88,
+# spu_native_hooks); its AVX2 code is chosen at run time.
+set_source_files_properties(src/gt5p_native_cull.c PROPERTIES
+    INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
+set_source_files_properties(src/gt5p_native_eiger.c PROPERTIES
+    INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
 if(GT5P_ENABLE_SPU)
     file(GLOB GT5P_SPU_LIFTED CONFIGURE_DEPENDS
         "${GT5P_SPU_GENERATED_DIR}/*/spu_recomp.c")
@@ -228,15 +239,6 @@ if(GT5P_ENABLE_SPU)
     # the include to these TUs so the huge PPU chunks keep their cached command.
     set_source_files_properties(${GT5P_SPU_SOURCES} PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu")
-    # Native replacements hooked into lifted SPU blocks (scripts/spu_native_patch.py).
-    set_source_files_properties(src/gt5p_spu_native.c PROPERTIES
-        INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu")
-    # The car render job's triangle loop as native code (jump hook at b0196FF40 0xAF88,
-    # spu_native_hooks); its AVX2 code is chosen at run time.
-    set_source_files_properties(src/gt5p_native_cull.c PROPERTIES
-        INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
-    set_source_files_properties(src/gt5p_native_eiger.c PROPERTIES
-        INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
     # SSE4.1 for the lifted SPU code only. Its helpers (spu_shufb above all)
     # have a vector form behind __SSE4_1__ and fall back to a byte loop without
     # it; that loop was a sixth of the sound job thread. Any CPU with a D3D12
@@ -369,6 +371,13 @@ else()
     list(APPEND GT5P_MAIN_DEFS "GT5P_SPURS_SYNTH_DONE=0")
 endif()
 list(APPEND GT5P_MAIN_DEFS "GT5P_SPU_SN_DEFER=${GT5P_SN_DEFER}")
+# Without SPU the registry (spu_registry) is not compiled, so main.cpp must not
+# call gt5p_spu_register_all (it failed to link with GT5P_ENABLE_SPU=OFF).
+if(GT5P_ENABLE_SPU)
+    list(APPEND GT5P_MAIN_DEFS "GT5P_ENABLE_SPU=1")
+else()
+    list(APPEND GT5P_MAIN_DEFS "GT5P_ENABLE_SPU=0")
+endif()
 set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_MAIN_DEFS}")
 # Native controller facts belong to this executable, never to another target.
 set(GT5P_CONTROLS_DEFS "")
