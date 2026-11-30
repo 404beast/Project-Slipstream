@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="assets/banner.png" width="1280"
+       alt="Project Slipstream. Silver and red wordmark over a dark, rainy forest race track with red-and-white kerbs.">
+</p>
+
 # Project Slipstream
 
 **A fan recompilation project for a PS3 racing game: an unofficial native PC port, built on your PC from your own disc.**
