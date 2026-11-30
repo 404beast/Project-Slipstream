@@ -616,6 +616,7 @@ extern "C" void spurs_pm_debug_dump_to(FILE*);
 extern "C" void rsx_d3d12_debug_dump_to(FILE*);
 extern "C" void pad_debug_milestones_to(FILE*);
 extern "C" void gt5p_debug_main(FILE*);
+extern "C" void cellfiber_sched_debug_dump(FILE*);   /* libs/spurs/cellFiberPpuSched.c */
 extern "C" volatile LONG g_rsx_shader_busy, g_rsx_shaders_pending, g_rsx_shaders_compiled, g_rsx_pipelines_built;
 extern "C" volatile LONG g_rsx_shader_preload_busy, g_rsx_shader_preload_total, g_rsx_shader_demand_total;
 
@@ -630,6 +631,8 @@ extern "C" void gt5p_debug_snapshot(FILE* out)
     __except(EXCEPTION_EXECUTE_HANDLER) { fprintf(out, "Milestones unavailable\n"); }
     __try { gt5p_debug_main(out); }
     __except(EXCEPTION_EXECUTE_HANDLER) { fprintf(out, "Main context unavailable\n"); }
+    __try { cellfiber_sched_debug_dump(out); }
+    __except(EXCEPTION_EXECUTE_HANDLER) { fprintf(out, "Fibers unavailable\n"); }
     for (int i = 0; i < PPU_THREAD_MAX; i++) {
         __try {
             const ppu_thread_info* t = &g_ppu_threads[i];
@@ -1026,6 +1029,21 @@ static DWORD WINAPI present_thread(LPVOID)
             next_tick = qpc_now();   /* fell behind -- resync */
 
         dump_threads();
+        /* GT5P_SNAPSHOT_AT_MS=<ms> (off by default): print the debug snapshot,
+         * main thread registers included, once that long after this loop
+         * starts, whether or not anything has been presented. The stall dump
+         * needs 200 presents first, so it cannot see a title that never
+         * reaches its first frame (GT6 bring-up). */
+        /* GT5P_SNAPSHOT_EVERY_MS=<ms>: repeat it at that interval (up to 8). */
+        { static long long at = -2, every = 0; static int left = 8; static ULONGLONG t0 = 0;
+          if (at == -2) { const char* e = getenv("GT5P_SNAPSHOT_AT_MS"); at = e && atoll(e) > 0 ? atoll(e) : -1; t0 = GetTickCount64();
+                          const char* r = getenv("GT5P_SNAPSHOT_EVERY_MS"); every = r && atoll(r) > 0 ? atoll(r) : 0; }
+          if (at > 0 && GetTickCount64() - t0 >= (ULONGLONG)at) {
+              at = (every && --left > 0) ? at + every : -1;
+              fprintf(stderr, "[snapshot] GT5P_SNAPSHOT_AT_MS\n");
+              gt5p_debug_snapshot(stderr);
+              fflush(stderr);
+          } }
         renderer_failure_check();
         stall_dump_check(s_rsx_live ? p_pres_total : rsx_d3d12_backend_present_count(),
                          !s_rsx_live && rsx_d3d12_backend_present_suspended());

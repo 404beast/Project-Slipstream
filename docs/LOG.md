@@ -26,6 +26,161 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-11-30 — Fiber TLS fix; fiber now deadlocks on a mutex main holds
+
+- **Cause of the counter spin (entry below):** GT6 keeps its "current fiber"
+  in TLS at `r13 - 0x6FF4` (`0x00A2F368` sets it, `0x00A2F348`/`0x00A2F40C`
+  read it; the run wrappers clear it after `RunFibers`). The scheduler gave
+  each fiber its *creator's* r13 and thread id, so a fiber hosted by another
+  thread used the wrong thread's TLS and the task manager did not see it as a
+  fiber.
+- **Fix (runtime, `cellFiberPpuSched.c`):** at every switch-in the fiber gets
+  the hosting thread's r13 and thread id (on hardware r13 is the thread's,
+  not the fiber's). Also: the fiber dump prints the 6 words at r3.
+- **Result:** the fiber leaves the counter loop and runs game logic (its back
+  chain shares frames with main's: `0x009C6194`, `0x009B0770`, ...). Still
+  1 frame. Repeated snapshots: the fiber is **blocked** (same r1/lr for
+  25 s) in `sys_lwmutex_lock(0x016A8D08)` from a recursive-lock wrapper
+  (`func_00B988D0`, which calls `sys_ppu_thread_get_id` first). The lwmutex
+  words: owner **1 (main)**, recursion 1, attr 2. Main holds it while
+  waiting for the request the fiber is serving: a deadlock. Host thread of
+  the fiber: tid 32 (`9qstY`), inside run wrapper `0x00A2FAD0`.
+- **Hypotheses (not checked):** on hardware this fiber runs on the main
+  thread (re-locking a recursive mutex the thread holds succeeds), so either
+  the wrong thread runs it here, or main is meant to run fibers while it
+  waits. Next: find which thread(s) call the run wrappers `0x00A2F8B8` /
+  `0x00A2FAD0` and how main's wait path (`func_00568C94` -> `0x00A21D50`)
+  relates to the fiber scheduler.
+
+## 2026-11-30 — Clean boot; first GPU frame; libfiber scheduler; fiber spins on a counter
+
+**Clean boot after the 20 seeds** (re-lift 85,414 functions, build 8.1 min):
+60 s headless, 0 unresolved indirect calls, 0 null accesses, 0 SPU misses,
+no abort, 110 file opens. All 15 SPU jobs run.
+
+**Windowed boot (first time).** New script (scratchpad) starts `gt6.exe`
+with a window and saves `PrintWindow` shots to `scratch/pv/`. First result: a
+1280x720 **white** window, nothing presented. GCM setup is complete (4 display
+buffers 1280x720 pitch 6144, flip mode, flip/vblank/user/queue handlers,
+tiles, Z-cull). Headless boots skip the renderer (`rsx backend init skipped
+-- headless`), so from here on bring-up boots run windowed.
+
+**Diagnostics added (off by default):**
+- `src/gt5p_present.cpp`: `GT5P_SNAPSHOT_AT_MS=<ms>` prints the full debug
+  snapshot once after that long, presents or not (the stall dump needs 200
+  presents first); `GT5P_SNAPSHOT_EVERY_MS=<ms>` repeats it (max 8).
+- `src/main.cpp` `gt5p_debug_main`: main thread's guest back chain
+  ("Main callers").
+- The snapshot also prints every live fiber (state, registers, back chain).
+- Existing and useful here: `GT5P_THREADS=2` + `GT5P_STALL_STACKS=1`.
+
+**Main thread waits** in the game's event wait (`0x00A21D50`, lwcond) from
+`func_00568C94` (sets `obj+0x48 = 1`, waits on `obj+0x18`). Ruled out: GT5's
+other default switches (all set via environment: no change); SPURS
+`GPURingArray` (wid 6) re-dispatches millions of times with nothing queued
+(`ready=1`), probably an idle poll, not the blocker.
+
+**Fibers are central.** All 13 GT6 cellFiber imports named by NID (exact
+matches): `_cellFiberPpuInitialize`, `_cellFiberPpuSchedulerAttributeInitialize`,
+`cellFiberPpuInitializeScheduler`, `cellFiberPpuFinalizeScheduler`,
+`_cellFiberPpuAttributeInitialize`, `cellFiberPpuCreateFiber`,
+`cellFiberPpuRunFibers`, `cellFiberPpuCheckFlags`, `cellFiberPpuWaitFlag`,
+`cellFiberPpuWaitSignal`, `cellFiberPpuSendSignal`, `cellFiberPpuJoinFiber`,
+`cellFiberPpuExit`. The game's task abstraction (OPDs `0x014E0848`-`0x014E0898`)
+backs tasks with threads or fibers; fiber entry is OPD `0x014E0848` (code
+`0x00A2F464`). Only 4 were unresolved, but the runtime's `cellFiber.c` is a
+simplified API whose `cellFiberPpuCreateFiber` has a different argument list
+and calls the entry as a host pointer; no fiber had ever run.
+
+**Fix (runtime): `libs/spurs/cellFiberPpuSched.c`**, the libfiber scheduler API
+on Windows fibers running guest code. Per guest fiber: a host fiber (16 MB
+reserve), its own `ppu_context` (r1 on the title's stack, r2 from the OPD,
+r3 = arg, creator's thread id and r13). `RunFibers` switches into ready
+fibers by priority until none is ready; `WaitFlag`/`WaitSignal`/`JoinFiber`/
+`Exit` park the fiber; `CheckFlags`, `SendSignal` and exit make fibers
+ready; from a plain thread `WaitFlag`/`JoinFiber` poll. Argument layouts read
+from GT6's call sites; remaining semantics marked as assumptions in the file.
+Registered as context handlers (dispatched before the generated table, so
+they shadow the old CreateFiber). Plus `ppu_lookup_code()` exported from
+`runtime/ppu/ppu_loader.cpp` and the register call in `ppu_sysprx.cpp`.
+`CELL_FIBER_SCHED=0` off, `CELL_FIBER_TRACE=1` logs switches.
+
+**Result:**
+- The scheduler initialises, one fiber is created and runs, parks on its
+  flag, and is resumed each time its host thread clears the flag and calls
+  `RunFibers`.
+- **First GPU frame:** the window turns **black**; the renderer reports
+  `frames=1 draws=1` (a `CLEAR_SURFACE` to black plus sync-label writes).
+- Then the fiber runs a task that never finishes. Repeated snapshots show it
+  looping in `func_00567FF8`: it waits for a 64-bit counter at `obj+0x2A0`
+  to reach a target, calling the game's "yield" (`func_007DC184`) each pass.
+  On the fiber the task manager (vtable `+0x10`) says "not a fiber context",
+  so yield takes the timed-sleep path, which returns at once because a timer
+  object's running byte (`+0x5C` of the object at `0x0164ABA0`) is 0. So the
+  fiber spins, and the counter never moves. The known stores to `+0x2A0`
+  are resets to 0; the increment is not found yet.
+- New unresolved import seen: `cellMusicInitialize2` (cellMusicUtility).
+
+**Next:** find what advances `obj+0x2A0` (a frame or time counter is the
+working hypothesis), and why the task manager does not treat the fiber as a
+fiber (vtable `+0x10` of the object at `*(0x0159CC24)`).
+
+## 2026-11-30 — SPU capture rounds 7-16; "vector too long" abort; more computed branches
+
+- **Rounds 7-15:** one new job per round as before. **Round 16: no miss**
+  (15 job images, 6,756 SPU functions lifted). File opens 4 -> 116: the game
+  creates `PDIPFS/K/PD.fdupm` and `PD.fdupi` (257,576 B), maps IO
+  (`MapEaIoAddress(ea=0x5FE00000, io=0x0FE00000, size=0x100000)`), and starts
+  more threads (`sgx-audio-thr`, `TM_FFB_WorkerThread`, ...).
+- **Then:** the game printed `exception: vector<T> too long`, `abort() is
+  called from 0x0000000000b89138`, its own guest backtrace, and
+  `sys_process_exit(1)`. The process exited before 60 s.
+- **Cause (likely):** 3,478 unresolved indirect branches in that boot, into
+  two computed-branch sites the lift had no entries for:
+  1. `0x00A4FDDC`: a small memset (`count < 16`) that `bctr`s into a ladder
+     of 15 `stb` ending in `blr` at `0x00A4FE1C` (entries
+     `0x00A4FDE0`-`0x00A4FE1C`, 16). Every call to it skipped its stores.
+  2. `0x00987910`: a state machine inside `func_0098759C` loads its state
+     from `+0x24`, indexes a 6-entry table at `0x01419550` (`lwzx`, no bounds
+     check, so `jumptables.py` misses it) and `bctr`s. Targets
+     `0x009878B8`, `0x00987914`, `0x0098792C`, `0x00987A08`.
+- **Whole-binary scan** for both shapes (lis/addi base -> lwzx table ->
+  mtctr/bctr, and lis/addi base - scaled count -> mtctr/bctr into a ladder
+  ending just after the bctr): exactly these two sites have unseeded targets.
+  Output in `analysis/bctr_scan.json`.
+- **Fix:** 20 seeds added to `config/extra_seeds_bcus98296.json` (4,644 ->
+  4,664); full PPU re-lift, rebuild, capture boot (result in the next entry).
+
+## 2026-11-30 — SPU bring-up: job manager lifted, capture rounds 1-6
+
+- **Job manager:** all 8 workloads the game adds (`Wws_Job/ElemSetRenderHP`,
+  `ElemSetRender`, `ElemSetUpdate`, `ElemSetGeneral`, `ElemSetImmed`,
+  `MdlSetJobArray`, `GPURingArray`, `GPUSyncArray`) use one policy module,
+  `pm=0x013FFE00`, 12,160 bytes (GT5: 12,032). Added `wws_job_pm_ea` /
+  `wws_job_pm_size` to the `BCUS98296` target. `wws_job_pm_extra_funcs`
+  (GT5's interrupt-handler entry `0xA2C`) left out: unknown for GT6, and no
+  miss inside the module has been seen yet. No `wws_job_bodies` yet.
+- **Policy-only lift:** 194 SPU functions; `src/gen/spu_workloads_bcus98296.c`
+  generated. `spu_native_patch`/`spu_regpromo`/`spu_region`: nothing for GT6.
+  Build with `GT5P_ENABLE_SPU=ON` works (only SPU files recompile).
+- **Capture loop** (`SPU_DUMP_MISS=analysis/spu/dump`, 60 s headless boot per
+  round, then `lift_spu_jobs.py`, the SPU patches and a rebuild):
+  - Round 1: first job captured (`F523F26F…`, 64,912 B; loaded from
+    `0x0139D280` in the executable).
+  - Round 2: that job now **runs** (ENTER, returns to the job manager, runs 4
+    times per boot); 4 flip lines appear for the first time. Next job missed.
+  - Rounds 3-6: exactly one new job per round (a miss stalls the chain, so a
+    boot can only capture one). 6 captures, 2,758 SPU functions lifted, no
+    null accesses, no lift or build errors.
+  - Captures are game code: kept in `analysis/spu/dump/` (ignored); only their
+    fingerprints go into the tracked registry.
+- **Not done (considered):** treating a missed job as completed so one boot
+  captures many. The miss path returns "not run" to its caller; faking
+  completion would let the game continue on wrong data and make later
+  captures unreliable. Kept one-per-round.
+- **Files touched:** `config/targets.json`, `src/gen/spu_workloads_bcus98296.c`
+  (new, generated), `docs/LOG.md`.
+
 ## 2026-11-30 — Disc data in place: GT.VOL read, PDIPFS cache started
 
 - **Done:** extracted `PS3_GAME/PARAM.SFO` (1,192 B) and

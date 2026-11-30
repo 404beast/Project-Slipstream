@@ -121,6 +121,20 @@ extern "C" void gt5p_debug_main(FILE* out)
         (unsigned long long)g_main_ctx.lr, (unsigned long long)g_main_ctx.ctr);
     for (int r = 0; r < 32; r++) fprintf(out, "r%d=%016llX%s", r,
         (unsigned long long)g_main_ctx.gpr[r], r % 4 == 3 ? "\n" : " ");
+    /* The guest back chain from r1, as the thread dump prints it for the
+     * other threads (GT5P_STALL_STACKS): saved LR at back+16. Racy read of a
+     * live stack, so bounded and guarded. */
+    fprintf(out, "Main callers:");
+    __try {
+        uint32_t sp = (uint32_t)g_main_ctx.gpr[1];
+        for (int k = 0; k < 16; ++k) {
+            uint32_t back = (uint32_t)vm_read64(sp);
+            if (back <= sp || back - sp > 0x100000u || back >= 0xF0000000u) break;
+            fprintf(out, " %08X", (uint32_t)vm_read64(back + 16));
+            sp = back;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { fprintf(out, " unavailable"); }
+    fprintf(out, "\n");
 }
 
 /* How the HLE libraries call back into lifted code (ps3emu/guest_call.h). The
