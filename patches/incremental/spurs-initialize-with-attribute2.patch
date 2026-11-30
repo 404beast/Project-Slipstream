@@ -1,0 +1,40 @@
+diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
+index a51603d..cdf2186 100644
+--- a/libs/spurs/cellSpurs.c
++++ b/libs/spurs/cellSpurs.c
+@@ -783,6 +783,22 @@ s32 cellSpursInitializeWithAttribute(CellSpurs* spurs,
+     return spurs_initialize_common(spurs_ea, attr->nSpus, (const char*)attr->prefix);
+ }
+ 
++/* The CellSpurs2 form (NID 0x30AA96C4): same arguments, an instance that is
++ * twice the size on hardware for up to 32 workloads. This runtime keys its
++ * instance by EA and does not lay the guest object out, so the plain path
++ * serves it. Unimplemented, Gran Turismo 6 (BCUS98296) got no SPURS instance
++ * and read through a null pointer straight after. SPURS_INIT2_OFF=1: old
++ * behaviour (unresolved import). */
++s32 cellSpursInitializeWithAttribute2(CellSpurs* spurs,
++                                      const CellSpursAttribute* attr)
++{
++    const char* off = getenv("SPURS_INIT2_OFF");
++    if (off && off[0] == '1')
++        return CELL_OK;
++    printf("[cellSpurs] InitializeWithAttribute2 -> InitializeWithAttribute\n");
++    return cellSpursInitializeWithAttribute(spurs, attr);
++}
++
+ static void spurs_cancel_attached_queues(u32 spurs_ea);  /* defined with the queue table */
+ 
+ s32 cellSpursFinalize(CellSpurs* spurs)
+diff --git a/libs/spurs/cellSpurs.h b/libs/spurs/cellSpurs.h
+index c68ac8e..eb35394 100644
+--- a/libs/spurs/cellSpurs.h
++++ b/libs/spurs/cellSpurs.h
+@@ -187,6 +187,8 @@ s32 cellSpursInitialize(CellSpurs* spurs, s32 nSpus, s32 spuPriority,
+                         s32 ppuPriority, u8 exitIfNoWork);
+ s32 cellSpursInitializeWithAttribute(CellSpurs* spurs,
+                                      const CellSpursAttribute* attr);
++s32 cellSpursInitializeWithAttribute2(CellSpurs* spurs,
++                                      const CellSpursAttribute* attr);
+ s32 cellSpursFinalize(CellSpurs* spurs);
+ 
+ s32 cellSpursAttributeInitialize(CellSpursAttribute* attr, s32 nSpus,

@@ -692,6 +692,7 @@ extern "C" {
     void cellSheapQueryFree(void);
     void cellSpursInitialize(void);
     void cellSpursInitializeWithAttribute(void);
+    void cellSpursInitializeWithAttribute2(void);
     void cellSpursFinalize(void);
     void cellSpursAttributeInitialize(void);
     void _cellSpursAttributeInitialize(void);
@@ -1944,6 +1945,7 @@ extern "C" void ppu_hle_register_all(void) {
     ps3_hle_register(0x7FA23275u, "cellSheapQueryFree", (void*)cellSheapQueryFree);
     ps3_hle_register(0xACFC8DBCu, "cellSpursInitialize", (void*)cellSpursInitialize);
     ps3_hle_register(0xAA6269A8u, "cellSpursInitializeWithAttribute", (void*)cellSpursInitializeWithAttribute);
+    ps3_hle_register(0x30AA96C4u, "cellSpursInitializeWithAttribute2", (void*)cellSpursInitializeWithAttribute2);
     ps3_hle_register(0xCA4C4600u, "cellSpursFinalize", (void*)cellSpursFinalize);
     ps3_hle_register(0x9A079B6Bu, "cellSpursAttributeInitialize", (void*)cellSpursAttributeInitialize);
     ps3_hle_register(0x95180230u, "_cellSpursAttributeInitialize", (void*)_cellSpursAttributeInitialize);
