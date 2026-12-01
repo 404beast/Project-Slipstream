@@ -26,6 +26,65 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-12-01 — The stall after the skipped wait: an SPU display list never refills a FIFO park
+
+Only seen with the teardown wait skipped (`GT6_FENCE_NB`, scratch probe),
+so it may be a side effect of that skip; no change made.
+
+- **Symptom:** ~8 s after the last organizer swap, `[stall] no present for
+  3000 ms`; afterwards one frame per ~10 s.
+- **Render thread (tid 30):** in the frame step at `0x007FAC90` ->
+  `func_00B793DC`, waiting (5 s timeout, `0x4C4B40` us) on the lv2
+  mutex/cond `0x016A83B8` while the posted flip `*(u32*)0x016A8274` is
+  set. `func_00B788FC` (via OPD `0x014E4800`) posts the flip and resets the
+  flip status. The wake comes from the title's **user-command handler**
+  `0x00B7BA80` (OPD `0x014E4858`, registered with
+  `cellGcmSetUserHandler` at `0x00B7B98C`): cause 0 signals `0x016A83B8`
+  through `0x00B79AD0` (`sys_cond_signal_all` if a waiter flag is set);
+  cause 1 runs a callback queued on the posted flip.
+- **Tick thread (tid 32):** `func_007FAFB0` will not start tick N+1 until
+  the frame count at `this+0x198` reaches it; it waits on lwcond
+  `0x4FFD4AE0` (`this+0x38`), so it stalls with the render thread.
+- **Why no user command:** `[cellGcmSys] park at io 00BB76A8 / 014976A8
+  unpatched for 500 ms: following put`, then `FIFO resync
+  (jump-park-timeout)`. The GPU parks at a jump waiting for an SPU display
+  list block. The block is never written, the resync skips the list with
+  its user command, and the user-command count stays frozen (2936).
+- **Tried `GCM_PARK_TIMEOUT_MS=3000`** (GT5 Phase 23's setting): the park
+  just holds to 2985 ms, then resyncs the same way. The block is not late;
+  it is never produced.
+- **SPU side at the stall:** workload 6 (job queue `0x01681C80`) is idle,
+  `busy=0 ready=0`, with entries left in its queue (`0000000241495FD8`,
+  `005000014148C440`). `0x41495FD8` is in the same area as the park
+  (`ea 0x414976A8`). So the display-list job chain is not kicked for the
+  next frame. Workload 1 is busy (5 lanes, 2 dispatches, long-running).
+- **Audio:** `cellAudio` reports NaN input (`input_nan=768`) from the
+  same point; not looked at.
+- **Next:** settle the teardown wait first. If the stall still shows
+  without the skip, trace who kicks workload 6 (its ready count) after the
+  last swap.
+- **Files touched:** `docs/LOG.md` (probes in `generated/`, restored).
+
+## 2026-12-01 — Failed: reading the wait's values in RPCS3 through a game patch
+
+- **Idea:** an RPCS3 patch on `func_003E4F68` (`0x003E4FE0`-`0x003E4FF4`:
+  `nop` the first check, then each pass sleeps `0x4000 + (counter -
+  target)` us), so the `sys_timer` trace would show the values with no
+  debugger. Encodings checked with capstone against `EMAIN.ELF`.
+- **Result:** RPCS3 v0.0.44 (`--no-gui`) loaded `patches/imported_patch.yml`
+  and `config/patch_config.yml` (it reported a format error when the title
+  was `All` and the serial was not), but applied nothing. A control patch
+  (`0x003FF5E0`, the unload's 2 ms sleep `0x7D0` -> `0x7D1`) did not show
+  either. Tried title/serial/version as `All`, then as the game's own title,
+  `BCUS98296`, `01.00` (`APP_VER=01.00` in the log). No "applied" line, no
+  error. Cause not found; dropped.
+- **Unchanged result across the four extra runs:** `9qstY` again shows only
+  the 2 ms unload loop (8-14 passes) and the 16 ms loop (34-42 passes),
+  never `usleep(10000)`.
+- **Cleanup:** the patch file, the patch config and the per-game config were
+  removed; `RPCS3.log` holds the last run.
+- **Files touched:** `docs/LOG.md`.
+
 ## 2026-12-01 — RPCS3 runs the renderer unload but its wait never sleeps
 
 - **How measured:** RPCS3 v0.0.44-20683-26c0f450, LLVM PPU, a temporary
