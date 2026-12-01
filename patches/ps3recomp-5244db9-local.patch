@@ -12416,10 +12416,10 @@ index ea160aa4..789557de 100644
  s32 sceNpManagerGetNpId(SceNpId* npId);
 diff --git a/libs/spurs/cellFiberPpuSched.c b/libs/spurs/cellFiberPpuSched.c
 new file mode 100644
-index 00000000..2c825737
+index 00000000..5dcabf08
 --- /dev/null
 +++ b/libs/spurs/cellFiberPpuSched.c
-@@ -0,0 +1,497 @@
+@@ -0,0 +1,519 @@
 +/*
 + * ps3recomp - libfiber PPU scheduler API (cellFiberPpu* with a scheduler)
 + *
@@ -12530,6 +12530,7 @@ index 00000000..2c825737
 +static struct { uint32_t lr, n; } s_prof_tab[PROF_N];
 +static volatile LONG    s_prof_samples;
 +static volatile LONG64  s_pass_n, s_pass_us, s_pass_max_us;
++static volatile LONG   s_pass_gen;
 +static int prof(void) { if (s_prof < 0) { const char* e = getenv("CELL_FIBER_PROF"); s_prof = e ? atoi(e) : 0; } return s_prof; }
 +static DWORD WINAPI prof_thread(LPVOID p)
 +{
@@ -12568,6 +12569,26 @@ index 00000000..2c825737
 +                if (!s_prof_tab[i].n) { s_prof_tab[i].lr = lr; s_prof_tab[i].n = 1; break; }
 +            }
 +            InterlockedIncrement(&s_prof_samples);
++            /* CELL_FIBER_PROF_SEQ=1: the order of callers within one pass,
++             * as runs of equal samples (1 sample = ~1 ms), dumped once for a
++             * pass that has been running for 2 s (a fiber stuck in a wait):
++             * what it did between its switch-in and the wait. */
++            static int seq = -1;
++            if (seq < 0) { const char* e = getenv("CELL_FIBER_PROF_SEQ"); seq = e && e[0] == '1'; }
++            if (seq) {
++                static uint32_t gen = (uint32_t)-1, n = 0, run = 0, dumped = 0;
++                static struct { uint32_t lr, cnt; } q[2048];
++                if (gen != (uint32_t)s_pass_gen) { gen = (uint32_t)s_pass_gen; n = 0; run = 0; dumped = 0; }
++                run++;
++                if (n && q[n - 1].lr == lr) q[n - 1].cnt++;
++                else if (n < 2048) { q[n].lr = lr; q[n].cnt = 1; n++; }
++                if (run == 2000 && !dumped) {
++                    dumped = 1;
++                    fprintf(stderr, "[fiber-seq] pass %u running 2 s, %u runs:", gen, n);
++                    for (uint32_t i = 0; i < n; i++) fprintf(stderr, "%s %08X x%u", (i % 12) ? "" : "\n[fiber-seq]", q[i].lr, q[i].cnt);
++                    fprintf(stderr, "\n"); fflush(stderr);
++                }
++            }
 +        }
 +        if (GetTickCount64() - t0 < every) continue;
 +        t0 = GetTickCount64();
@@ -12767,6 +12788,7 @@ index 00000000..2c825737
 +            static volatile LONG started = 0;
 +            if (!InterlockedExchange(&started, 1)) CloseHandle(CreateThread(NULL, 0, prof_thread, NULL, 0, NULL));
 +            QueryPerformanceCounter(&q0);
++            InterlockedIncrement(&s_pass_gen);
 +            s_prof_run = pick;
 +        }
 +        SwitchToFiber(pick->host);

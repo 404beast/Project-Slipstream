@@ -26,6 +26,47 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-12-01 — The stall is the old organizer's teardown fence, not slow CPU work
+
+- **New diagnostic:** `CELL_FIBER_PROF_SEQ=1` (with `CELL_FIBER_PROF=2`): the
+  stuck pass is ~60 ms in the "wait N frames" helper `0x00A159B8`, then the
+  10-frame wait `0x003E4F68` for ever. The slow passes are not the cause.
+- **What the fiber is doing** (entry probes with 26-frame stacks): the boot
+  script (Adhoc VM, on the fiber) creates `GTFramework::Organizer::Impl`
+  #1 (`0x42644000`, ctor `0x0019E01C`, `initialize` `0x0008D1E0`, started by
+  slot 7 `0x00801E1C`) at frame 0x18. About 1.7 s later the same script
+  creates #2 (`0x428E6000`); in the same millisecond the old script wrapper
+  (0x58 bytes, dtor `0x000AC634`) is freed and #1's destructor (`0x0019F24C`)
+  runs on the fiber: close request (slot 8 sets `+0x65`), "wait two frames"
+  (two next-tick waits plus 5 render frames), then unload `0x0019ADC8` ->
+  `0x003FC600` -> fence: wait until the renderer stamp at `0x4FE0C000` (written
+  only by #1's slot 20, `0x003F1444`) is 10 frames past. #2 is never started
+  before this, so nothing else stamps.
+- **Why it never ends:** the tick after the close request calls slot 0
+  (`0x00801F08`, deadline = tick + 1); tid 30 detaches #1 about two frames
+  after tid 32 reaches it (`0x00801F44`), i.e. before the fence starts.
+  Checked and ruled out: tid 32 ticks at 60 Hz when idle (16 ms; long gaps are
+  fiber passes); tid 30's step takes the normal snapshot path (resolution
+  byte `0x016A7EA8` = 2); the RunFibers wrapper `0x00A2FAD0` clears every
+  fiber's wait flag once per tick, so each next-frame wait costs a tick; the
+  wait's early exit (`0x0164AB90`) is the quit request; RSX label writes do not
+  reach the stamp block. As read, the same order would deadlock a console,
+  yet RPCS3 gets from `game024.db` (52.06) to the garage files (52.34, only
+  reached after the fence) in 0.3 s. One observation here must differ from
+  hardware; not found statically.
+- **Failed attempts (reverted):** offline `cellNetCtlGetInfo` returning
+  `NOT_CONNECTED` (as RPCS3 does), and `cellNetCtlGetState` returning OK +
+  Disconnected: the second organizer and the stall are unchanged.
+- **RPCS3 notes (v0.0.43-20680):** libfiber runs LLE there; tid 32 takes
+  many page faults in the title's paged memory (`0x6FFxFFF8`, store at
+  `0x00A458D8`) during this window.
+- **Next:** ground truth from RPCS3's debugger: whether `0x0019F24C`,
+  `0x00801F08`, `0x003E4F68` are hit during the cards and in which order, and
+  `0x0164AC38` (tick) / `0x0159C948` (frame) at those points.
+- **Files touched:** runtime `libs/spurs/cellFiberPpuSched.c` (diagnostic, via
+  the main patch and `patches/incremental/fiber-prof-seq.patch`),
+  `patches/incremental/README.md`, `docs/LOG.md`.
+
 ## 2026-12-01 — HDD cache fixed (truncate sharing); fiber passes are game CPU work
 
 Decision (user: "whatever is best long term"): no card-lifetime workaround;
