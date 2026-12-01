@@ -2,6 +2,51 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-01 — RPCS3 debugger: the second organizer is never created there
+
+The RPCS3 debugger was driven from this session (RPCS3 v0.0.44-20683-26c0f450,
+temporary per-game config with PPU decoder `Interpreter (static)`, removed
+afterwards). Breakpoints were set within ~4 s of boot, before the title's
+main thread ran.
+
+- **Run 1:** breakpoints at `0x003E4FB4` (wait entry), `0x003FC600`
+  (renderer unload) and `0x0019F24C` (organizer destructor). None was hit
+  from boot through the cards to "Adjust Display Area" (~55 s). On Stop, the
+  title's exit path hit `0x003FC600` on `main_thread` with `this` =
+  `0x4FE0E000`, the same renderer address as ours. So the breakpoints work.
+- **Run 2:** breakpoints at `0x0019E01C` (organizer constructor) and
+  `0x000AC634` (script-wrapper destructor). The constructor hit once, on PPU
+  `0x1000027` (the fiber's thread, sp `0x425BCCB0`), `this` = `0x42644000`,
+  the same address as our organizer #1. Nothing else was hit afterwards; the
+  boot went on past `game024.db`.
+- **Conclusion:** in RPCS3 the boot script creates only organizer #1.
+  It never creates #2, never frees #1's wrapper, and never runs #1's
+  teardown during the cards. Ours creates #2 about 1.7 s after #1, and
+  #1's teardown then deadlocks in `func_003E4F68`. The question is no longer
+  why the wait passes in RPCS3. It is why our boot script takes the branch
+  that creates a second organizer.
+- **Corrections to earlier entries:**
+  - "RPCS3 runs the renderer unload but its wait never sleeps" and "RPCS3
+    runs the unload's 2 ms loop (23.26 s) before `game024.db`" were
+    inferred from timer activity. They are wrong: RPCS3 never runs that
+    unload during boot. The 2 ms sleeps came from some other caller.
+- **How `func_003E4F68` works (from the code):**
+  - On a call with `+0x898` == 0, it stores target = `func_003E7958(this,
+    -1)`. On the exit path this was counter + 10 (`r0` = `0x217F`,
+    `r3` = `0x2189` at `0x003E4FDC`).
+  - It then blocks only if its second argument is nonzero.
+  - With `+0x898` already set, it only compares the counter with the target
+    and returns 0 if the counter is not there yet.
+  - Its two callers are `0x0019DF84` (exit path) and `0x003FC640` (unload).
+    Both pass 1.
+- **RPCS3 issue seen:** pressing Stop while a thread is paused at a
+  breakpoint triggers a fatal "Verification failed" in
+  `breakpoint_handler::RemoveBreakpoint`; RPCS3 then has to be killed.
+- **Next:** find what in the boot script leads to the second organizer:
+  the script calls made between #1's creation and #2's in our run, and the
+  first result that differs from RPCS3.
+- **Files touched:** `docs/LOG.md`.
+
 ## 2026-11-30 — New README banner
 
 - **What:** the upstream PT5 banner was removed and replaced with the
