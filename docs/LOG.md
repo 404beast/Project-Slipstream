@@ -26,6 +26,78 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-12-01 — RPCS3 runs the renderer unload but its wait never sleeps
+
+- **How measured:** RPCS3 v0.0.44-20683-26c0f450, LLVM PPU, a temporary
+  per-game config (`custom_configs/config_BCUS98296.yml`, `Log:` with
+  `sys_timer: Trace`, `sys_mmapper: Trace`; removed afterwards), booted with
+  `--no-gui` for 45 s (about 20 s of that is the PPU compile). Log copy:
+  `scratch/rpcs3_timer1.log` (not committed).
+- **RPCS3, tick thread `9qstY`, game timeline:** 14 x `usleep(2000)` at
+  23.257-23.286 s, `game024.db` at 23.36 s, `garage024.dat` at 23.65 s,
+  34 x `usleep(16000)` at 23.79-24.33 s, then the boot moves on. **No
+  `usleep(10000)` from any thread in the whole run.**
+- **Where those sleeps are:** the only `li r3,0x7D0` sleep loops near the
+  renderer are `0x003FF5C0` (sleep 2 ms while a renderer job's slot `+0x50`
+  reports busy; quits on `0x0164AB90`), called only from `0x003FC704`.
+  That is inside the renderer unload `func_003FC600`, straight-line after
+  its call to the teardown wait (`0x003FC640` -> `0x003E52CC` ->
+  `func_003E4F68`). The 16 ms loop is likely `0x001A60DC` (organizer code,
+  waits on `+0x84` against a tick deadline) (assumption: not tied by
+  address, RPCS3's trace only shows the syscall wrapper).
+- **Ours, same probe on the wrapper `0x00A3088C`, tid 32:** the first and only
+  sleep is the wait's `usleep(10000)` (lr `0x003E4FFC`, tick `0x18`, frame
+  `0x85`); the 2 ms unload loop is never reached.
+- **So:** in RPCS3 the unload runs and the wait returns on its first check
+  without sleeping. As read, that check (`*(renderer+0x18)+0 >= stamp + 10`,
+  target from the same counter a few instructions earlier) cannot pass, and
+  `+0x898` is zeroed in the constructor (`0x003FD1F4`) and after each
+  successful wait (`0x003E527C`). The stamp is the frame number
+  (`0x007D43F4` reads `0x0159C948`). Some piece of this is still wrong.
+  The next check is the values at `0x003E4FD4`-`0x003E4FE0` in RPCS3:
+  `r3` (target), `r9` (block), `*(u64*)r9`.
+- **Files touched:** `docs/LOG.md`. The RPCS3 config was removed; the
+  sleep probe was in `generated/`, restored.
+
+## 2026-12-01 — The teardown wait is the only gate; a non-blocking test boots through ~11 organizer swaps
+
+- **Pager (ruled out as "never delivered"):** our runtime does deliver the
+  title's paged-region faults (`PS3_PAGE_FAULT=2`, on for GT6): notification
+  for `0x60000000` and `0x30000000`, ~16 faults early in boot on tid 1. The
+  difference to RPCS3 is that our flat blocks stay committed after the pager
+  pages them out, so later touches never fault again. Not tied to the stall.
+- **Who advances the waited counter** (entry probes, scratchpad
+  `probe_stamp.py`): `func_003F1444` (called only from slot 20) stamps
+  `*(renderer+0x18)+0` with the frame clock, tid 30, once a frame. For the
+  first organizer: renderer `0x4FE0E000`, block `0x4FE0C000`; stamps stop at
+  `0x85` when the organizer detaches, and the wait (`func_003E4F68`,
+  entered at frame `0x8A`) needs a stamp of at least `0x8F`. Nothing else
+  writes the block (earlier `GT5P_WRITEWATCH` / `SPU_PUTWATCH` runs).
+- **The wait has no polling mode:** all callers (`0x003FC640`, `0x0019DF84`)
+  pass `r4 = 1`. The only other exit, byte `0x0164AB90`, is set by the
+  title's exit request (`func_00A13804`), not by any transition.
+- **Detach timing:** slot 4 detaches once deadline `+0x68` (tick + 1) is at
+  or below `*(u64*)0x0164AC60`. That value follows the tick through the
+  render step's pipeline (`+0x38 -> +0x70 -> +0x40 -> +0x48 -> +0x60`,
+  `0x00A155F0`, `0x00A155D4`, `0x00A15584`, `0x00A15618`, all in
+  `func_007FA9A4`), so detach lands 2-3 frames after the deadline tick.
+  As read, the destructor's order (close, 2 ticks + 5 frames, unload, wait)
+  would deadlock on hardware too. Some piece of that reading is wrong, and
+  only an RPCS3 run can show which.
+- **`+0xA88`** (the destructor's gate for the close/unload chain) is a
+  pointer to a 0x60-byte sub-object built in `func_0019C150`, not a flag.
+- **Diagnostic, not a fix (`GT6_FENCE_NB`, a scratch probe setting `r4 = 0`
+  on the wait's entry):** the boot gets through ~11 organizer swaps, one
+  every ~0x4F frames (CTOR new + DTOR old on the same tick each time). It
+  then settles on organizer `0x427C1550`, which keeps drawing. From the
+  fourth swap on, old and new renderers share counter block `0x425D4000`.
+  About 12 s later, presents stop for 3 s (`[stall] no present for 3000 ms
+  after 1422 presents`), and cellAudio reports NaN input (`input_nan=768`).
+  That later stall is not looked at yet.
+- **RPCS3:** updated to v0.0.44-20683-26c0f450; no game run since, so no
+  breakpoint results yet.
+- **Files touched:** `docs/LOG.md` (probes were in `generated/`, restored).
+
 ## 2026-12-01 — Organizer teardown: ownership checked, script sniffing dropped, pager difference noted
 
 - **Ownership:** the script wrapper (0x58 bytes, built by `0x00088030`)
