@@ -26,6 +26,26 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-12-01 — Teardown wait: two leads closed, one order difference to RPCS3
+
+- **The other two waits in `func_003E52CC`:** `func_003E31DC` (target at
+  `+0x888`, gated by byte `+0x880`) and `func_003E4BE4` (target at
+  `+0x890`, gated by `func_003E7F08(this)`) have the same "counter + 10,
+  sleep 10 ms" loop (`0x003E32A0`, `0x003E4CD8`). Ours never sleeps in
+  them, so their gates skip them. `func_003E4F68` (`+0x898`) has no gate.
+- **"Shared" counter block (closed):** the renderer's `+0x18` is a shared
+  pointer to a 0x1070-byte block, allocated and assigned only in the
+  renderer constructor `func_003FCCCC` (`0x003FCD60`, `0x00D24BCC`; no
+  other caller in `0x3D0000`-`0x420000`). Old and new renderers showing the
+  same block (`0x425D4000`) in the skipped-wait run was heap reuse after
+  the early free, not sharing.
+- **Order difference:** RPCS3 runs the unload's 2 ms loop (23.26 s)
+  **before** the fiber opens `/dev_hdd1/game024.db` (23.35 s). Ours opens
+  and rewrites `game024.db` first, then the old organizer's destructor runs
+  and the wait blocks (`stamp1`, `nb1`). So in RPCS3 the first swap's
+  teardown comes earlier relative to the fiber's file work.
+- **Files touched:** `docs/LOG.md`.
+
 ## 2026-12-01 — The stall after the skipped wait: an SPU display list never refills a FIFO park
 
 Only seen with the teardown wait skipped (`GT6_FENCE_NB`, scratch probe),
