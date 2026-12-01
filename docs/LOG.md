@@ -26,6 +26,28 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-12-01 — Organizer teardown: ownership checked, script sniffing dropped, pager difference noted
+
+- **Ownership:** the script wrapper (0x58 bytes, built by `0x00088030`)
+  holds the organizer handle at `+0x18` with a static deleter at `+0x1C`
+  (`0x016AABBC`); its destructor (`0x000AC634`) calls the deleter directly.
+  No shared count, so a lost reference in our runtime cannot be what destroys
+  organizer #1 early: replacing the script's value does.
+- **Script sniffing (dropped):** an entry probe that followed pointers from
+  the VM frames to readable strings found only
+  `pdiext::MSystemConfiguration::GetOSDUserId`, and its reads committed guest
+  pages the title pages itself (`[GT5P] faulted in guest page ...`), changing
+  the boot (no second organizer within 20 s). Too intrusive; removed.
+- **Pager difference (open):** in RPCS3 the fiber faults in the title's paged
+  region during the swap window (`0x6FF4FFF8` and below, store `0x00A458D8`
+  in the heap code, the fault-handler thread MpAnk maps and unmaps a 64 KB
+  page each time; 138 faults in the run). Ours delivers none to the title's
+  pager in this window; heap blocks land at `0x4xxxxxxx` (organizer #2 at
+  `0x428E6000`). Not yet tied to the stall.
+- **Waiting on:** RPCS3 debugger hits at `0x0019F24C`, `0x007DFEE8`,
+  `0x00801F08`, `0x003E4F68` with `0x0164AC38` / `0x0159C948` at each.
+- **Files touched:** `docs/LOG.md`.
+
 ## 2026-12-01 — The stall is the old organizer's teardown fence, not slow CPU work
 
 - **New diagnostic:** `CELL_FIBER_PROF_SEQ=1` (with `CELL_FIBER_PROF=2`): the
