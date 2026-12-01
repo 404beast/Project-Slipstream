@@ -26,6 +26,35 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-12-01 — The card is finished by tid 32's tick; that tick runs ~3/s
+
+- **Clock block** at `0x0164AC00` (from the code): `+0x38` is tid 32's tick
+  counter (`0x00A15550`, only caller `0x007FB120` in `func_007FB090`). The
+  tick step (tid 30) moves it along per step: `0x00A15584` (`+0x48 = +0x40`),
+  `0x00A155F0` (`+0x70 = +0x38`), the broadcast with the card's expiry check
+  (`0x007FABD8`), `0x00A155D4` (`+0x40 = +0x70`), `0x00A15618`
+  (`+0x60 = +0x48`).
+- **The card's "finish"** is `0x00801F08`: if its deadline (`+0x68`) is
+  unset, deadline = `+0x38 + 1` (`0x00A15570`). The expiry check (slot 4,
+  `0x00801F44`) keeps it while deadline > `+0x40`, does nothing while
+  `+0x60` < deadline <= `+0x40`, and detaches it once deadline <= `+0x60`:
+  i.e. about two steps after tid 32's tick reaches the deadline.
+- **Probes** (finish, tid 32's tick increment, the fiber's wait):
+  `finish` is called on **tid 32 by its own tick loop**, not by the fiber
+  (stack `007DFFA4 007DFFA4 007DF5A8 007FB148 007FB26C`: a broadcast after the
+  tick increment), with `+0x38 = 0x28` -> deadline `0x29`. The next tick
+  makes `+0x38 = 0x29`; the fiber's 10-step wait (`func_003E4F68`) starts
+  94 ms after `finish`, when `+0x40 = +0x60 = 0x29`: the card has already
+  been told to go and detaches, so the fiber's counter stops for good.
+- **The anomaly:** tid 32's tick counter went `0x18` -> `0x28` in ~5.1 s,
+  **about 3 ticks a second**, not once a frame. Each tick spends ~300 ms in
+  `RunFibers` running the fiber. With a 60 Hz tick the fiber would very
+  likely start its wait well inside the card's remaining life (assumption,
+  not shown).
+- **Next:** measure where the fiber spends each ~300 ms pass (file reads,
+  the HDD cache writes, a sleep or poll loop, a slow HLE call) and why it
+  does not yield sooner.
+
 ## 2026-11-30 — The counter's owner expires before the fiber starts waiting on it
 
 - **Whose counter:** `func_001AF770` is the tail of `func_001AF714` (real
