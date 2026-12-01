@@ -26,6 +26,48 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-12-01 — cellMusicInitialize2 cost 3 s per fiber pass; HLE added
+
+- **Profiler** (new, runtime): `CELL_FIBER_PROF=1` times each `RunFibers`
+  switch-in and samples the running fiber's `lr` every 1 ms (lifted code
+  sets `ctx->lr` before each call), printing pass stats and the top 15 call
+  sites every 5 s. First 5 s of a boot: **6 passes, 4.95 s in the fiber,
+  mean 825 ms, max 3.69 s**; 2,737 of 4,319 samples at lr `0x00889148`.
+- **Cause:** `0x00889144` is `sys_timer_usleep(2000)` in a poll loop
+  (`func_008890A4(obj, idx, timeout, ...)`) waiting for `obj+0x30+4*idx` to
+  leave `-1`. Probe: obj `0x4FFE2068`, idx 1, **timeout 3,000,000 us**,
+  called from `0x008898CC`, right after
+  `cellMusicInitialize2(0, 0xFA, callback OPD 0x014D54C0, userdata)` at
+  `0x008898A4`. The callback (adapter `0x00888A98` -> `func_00888A18`)
+  posts event `r3` into slot `r3` and its parameter into `+0x50`; the game
+  waits for event 1 (initialize result). `cellMusicInitialize2` (NID
+  `0xBE50B11E`) was one of the unresolved imports: no callback, so each
+  attempt held tid 32 for the full 3 s. `GT5P_WRITEWATCH=4FFE2098` saw only
+  the slot being reset to `-1` (`0x00888AD8`), never posted.
+- **Fix (runtime):** `libs/misc/cellMusicUtility2.c`: `Initialize2`,
+  `Finalize2`, `SetVolume2`, `SetPlaybackCommand2`, `SetSelectionContext2`
+  call the title's callback synchronously with their result event and
+  `CELL_OK`; `GetPlaybackStatus2` reports stopped. Event numbers are from
+  memory of the SDK (1 init, 2 finalize, 4 playback command, 5 volume,
+  6 selection context), consistent with GT6 waiting on slot 1 after
+  `Initialize2`. `CELL_MUSIC_HLE=0` turns it off. Two GT6 music NIDs stay
+  unnamed and unregistered (`0x8793EF97`, `0xAD04CDDD`).
+- **Result:** `[cellMusic2] Initialize2 -> callback ... event 1`, then
+  `SetVolume2 ... event 5`. First 5 s: **17 passes, 2.1 s in the fiber,
+  mean 126 ms, max 0.91 s** (was 6 passes, max 3.7 s). **Still stuck:** the
+  fiber again reaches the 10-tick wait (`0x003E4FFC`) and stays there; the
+  opening card is still shown at 90 s. Passes still average ~126 ms (a
+  60 Hz tick needs ~16 ms); before the wait the samples spread over lwmutex
+  and lwcond calls (`0x00A4309C`, `0x00A42DFC`, `0x00A42D4C`) and others.
+- **Next:** profile the passes before the wait only (or with a finer
+  breakdown) to find the remaining slow calls; check whether the finish and
+  the wait still race.
+- **Files touched:** runtime `libs/misc/cellMusicUtility2.c`,
+  `runtime/ppu/ppu_sysprx.cpp`, `libs/spurs/cellFiberPpuSched.c` (via
+  `patches/ps3recomp-5244db9-local.patch` and
+  `patches/incremental/music2-hle-fiber-prof.patch`),
+  `patches/incremental/README.md`, `docs/LOG.md`.
+
 ## 2026-12-01 — The card is finished by tid 32's tick; that tick runs ~3/s
 
 - **Clock block** at `0x0164AC00` (from the code): `+0x38` is tid 32's tick

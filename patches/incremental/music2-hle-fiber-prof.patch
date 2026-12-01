@@ -1,0 +1,214 @@
+diff --git a/libs/spurs/cellFiberPpuSched.c b/libs/spurs/cellFiberPpuSched.c
+--- a/libs/spurs/cellFiberPpuSched.c
++++ b/libs/spurs/cellFiberPpuSched.c
+@@ -97,6 +97,54 @@
+ static void unlock(void) { LeaveCriticalSection(&s_lock); }
+ static int  trace(void)  { if (s_trace < 0) { const char* e = getenv("CELL_FIBER_TRACE"); s_trace = e && e[0] == '1'; } return s_trace; }
+ 
++/* CELL_FIBER_PROF=1: where fiber time goes. Each RunFibers switch-in is
++ * timed (passes, mean and longest), and a host thread samples the running
++ * fiber's lr every 1 ms -- lifted code sets ctx->lr before every call, so it
++ * names the latest call site. Every 5 s: pass stats and the 15 most-sampled
++ * lr values (the call the fiber was in, or had just made). Diagnostic only. */
++#define PROF_N 1024
++static Fib* volatile    s_prof_run;
++static int              s_prof = -1;
++static struct { uint32_t lr, n; } s_prof_tab[PROF_N];
++static volatile LONG    s_prof_samples;
++static volatile LONG64  s_pass_n, s_pass_us, s_pass_max_us;
++static int prof(void) { if (s_prof < 0) { const char* e = getenv("CELL_FIBER_PROF"); s_prof = e && e[0] == '1'; } return s_prof; }
++static DWORD WINAPI prof_thread(LPVOID p)
++{
++    (void)p;
++    ULONGLONG t0 = GetTickCount64();
++    for (;;) {
++        Sleep(1);
++        Fib* f = s_prof_run;
++        if (f) {
++            uint32_t lr = (uint32_t)f->ctx.lr, h = ((lr * 2654435761u) >> 22) & (PROF_N - 1);
++            for (int k = 0; k < PROF_N; k++) {
++                uint32_t i = (h + (uint32_t)k) & (PROF_N - 1);
++                if (s_prof_tab[i].n && s_prof_tab[i].lr == lr) { s_prof_tab[i].n++; break; }
++                if (!s_prof_tab[i].n) { s_prof_tab[i].lr = lr; s_prof_tab[i].n = 1; break; }
++            }
++            InterlockedIncrement(&s_prof_samples);
++        }
++        if (GetTickCount64() - t0 < 5000) continue;
++        t0 = GetTickCount64();
++        LONG64 n = InterlockedExchange64(&s_pass_n, 0), us = InterlockedExchange64(&s_pass_us, 0);
++        LONG64 mx = InterlockedExchange64(&s_pass_max_us, 0);
++        LONG smp = InterlockedExchange(&s_prof_samples, 0);
++        fprintf(stderr, "[fiber-prof] 5 s: %lld passes, %lld ms in fibers (mean %lld us, max %lld us), %ld samples; top lr:",
++                (long long)n, (long long)(us / 1000), (long long)(n ? us / n : 0), (long long)mx, smp);
++        for (int r = 0; r < 15; r++) {
++            int b = -1;
++            for (int i = 0; i < PROF_N; i++) if (s_prof_tab[i].n && (b < 0 || s_prof_tab[i].n > s_prof_tab[b].n)) b = i;
++            if (b < 0) break;
++            fprintf(stderr, " %08X x%u", s_prof_tab[b].lr, s_prof_tab[b].n);
++            s_prof_tab[b].n = 0;
++        }
++        fprintf(stderr, "\n"); fflush(stderr);
++        memset(s_prof_tab, 0, sizeof s_prof_tab);
++    }
++    return 0;
++}
++
+ static Fib* find(uint32_t ea)
+ {
+     for (int i = 0; i < FIB_MAX; i++) if (s_fib[i].state != F_FREE && s_fib[i].ea == ea) return &s_fib[i];
+@@ -256,7 +304,21 @@
+         pick->ctx.gpr[13]  = c->gpr[13];
+         pick->ctx.thread_id = c->thread_id;
+         t_cur = pick;
++        LARGE_INTEGER q0, q1, qf;
++        if (prof()) {
++            static volatile LONG started = 0;
++            if (!InterlockedExchange(&started, 1)) CloseHandle(CreateThread(NULL, 0, prof_thread, NULL, 0, NULL));
++            QueryPerformanceCounter(&q0);
++            s_prof_run = pick;
++        }
+         SwitchToFiber(pick->host);
++        if (prof()) {
++            s_prof_run = NULL;
++            QueryPerformanceCounter(&q1); QueryPerformanceFrequency(&qf);
++            LONG64 us = (LONG64)((q1.QuadPart - q0.QuadPart) * 1000000 / qf.QuadPart), m;
++            InterlockedIncrement64(&s_pass_n); InterlockedAdd64(&s_pass_us, us);
++            while ((m = s_pass_max_us) < us && InterlockedCompareExchange64(&s_pass_max_us, us, m) != m) {}
++        }
+         t_cur = NULL;
+         g_active_ctx = saved;
+         ran++;
+diff --git a/runtime/ppu/ppu_sysprx.cpp b/runtime/ppu/ppu_sysprx.cpp
+--- a/runtime/ppu/ppu_sysprx.cpp
++++ b/runtime/ppu/ppu_sysprx.cpp
+@@ -1282,6 +1282,7 @@
+ extern "C" void ps3_net_host_register(unsigned int (*guest_alloc)(unsigned int, unsigned int));
+ extern "C" void np_score_register_ctx(void);   /* libs/network/sceNpScore.c */
+ extern "C" void cellfiber_sched_register_ctx(void);   /* libs/spurs/cellFiberPpuSched.c */
++extern "C" void cellmusic2_register_ctx(void);        /* libs/misc/cellMusicUtility2.c */
+ static uint32_t g_net_errno_ea = 0;
+ static void hle_net_errno_loc(ppu_context* ctx)
+ {
+@@ -1646,6 +1647,9 @@
+     /* libfiber scheduler API on Windows fibers running guest code; shadows
+      * cellFiber.c's simplified CreateFiber (CELL_FIBER_SCHED=0: off). */
+     cellfiber_sched_register_ctx();
++    /* cellMusicUtility "2" API: every request answered through the title's
++     * callback (GT6 waits 3 s per missing INITIALIZE_RESULT; CELL_MUSIC_HLE=0 off). */
++    cellmusic2_register_ctx();
+     /* sys_net offline model (NIDs from PSL1GHT libnet exports). Covers every
+      * sys_net NID LBP imports so none fall to the unresolved-NID default. */
+     ps3_hle_register_ctx(0x6005CDE1u, "_sys_net_errno_loc",     hle_net_errno_loc);
+diff --git a/libs/misc/cellMusicUtility2.c b/libs/misc/cellMusicUtility2.c
+new file mode 100644
+--- /dev/null
++++ b/libs/misc/cellMusicUtility2.c
+@@ -0,0 +1,108 @@
++/* cellMusicUtility (the "music 2" API: in-game playback of the user's own
++ * music) -- a minimal HLE that reports every request as done.
++ *
++ * Gran Turismo 6 (BCUS98296) calls cellMusicInitialize2(mode, spuPriority,
++ * callback, userData) on its loader fiber and then polls, for up to 3 s,
++ * for the callback's INITIALIZE_RESULT event. With no implementation the
++ * NID was unresolved, the callback never came, and every attempt held the
++ * fiber's host thread (the game's tick thread) for the full 3 s; the
++ * opening card's timing then fell apart and boot stalled on it.
++ *
++ * This answers each request with its result event, calling the title's
++ * callback synchronously before returning (the real utility delivers it
++ * from a system thread). No music is ever selected or played: playback
++ * status is "stopped". Event numbers are from memory of the SDK headers
++ * (CELL_MUSIC2_EVENT_*), not verified against them:
++ *   0 status notification, 1 initialize result, 2 finalize result,
++ *   3 select contents result, 4 set playback command result,
++ *   5 set volume result, 6 set selection context result, 7 UI notification.
++ * CELL_MUSIC_HLE=0 leaves the NIDs unregistered (old behaviour). */
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <stdint.h>
++
++#include "../../runtime/ppu/ppu_context.h"
++#include "../../runtime/ppu/ppu_memory.h"
++#include "../../include/ps3emu/nid.h"
++#include "../../include/ps3emu/guest_call.h"
++
++extern void ps3_hle_register_ctx(uint32_t nid, const char* name, void (*fn)(ppu_context*));
++
++enum {
++    MUSIC2_EV_INITIALIZE_RESULT      = 1,
++    MUSIC2_EV_FINALIZE_RESULT        = 2,
++    MUSIC2_EV_SET_PLAYBACK_CMD_RESULT = 4,
++    MUSIC2_EV_SET_VOLUME_RESULT      = 5,
++    MUSIC2_EV_SET_SEL_CONTEXT_RESULT = 6,
++};
++
++static uint32_t s_cb_opd;      /* title's callback (OPD) */
++static uint32_t s_cb_userdata;
++
++static void notify(uint32_t event, const char* what)
++{
++    static int n = 0;
++    if (n < 16 && ++n)
++        printf("[cellMusic2] %s -> callback 0x%08X(event %u, CELL_OK, userdata 0x%08X)\n",
++               what, s_cb_opd, event, s_cb_userdata);
++    if (s_cb_opd)
++        ps3_invoke_guest(s_cb_opd, event, 0 /* CELL_OK */, s_cb_userdata, 0, 0, 0, 0, 0);
++}
++
++static void ret(ppu_context* c, uint32_t v) { c->gpr[3] = v; }
++
++static void hle_initialize2(ppu_context* c)
++{
++    s_cb_opd = (uint32_t)c->gpr[5];
++    s_cb_userdata = (uint32_t)c->gpr[6];
++    ret(c, 0);
++    notify(MUSIC2_EV_INITIALIZE_RESULT, "Initialize2");
++    c->gpr[3] = 0;   /* the callback ran on this context: keep the return value */
++}
++
++static void hle_finalize2(ppu_context* c)
++{
++    notify(MUSIC2_EV_FINALIZE_RESULT, "Finalize2");
++    s_cb_opd = 0;
++    ret(c, 0);
++}
++
++static void hle_set_volume2(ppu_context* c)
++{
++    notify(MUSIC2_EV_SET_VOLUME_RESULT, "SetVolume2");
++    ret(c, 0);
++}
++
++static void hle_set_playback_command2(ppu_context* c)
++{
++    notify(MUSIC2_EV_SET_PLAYBACK_CMD_RESULT, "SetPlaybackCommand2");
++    ret(c, 0);
++}
++
++static void hle_set_selection_context2(ppu_context* c)
++{
++    notify(MUSIC2_EV_SET_SEL_CONTEXT_RESULT, "SetSelectionContext2");
++    ret(c, 0);
++}
++
++static void hle_get_playback_status2(ppu_context* c)
++{
++    uint32_t p = (uint32_t)c->gpr[3];
++    if (p) vm_write32(p, 0);   /* stopped (assumption: 0 = CELL_MUSIC2_PB_STATUS_STOP) */
++    ret(c, 0);
++}
++
++void cellmusic2_register_ctx(void)
++{
++    const char* e = getenv("CELL_MUSIC_HLE");
++    if (e && e[0] == '0') return;
++#define R(n, f) ps3_hle_register_ctx(ps3_compute_nid(n), n, f)
++    R("cellMusicInitialize2",          hle_initialize2);
++    R("cellMusicFinalize2",            hle_finalize2);
++    R("cellMusicSetVolume2",           hle_set_volume2);
++    R("cellMusicSetPlaybackCommand2",  hle_set_playback_command2);
++    R("cellMusicSetSelectionContext2", hle_set_selection_context2);
++    R("cellMusicGetPlaybackStatus2",   hle_get_playback_status2);
++#undef R
++}
