@@ -26,6 +26,147 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   no topics or website set. `gh` CLI is not installed here.
 - **Files touched:** `README.md`, `docs/LOG.md`.
 
+## 2026-12-01 — HDD cache fixed (truncate sharing); fiber passes are game CPU work
+
+Decision (user: "whatever is best long term"): no card-lifetime workaround;
+fix why tid 32's tick is slow.
+
+- **RPCS3 cache timing:** 30-650 ms per cache entry there too, but only 15
+  entries in its whole run; ours built dozens per boot. Our cache folder
+  had 47 entries, every `.fdupi` 0 bytes and dated from the first boot.
+- **RPCS3 sequence per entry:** open `.fdupi` (create, read/write),
+  allocate/truncate to size, write the data (~105 ms), close, unlink the
+  `.fdupm`, `utime`, **rename `.fdupi` to the final name**. Ours: open,
+  `AllocateFileAreaWithoutZeroFill` (implemented as `cellFsTruncate`),
+  close at once; no unlink, utime or rename.
+- **Cause:** `cellFsTruncate` opened the host file with share mode 0
+  (exclusive). The game holds the `.fdupi` open through `cellFsOpen`, so
+  `CreateFileA` failed with a sharing violation and the call returned
+  `CELL_ENOENT`; the game abandoned the entry, every entry, every boot.
+- **Fix (runtime, `libs/filesystem/cellFs.c`):** open with
+  `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`, check
+  `SetFilePointerEx`/`SetEndOfFile`, log host failures, return `CELL_EIO`
+  for failures other than not-found.
+- **Result:** first boot after the fix: 0 truncate errors, **44 entries
+  completed and renamed into place**; the data files are the volume map's
+  256-byte records pointing into `GT.VOL` (`[volmap] install: ... 4M.fdupi
+  -> [0x80800, +0x10DB0)`, the existing GT5 install design). Second boot: 0
+  new entries. **The hang is unchanged:** passes still ~130 ms mean (max
+  0.84 s) and the fiber still ends in the 10-step wait.
+- **Where the time is now:** `CELL_FIBER_PROF=2` (new: walk past the
+  syscall wrappers `0x00A2F000`-`0x00A50000` to the first caller) puts most
+  samples in the `0x00979xxx` module, calling `0x00A4BBD8` (`memalign` on
+  the game heap `0x01675320`) and `0x00A4AE20` (`free` on it), plus
+  `0x00A0329C`/`0x00A03350` and the event wait `0x00A21CF8`.
+  `PS3_LWMUTEX_TRACE=1` (existing): the fiber blocked on the heap lock only
+  ~8 times in 14 s; long holds (100-315 ms) were by tid 4 (`0x01642810`) and
+  tid 30 (`0x016A8470`). So the passes are mostly CPU work in game code,
+  not lock waiting.
+- **Next:** what `0x00979xxx` does per pass (and whether a runtime service
+  it uses, such as the heap's `0x00A48730`, is pathologically slow in lifted
+  form); compare with the per-frame pace RPCS3 achieves.
+- **Files touched:** runtime `libs/filesystem/cellFs.c`,
+  `libs/spurs/cellFiberPpuSched.c` (via the main patch and
+  `patches/incremental/truncate-shared-fiber-prof-callers.patch`),
+  `patches/incremental/README.md`, `docs/LOG.md`.
+
+## 2026-12-01 — Experiment: a longer card life gets past the cards
+
+- **What the user saw in RPCS3:** the publisher cards go away after a while,
+  then the game shows its screen-size setup menu.
+- **Experiment (not a fix):** an entry probe replaced `func_00A15570` (the
+  card deadline: tid 32's tick + 1; only caller is the card's finish at
+  `0x00801F28`) with tick + 1 + `GT6_CARD_EXTRA`.
+  - `GT6_CARD_EXTRA=30`: the cards cycle (finish called 4 times) and boot
+    moves on, but after ~9 s the game calls `abort()` from `0x00BA2470`
+    (chain from the tick step through a broadcast into the card's update,
+    `0x001ACFA0` -> `0x001AB678` -> `0x001AB594` -> `0x00252F60`) and exits
+    with code 1: a card kept alive too long touches what the fiber has
+    since torn down. Artefact of the experiment.
+  - `GT6_CARD_EXTRA=12`: **11 cards** cycle, the garage files are created
+    (`/dev_hdd1/garage024.dat`, `garage_pad_stockyard024.dat`,
+    `garage_stockyard024.dat`, as in RPCS3), no abort, and the screen shows
+    the game's **health warning** with its loading indicator from ~30 s;
+    still on it at 90 s.
+- **So:** the stall is the race between the card's deadline (tid 32's tick
+  + 1) and the fiber's 10-step wait on the card's counter. With tid 32
+  ticking ~3/s (each tick holds the fiber for ~100+ ms) the card goes
+  before the fiber's wait completes. A real fix has to make tid 32 tick at
+  the intended rate (shorter fiber passes) or otherwise preserve the
+  ordering; the probe was removed and the build restored.
+- **Next:** decide the approach; then the warning screen, which may be the
+  same race.
+
+## 2026-12-01 — RPCS3 comparison: same sequence up to game024.db
+
+- **Reference run:** RPCS3 **v0.0.43-20680-46be76f7 Alpha (master)**, the
+  user's own install (`D:\Games\RPCS3`), firmware installed by the user, the
+  same disc extracted from the ISO with 7-Zip into
+  `D:\Games\RPCS3\games\BCUS98296` (14.36 GiB; `EMAIN.SELF` 8,843,160 B,
+  `GT.VOL` 15,407,310,848 B, matching `docs/TARGET.md`). Log copied to the
+  git-ignored `scratch\rpcs3_gt6.log` (read with full sharing while RPCS3
+  still held it open). RPCS3 runs `cellMusicUtility` through its own HLE
+  (`cellMusic TODO: cellMusicInitialize2`).
+- **RPCS3 order after the save load (all within 1.6 s):**
+  15:50.41 `cellSaveDataAutoLoad2("BCJS37016-GAME6")` fails with
+  `CELL_SAVEDATA_ERROR_CBRESULT` (no save; **no `BKUP6` attempt**);
+  15:50.61 trophies (`sceNpTrophyInit`, `CreateContext`, `RegisterContext`);
+  15:50.78 net socket/bind, `cellNetCtlGetInfo` (not connected);
+  15:51.96 `cellMusicInitialize2`, `SetVolume2`, `GetPlaybackStatus2`;
+  15:52.06 `/dev_hdd1/game024.db` created and `ftruncate` to 0x8000;
+  15:52.34 `/dev_hdd1/garage024.dat`, garage stockyard files, ... The
+  `PDIPFS` HDD cache keeps being built in the background until 20:25.
+- **Ours (with the music HLE):** the same calls in the same order (trophies,
+  net, music initialise and volume, `game024.db` recreated and truncated to
+  32 KB), then more cache entries, then the fiber's 10-tick wait; the garage
+  files are never created.
+- **Ruled out:** `cellSysmoduleIsLoaded(0x38)` repeated thousands of times
+  in ours is normal (RPCS3: 16,778 calls from thread `ZBm9Y`).
+- **Tried and reverted:** RPCS3 returns `CELL_SAVEDATA_ERROR_CBRESULT` for
+  every save callback error, upstream returns `..._NODATA` for
+  `CBRESULT_ERR_NODATA`. A switch returning `CBRESULT` (GT6 default) did not
+  stop the game trying `BKUP6`, so the difference comes from what the
+  callback itself reports, not our return code. Reverted; not kept.
+- **Also seen in RPCS3:** tid `9qstY` (the fiber host) page-faults into an
+  on-demand stack area that the game's pager thread `MpAnk` maps 64 KB at a
+  time (`sys_mmapper_*` + `sys_ppu_thread_recover_page_fault`).
+- **Next:** the user's on-screen observation of how long the card stays in
+  RPCS3 and what follows; then compare the stretch between `game024.db` and
+  `garage024.dat`, where ours goes into the 10-tick wait.
+
+## 2026-12-01 — Fiber passes are file I/O; the card/fiber order is not yet explained
+
+- **Profile before the hang** (`CELL_FIBER_PROF_MS=500`, new: report
+  interval): no single hotspot. Top sites: `0x00A42DFC` / `0x00A42D4C`
+  (`sys_lwmutex_lock` / unlock returns), `0x00A4309C` (`sys_lwcond_wait`),
+  `0x00A3E628` (`cellFsWrite`), `0x00A3E65C` (`cellFsRead`), `0x00A3FF20`
+  (`cellFsFsync`), `0x00A42EF8` / `0x00A42F74` (lwmutex create / destroy):
+  the fiber's passes are its HDD-cache work.
+- **Change (runtime, `libs/filesystem/cellFs.c`):** `cellFsFsync` now only
+  `fflush`es; the disk commit (`_commit`) is opt-in with
+  `PS3_FS_FSYNC_COMMIT=1`. Fsync drops out of the top sites; passes still
+  reach ~0.9 s and the hang is unchanged.
+- **Order** (`CELL_FIBER_TRACE=1`, which now prints the fiber's guest stack
+  at each park, plus probes on finish, the wait and tid 32's tick):
+  `park` (yield 1 of `func_007D44E8`, "wait two frames": two calls to the
+  fiber yield `0x007DC184`, from `0x0019F2E4` after the fiber registered the
+  card with `0x007DFEE8`), `TICK 0x1B`, **`FINISH`** (dl `0x1C`), `run`,
+  `park` (yield 2, lr `0x007D44FC`), `TICK 0x1C`, `run`, **`WAIT`** with
+  `+0x38 = dl = 0x1C`: the card is already due to detach.
+- **Open question:** worked through the same order for hardware, the model
+  (card alive only until tid 32's tick reaches the deadline; counter moved
+  only by the card's slot 20) predicts the same hang there, so one of those
+  assumptions is wrong (another updater of the counter at
+  `*(0x4FE0E000+0x18)`, or a different expiry cadence). Not resolved.
+- **Next:** list every caller path to `func_003F1444` and every writer of
+  the deadline/clock fields over a full boot; consider comparing this
+  sequence under RPCS3 (version to be noted) if available.
+- **Files touched:** runtime `libs/filesystem/cellFs.c`,
+  `libs/spurs/cellFiberPpuSched.c` (diagnostics), via
+  `patches/ps3recomp-5244db9-local.patch` and
+  `patches/incremental/fsync-no-commit-fiber-diag.patch`;
+  `patches/incremental/README.md`, `docs/LOG.md`.
+
 ## 2026-12-01 — cellMusicInitialize2 cost 3 s per fiber pass; HLE added
 
 - **Profiler** (new, runtime): `CELL_FIBER_PROF=1` times each `RunFibers`

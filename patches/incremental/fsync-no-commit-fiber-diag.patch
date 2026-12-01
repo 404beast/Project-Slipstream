@@ -1,0 +1,89 @@
+diff --git a/libs/filesystem/cellFs.c b/libs/filesystem/cellFs.c
+--- a/libs/filesystem/cellFs.c
++++ b/libs/filesystem/cellFs.c
+@@ -1408,18 +1408,31 @@
+ }
+ 
+ /* cellFsFsync(fd): flush to the host file. It was unregistered, so the guest
+- * got a faked CELL_OK without the flush. */
++ * got a faked CELL_OK without the flush.
++ *
++ * The flush hands the data to the host OS (it survives this process
++ * crashing); the disk commit (_commit / fsync: wait until it is on the
++ * platter) is opt-in with PS3_FS_FSYNC_COMMIT=1. Gran Turismo 6 fsyncs each
++ * of the small files of its HDD cache as it builds them on its loader
++ * fiber, and a commit costs tens of ms on a PC disk: the fiber's passes
++ * then held the game's tick thread long enough to break the opening card's
++ * timing. A power cut before the OS writes the data out can lose the tail
++ * of such a cache; the title rebuilds it. */
+ s32 cellFsFsync(CellFsFd fd)
+ {
+     if (fd < 0 || fd >= MAX_OPEN_FILES || !s_files[fd].in_use)
+         return CELL_FS_ERROR_EBADF;
+     if (s_files[fd].host_fp) {
+         fflush(s_files[fd].host_fp);
++        static int commit = -1;
++        if (commit < 0) { const char* e = getenv("PS3_FS_FSYNC_COMMIT"); commit = e && e[0] == '1'; }
++        if (commit) {
+ #ifdef _WIN32
+-        _commit(_fileno(s_files[fd].host_fp));
++            _commit(_fileno(s_files[fd].host_fp));
+ #else
+-        fsync(fileno(s_files[fd].host_fp));
++            fsync(fileno(s_files[fd].host_fp));
+ #endif
++        }
+     }
+     return CELL_OK;
+ }
+diff --git a/libs/spurs/cellFiberPpuSched.c b/libs/spurs/cellFiberPpuSched.c
+--- a/libs/spurs/cellFiberPpuSched.c
++++ b/libs/spurs/cellFiberPpuSched.c
+@@ -113,6 +113,9 @@
+ {
+     (void)p;
+     ULONGLONG t0 = GetTickCount64();
++    /* CELL_FIBER_PROF_MS=<ms>: report interval (default 5000). */
++    static ULONGLONG every = 0;
++    if (!every) { const char* e = getenv("CELL_FIBER_PROF_MS"); every = e ? strtoull(e, NULL, 10) : 5000; if (!every) every = 5000; }
+     for (;;) {
+         Sleep(1);
+         Fib* f = s_prof_run;
+@@ -125,12 +128,13 @@
+             }
+             InterlockedIncrement(&s_prof_samples);
+         }
+-        if (GetTickCount64() - t0 < 5000) continue;
++        if (GetTickCount64() - t0 < every) continue;
+         t0 = GetTickCount64();
+         LONG64 n = InterlockedExchange64(&s_pass_n, 0), us = InterlockedExchange64(&s_pass_us, 0);
+         LONG64 mx = InterlockedExchange64(&s_pass_max_us, 0);
+         LONG smp = InterlockedExchange(&s_prof_samples, 0);
+-        fprintf(stderr, "[fiber-prof] 5 s: %lld passes, %lld ms in fibers (mean %lld us, max %lld us), %ld samples; top lr:",
++        fprintf(stderr, "[fiber-prof] t=%llu %llu ms: %lld passes, %lld ms in fibers (mean %lld us, max %lld us), %ld samples; top lr:",
++                (unsigned long long)t0, (unsigned long long)every,
+                 (long long)n, (long long)(us / 1000), (long long)(n ? us / n : 0), (long long)mx, smp);
+         for (int r = 0; r < 15; r++) {
+             int b = -1;
+@@ -157,7 +161,20 @@
+ {
+     ppu_context* saved = g_active_ctx;
+     LPVOID back = f->return_to;
+-    if (trace()) fprintf(stderr, "[cellFiber] park %08X state=%d\n", f->ea, f->state);
++    if (trace()) {
++        /* With the guest back chain: where the fiber yields from. The back
++         * chain word is a 64-bit store (stdu), so its address is the low
++         * half at sp+4; the saved lr is at sp+16. */
++        fprintf(stderr, "[cellFiber] park %08X state=%d lr=%08X stack:", f->ea, f->state, (uint32_t)f->ctx.lr);
++        uint32_t sp = (uint32_t)f->ctx.gpr[1];
++        for (int i = 0; i < 12 && sp; i++) {
++            uint32_t nsp = vm_read32(sp + 4);
++            if (!nsp || nsp <= sp) break;
++            sp = nsp;
++            fprintf(stderr, " %08X", (uint32_t)vm_read64(sp + 16));
++        }
++        fprintf(stderr, "\n");
++    }
+     SwitchToFiber(back);
+     /* resumed */
+     t_cur = f;

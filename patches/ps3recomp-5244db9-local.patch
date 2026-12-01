@@ -5121,7 +5121,7 @@ index 00000000..e8aa9f7a
 +
 +#endif
 diff --git a/libs/filesystem/cellFs.c b/libs/filesystem/cellFs.c
-index 5166a47d..fa7fbafa 100644
+index 5166a47d..7d3e3b26 100644
 --- a/libs/filesystem/cellFs.c
 +++ b/libs/filesystem/cellFs.c
 @@ -6,6 +6,7 @@
@@ -6047,7 +6047,7 @@ index 5166a47d..fa7fbafa 100644
      /* Fill a host-local struct, then copy into guest memory: `sb` is a guest
       * address, so fill_cellfs_stat writing through it directly faults. */
      {
-@@ -655,6 +1356,12 @@ s32 cellFsTruncate(const char* path, u64 size)
+@@ -655,17 +1356,39 @@ s32 cellFsTruncate(const char* path, u64 size)
      if (translate_path(gpath(path), host_path, sizeof(host_path)) != 0)
          return (s32)CELL_ENOENT;
  
@@ -6058,9 +6058,41 @@ index 5166a47d..fa7fbafa 100644
 +        return (s32)CELL_EIO;
 +
  #ifdef _WIN32
-     HANDLE hFile = CreateFileA(host_path, GENERIC_WRITE, 0, NULL,
+-    HANDLE hFile = CreateFileA(host_path, GENERIC_WRITE, 0, NULL,
++    /* Shared access: the title commonly truncates (or
++     * cellFsAllocateFileAreaWithoutZeroFill's a file) by path while it holds
++     * that file open through cellFsOpen. Opened exclusively (share mode 0)
++     * that failed with a sharing violation and returned CELL_ENOENT: Gran
++     * Turismo 6 then abandoned every HDD-cache entry (its .fdupi stayed 0
++     * bytes, never renamed into place), rebuilt them on every boot, and the
++     * work held its loader fiber long enough to break the opening cards'
++     * timing. */
++    HANDLE hFile = CreateFileA(host_path, GENERIC_WRITE,
++                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-@@ -682,7 +1389,11 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
+-    if (hFile == INVALID_HANDLE_VALUE)
+-        return (s32)CELL_ENOENT;
++    if (hFile == INVALID_HANDLE_VALUE) {
++        DWORD err = GetLastError();
++        printf("[cellFs] Truncate: host open failed (error %lu)\n", (unsigned long)err);
++        return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND
++             ? (s32)CELL_ENOENT : (s32)CELL_EIO;
++    }
+ 
+     LARGE_INTEGER li;
+     li.QuadPart = (LONGLONG)size;
+-    SetFilePointerEx(hFile, li, NULL, FILE_BEGIN);
+-    SetEndOfFile(hFile);
++    BOOL ok = SetFilePointerEx(hFile, li, NULL, FILE_BEGIN) && SetEndOfFile(hFile);
+     CloseHandle(hFile);
++    if (!ok) {
++        printf("[cellFs] Truncate: resize failed (error %lu)\n", (unsigned long)GetLastError());
++        return (s32)CELL_EIO;
++    }
+ #else
+     if (truncate(host_path, (off_t)size) != 0)
+         return (s32)CELL_ENOENT;
+@@ -682,7 +1405,11 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
      if (fd < 0 || fd >= MAX_OPEN_FILES || !s_files[fd].in_use)
          return CELL_FS_ERROR_EBADF;
  
@@ -6072,23 +6104,36 @@ index 5166a47d..fa7fbafa 100644
          fflush(s_files[fd].host_fp);
  #ifdef _WIN32
          int file_no = _fileno(s_files[fd].host_fp);
-@@ -696,6 +1407,41 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
+@@ -696,6 +1423,54 @@ s32 cellFsFtruncate(CellFsFd fd, u64 size)
      return CELL_OK;
  }
  
 +/* cellFsFsync(fd): flush to the host file. It was unregistered, so the guest
-+ * got a faked CELL_OK without the flush. */
++ * got a faked CELL_OK without the flush.
++ *
++ * The flush hands the data to the host OS (it survives this process
++ * crashing); the disk commit (_commit / fsync: wait until it is on the
++ * platter) is opt-in with PS3_FS_FSYNC_COMMIT=1. Gran Turismo 6 fsyncs each
++ * of the small files of its HDD cache as it builds them on its loader
++ * fiber, and a commit costs tens of ms on a PC disk: the fiber's passes
++ * then held the game's tick thread long enough to break the opening card's
++ * timing. A power cut before the OS writes the data out can lose the tail
++ * of such a cache; the title rebuilds it. */
 +s32 cellFsFsync(CellFsFd fd)
 +{
 +    if (fd < 0 || fd >= MAX_OPEN_FILES || !s_files[fd].in_use)
 +        return CELL_FS_ERROR_EBADF;
 +    if (s_files[fd].host_fp) {
 +        fflush(s_files[fd].host_fp);
++        static int commit = -1;
++        if (commit < 0) { const char* e = getenv("PS3_FS_FSYNC_COMMIT"); commit = e && e[0] == '1'; }
++        if (commit) {
 +#ifdef _WIN32
-+        _commit(_fileno(s_files[fd].host_fp));
++            _commit(_fileno(s_files[fd].host_fp));
 +#else
-+        fsync(fileno(s_files[fd].host_fp));
++            fsync(fileno(s_files[fd].host_fp));
 +#endif
++        }
 +    }
 +    return CELL_OK;
 +}
@@ -6114,7 +6159,7 @@ index 5166a47d..fa7fbafa 100644
  /* NID: 0xC1C507E7 */
  s32 cellFsGetBlockSize(const char* path, u64* sector_size, u64* block_size)
  {
-@@ -926,6 +1672,7 @@ s32 cellFsRename(const char* from, const char* to)
+@@ -926,6 +1701,7 @@ s32 cellFsRename(const char* from, const char* to)
      char host_from[CELL_FS_MAX_FS_PATH_LENGTH];
      char host_to[CELL_FS_MAX_FS_PATH_LENGTH];
  
@@ -12371,10 +12416,10 @@ index ea160aa4..789557de 100644
  s32 sceNpManagerGetNpId(SceNpId* npId);
 diff --git a/libs/spurs/cellFiberPpuSched.c b/libs/spurs/cellFiberPpuSched.c
 new file mode 100644
-index 00000000..ef545bf7
+index 00000000..2c825737
 --- /dev/null
 +++ b/libs/spurs/cellFiberPpuSched.c
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,497 @@
 +/*
 + * ps3recomp - libfiber PPU scheduler API (cellFiberPpu* with a scheduler)
 + *
@@ -12485,16 +12530,38 @@ index 00000000..ef545bf7
 +static struct { uint32_t lr, n; } s_prof_tab[PROF_N];
 +static volatile LONG    s_prof_samples;
 +static volatile LONG64  s_pass_n, s_pass_us, s_pass_max_us;
-+static int prof(void) { if (s_prof < 0) { const char* e = getenv("CELL_FIBER_PROF"); s_prof = e && e[0] == '1'; } return s_prof; }
++static int prof(void) { if (s_prof < 0) { const char* e = getenv("CELL_FIBER_PROF"); s_prof = e ? atoi(e) : 0; } return s_prof; }
 +static DWORD WINAPI prof_thread(LPVOID p)
 +{
 +    (void)p;
 +    ULONGLONG t0 = GetTickCount64();
++    /* CELL_FIBER_PROF_MS=<ms>: report interval (default 5000). */
++    static ULONGLONG every = 0;
++    if (!every) { const char* e = getenv("CELL_FIBER_PROF_MS"); every = e ? strtoull(e, NULL, 10) : 5000; if (!every) every = 5000; }
 +    for (;;) {
 +        Sleep(1);
 +        Fib* f = s_prof_run;
 +        if (f) {
-+            uint32_t lr = (uint32_t)f->ctx.lr, h = ((lr * 2654435761u) >> 22) & (PROF_N - 1);
++            uint32_t lr = (uint32_t)f->ctx.lr;
++            /* CELL_FIBER_PROF=2: name the caller instead -- walk the guest
++             * back chain past the title's thin system-call wrappers
++             * (CELL_FIBER_PROF_SKIP=<lo>-<hi>, default GT6's 0xA2F000-0xA50000)
++             * to the first return address outside them. Racy by design. */
++            if (s_prof == 2) {
++                static uint32_t lo = 0, hi = 0;
++                if (!hi) { const char* e = getenv("CELL_FIBER_PROF_SKIP"); lo = 0xA2F000u; hi = 0xA50000u;
++                           if (e) { lo = (uint32_t)strtoul(e, (char**)&e, 16); if (*e == '-') hi = (uint32_t)strtoul(e + 1, NULL, 16); } }
++                __try {
++                    uint32_t sp = (uint32_t)f->ctx.gpr[1];
++                    for (int i = 0; i < 6 && lr >= lo && lr < hi && sp; i++) {
++                        uint32_t nsp = vm_read32(sp + 4);
++                        if (!nsp || nsp <= sp) break;
++                        sp = nsp;
++                        lr = (uint32_t)vm_read64(sp + 16);
++                    }
++                } __except (EXCEPTION_EXECUTE_HANDLER) {}
++            }
++            uint32_t h = ((lr * 2654435761u) >> 22) & (PROF_N - 1);
 +            for (int k = 0; k < PROF_N; k++) {
 +                uint32_t i = (h + (uint32_t)k) & (PROF_N - 1);
 +                if (s_prof_tab[i].n && s_prof_tab[i].lr == lr) { s_prof_tab[i].n++; break; }
@@ -12502,12 +12569,13 @@ index 00000000..ef545bf7
 +            }
 +            InterlockedIncrement(&s_prof_samples);
 +        }
-+        if (GetTickCount64() - t0 < 5000) continue;
++        if (GetTickCount64() - t0 < every) continue;
 +        t0 = GetTickCount64();
 +        LONG64 n = InterlockedExchange64(&s_pass_n, 0), us = InterlockedExchange64(&s_pass_us, 0);
 +        LONG64 mx = InterlockedExchange64(&s_pass_max_us, 0);
 +        LONG smp = InterlockedExchange(&s_prof_samples, 0);
-+        fprintf(stderr, "[fiber-prof] 5 s: %lld passes, %lld ms in fibers (mean %lld us, max %lld us), %ld samples; top lr:",
++        fprintf(stderr, "[fiber-prof] t=%llu %llu ms: %lld passes, %lld ms in fibers (mean %lld us, max %lld us), %ld samples; top lr:",
++                (unsigned long long)t0, (unsigned long long)every,
 +                (long long)n, (long long)(us / 1000), (long long)(n ? us / n : 0), (long long)mx, smp);
 +        for (int r = 0; r < 15; r++) {
 +            int b = -1;
@@ -12534,7 +12602,20 @@ index 00000000..ef545bf7
 +{
 +    ppu_context* saved = g_active_ctx;
 +    LPVOID back = f->return_to;
-+    if (trace()) fprintf(stderr, "[cellFiber] park %08X state=%d\n", f->ea, f->state);
++    if (trace()) {
++        /* With the guest back chain: where the fiber yields from. The back
++         * chain word is a 64-bit store (stdu), so its address is the low
++         * half at sp+4; the saved lr is at sp+16. */
++        fprintf(stderr, "[cellFiber] park %08X state=%d lr=%08X stack:", f->ea, f->state, (uint32_t)f->ctx.lr);
++        uint32_t sp = (uint32_t)f->ctx.gpr[1];
++        for (int i = 0; i < 12 && sp; i++) {
++            uint32_t nsp = vm_read32(sp + 4);
++            if (!nsp || nsp <= sp) break;
++            sp = nsp;
++            fprintf(stderr, " %08X", (uint32_t)vm_read64(sp + 16));
++        }
++        fprintf(stderr, "\n");
++    }
 +    SwitchToFiber(back);
 +    /* resumed */
 +    t_cur = f;

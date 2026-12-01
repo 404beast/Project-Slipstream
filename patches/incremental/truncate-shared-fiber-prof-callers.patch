@@ -1,0 +1,81 @@
+diff --git a/libs/filesystem/cellFs.c b/libs/filesystem/cellFs.c
+--- a/libs/filesystem/cellFs.c
++++ b/libs/filesystem/cellFs.c
+@@ -1363,16 +1363,32 @@
+         return (s32)CELL_EIO;
+ 
+ #ifdef _WIN32
+-    HANDLE hFile = CreateFileA(host_path, GENERIC_WRITE, 0, NULL,
++    /* Shared access: the title commonly truncates (or
++     * cellFsAllocateFileAreaWithoutZeroFill's a file) by path while it holds
++     * that file open through cellFsOpen. Opened exclusively (share mode 0)
++     * that failed with a sharing violation and returned CELL_ENOENT: Gran
++     * Turismo 6 then abandoned every HDD-cache entry (its .fdupi stayed 0
++     * bytes, never renamed into place), rebuilt them on every boot, and the
++     * work held its loader fiber long enough to break the opening cards'
++     * timing. */
++    HANDLE hFile = CreateFileA(host_path, GENERIC_WRITE,
++                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+-    if (hFile == INVALID_HANDLE_VALUE)
+-        return (s32)CELL_ENOENT;
++    if (hFile == INVALID_HANDLE_VALUE) {
++        DWORD err = GetLastError();
++        printf("[cellFs] Truncate: host open failed (error %lu)\n", (unsigned long)err);
++        return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND
++             ? (s32)CELL_ENOENT : (s32)CELL_EIO;
++    }
+ 
+     LARGE_INTEGER li;
+     li.QuadPart = (LONGLONG)size;
+-    SetFilePointerEx(hFile, li, NULL, FILE_BEGIN);
+-    SetEndOfFile(hFile);
++    BOOL ok = SetFilePointerEx(hFile, li, NULL, FILE_BEGIN) && SetEndOfFile(hFile);
+     CloseHandle(hFile);
++    if (!ok) {
++        printf("[cellFs] Truncate: resize failed (error %lu)\n", (unsigned long)GetLastError());
++        return (s32)CELL_EIO;
++    }
+ #else
+     if (truncate(host_path, (off_t)size) != 0)
+         return (s32)CELL_ENOENT;
+diff --git a/libs/spurs/cellFiberPpuSched.c b/libs/spurs/cellFiberPpuSched.c
+--- a/libs/spurs/cellFiberPpuSched.c
++++ b/libs/spurs/cellFiberPpuSched.c
+@@ -108,7 +108,7 @@
+ static struct { uint32_t lr, n; } s_prof_tab[PROF_N];
+ static volatile LONG    s_prof_samples;
+ static volatile LONG64  s_pass_n, s_pass_us, s_pass_max_us;
+-static int prof(void) { if (s_prof < 0) { const char* e = getenv("CELL_FIBER_PROF"); s_prof = e && e[0] == '1'; } return s_prof; }
++static int prof(void) { if (s_prof < 0) { const char* e = getenv("CELL_FIBER_PROF"); s_prof = e ? atoi(e) : 0; } return s_prof; }
+ static DWORD WINAPI prof_thread(LPVOID p)
+ {
+     (void)p;
+@@ -120,7 +120,26 @@
+         Sleep(1);
+         Fib* f = s_prof_run;
+         if (f) {
+-            uint32_t lr = (uint32_t)f->ctx.lr, h = ((lr * 2654435761u) >> 22) & (PROF_N - 1);
++            uint32_t lr = (uint32_t)f->ctx.lr;
++            /* CELL_FIBER_PROF=2: name the caller instead -- walk the guest
++             * back chain past the title's thin system-call wrappers
++             * (CELL_FIBER_PROF_SKIP=<lo>-<hi>, default GT6's 0xA2F000-0xA50000)
++             * to the first return address outside them. Racy by design. */
++            if (s_prof == 2) {
++                static uint32_t lo = 0, hi = 0;
++                if (!hi) { const char* e = getenv("CELL_FIBER_PROF_SKIP"); lo = 0xA2F000u; hi = 0xA50000u;
++                           if (e) { lo = (uint32_t)strtoul(e, (char**)&e, 16); if (*e == '-') hi = (uint32_t)strtoul(e + 1, NULL, 16); } }
++                __try {
++                    uint32_t sp = (uint32_t)f->ctx.gpr[1];
++                    for (int i = 0; i < 6 && lr >= lo && lr < hi && sp; i++) {
++                        uint32_t nsp = vm_read32(sp + 4);
++                        if (!nsp || nsp <= sp) break;
++                        sp = nsp;
++                        lr = (uint32_t)vm_read64(sp + 16);
++                    }
++                } __except (EXCEPTION_EXECUTE_HANDLER) {}
++            }
++            uint32_t h = ((lr * 2654435761u) >> 22) & (PROF_N - 1);
+             for (int k = 0; k < PROF_N; k++) {
+                 uint32_t i = (h + (uint32_t)k) & (PROF_N - 1);
+                 if (s_prof_tab[i].n && s_prof_tab[i].lr == lr) { s_prof_tab[i].n++; break; }
