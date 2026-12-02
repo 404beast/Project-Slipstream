@@ -2,6 +2,46 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-02 — FIFO-park stall: a true deadlock; the render thread's wait is not the bug
+
+Corrects part of the entry below.
+
+- **Corrections:**
+  - `func_00B80970` is not a park patch: it emits eight words of render
+    state (methods `0x330`/`0x350`).
+  - `func_00B822E0` uploads vertex-program constants (`0x1E9C` then
+    `0x0B80`). The zeros it wrote at `0x414976A8` were constant data.
+  - A write watch on one ring address is misleading, because the write
+    head passes over it on other frames.
+- **Park:** `func_00B75FEC` (context `0x016A6200`: begin `+0`, end `+4`,
+  current `+8`; full callback `0x00B7F260` -> OPD at `+0xC`) writes a
+  self-jump at the write head and advances. Every frame ends parked; that is
+  normal.
+- **Render thread's wait** (`func_00B793DC`): it locks `0x016A83B8`. If the
+  pending word `0x016A8274` is set, it waits once (5 s timeout,
+  `0x00B7997C`), then clears the word whether or not it was woken.
+  - The pending word holds the frame's ring descriptor (`0x41495FE0` or
+    `0x41D75FE0`). `0x00B7890C` sets it.
+  - The handshake uses an armed byte at event `+8`: the waiter waits only
+    if it is set, and the user-command path `0x00B79AD0` clears it and
+    signals, all under the same mutex. A lost wakeup is not possible.
+  - Each missing wake costs the full 5 s timeout, hence one frame per
+    ~10 s after the stall.
+- **What is missing:** the stalled frame's user commands are never raised
+  (raised = delivered = 2 x presented frames). The GPU never executes that
+  frame.
+- **Tested:** `GCM_PARK_TIMEOUT_MS=0` (never resync). The park at io
+  `0x014976A8` is held for 60 s and never patched, so this is a real
+  deadlock, not a late patch. Nothing else changed.
+- **Next:** what patches the park on a normal frame. The DMA range trace
+  covers single transfers; the job manager also uses DMA lists (`[mfc-list]
+  STALL` from the same jobs), so a list PUT from the job after the type-2
+  may patch it unseen. Plan:
+  - Trace list elements into the park area.
+  - Dump the FIFO around the park on a normal frame and on the stalled
+    one, and compare.
+- **Files touched:** `docs/LOG.md`.
+
 ## 2026-12-02 — FIFO-park stall: the SPU side is fine; the render thread stops patching the park
 
 Corrects the entry below ("an SPU job never refills the park").
