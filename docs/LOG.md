@@ -2,6 +2,58 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-02 — FIFO-park stall: the SPU side is fine; the render thread stops patching the park
+
+Corrects the entry below ("an SPU job never refills the park").
+
+- **Workload 6 is `Wws_Job/GPURingArray`** (data `0x01681C00`, maxContention
+  1). All workloads share the job-manager policy module at guest
+  `0x013FFE00` (12160 bytes, loaded at LS `0xA00`). SPU pc `0x9C0` is
+  exitToKernel, so the lane had ended its run normally; it was not waiting.
+- **Type-2 command** (job-manager code, extracted and disassembled from
+  `EMAIN.ELF`):
+  - `0x2508`–`0x254C` GETs 16 bytes and waits until the u16 at the target
+    is 0.
+  - The target word is `{u16 count, u8 workload, u8 readyInc}`, for example
+    `0001 06 01` at `0x41495FD8`/`0x41D75FD8` (double-buffered). The PPU
+    sets it each frame (`func_00B6243C`, tid 30).
+  - Release routine `0x25A8`–`0x2634`: `getllar`/`putllc` decrement of the
+    count. When it reaches 0 it calls `0x3898`, which stores `readyInc`
+    into `wklReadyCount1[workload]` of the SPURS instance (`0x40100000`)
+    with `getllar`/`putllc`.
+  - The idle path at `0x3068`–`0x30AC` checks the queue (`0x23F0`), stores
+    0 to its own ready count, then checks again. That is race-safe.
+- **Traced** (`SPU_ATOM_EA` with `SPU_ATOM_FULL=2`, `PPU_WWATCH`, and
+  `SPU_DMA_RANGE` with a temporary data print):
+  - Each frame: the flag is read as 1, then 1, then the release
+    (`0001 -> 0000`, `putllc` OK), then it is read as 0 and the type-2
+    passes.
+  - The last cycle before the stall completed the same way, and the queue
+    at the stall is fully consumed (`head 3` after entries 1 and 2).
+  - The GPURingArray SPU work is not what stops.
+- **What stops:**
+  - The GPU parks at io `0x014976A8` (or `0x00BB76A8`), the end of the
+    previous frame's list.
+  - No SPU transfer ever writes the park words. The PPU render thread
+    patches them: `func_00B80970` (from `0x00B732AC`) writes the jump to
+    the next block, and `func_00B75FEC` (from `0x00B76048`) resets them to
+    self-jumps.
+  - Before the last park, `func_00B822E0` (from `0x00B7F3A4`) wrote 0 to
+    `0x414976A8` six times, then `func_00B75FEC` reset it to a self-jump,
+    and no `func_00B80970` patch followed. The render thread then waits on
+    `0x016A83B8` for the posted flip.
+  - All user commands raised were delivered (1022 for 511 presents).
+- **Ruled out:** `GCM_SUBCH1_M2MF=1`. The labels written are only
+  `0x480`–`0x4B0` and `0xFF0`, all in the label window; no semaphore goes
+  to main memory.
+- **Next:** read `func_00B822E0`, `func_00B75FEC` and `func_00B80970` (the
+  game's ring writer) to find why the last frame resets the park instead
+  of patching it. Possibly ring-space accounting against the progress
+  labels `0x480`–`0x4B0`, but that is a guess.
+- **Files touched:** `docs/LOG.md`. The `SPU_DMA_RANGE_DATA` print in
+  `spu_dma.h` was temporary and is reverted; `build\gt6.exe` is a clean
+  rebuild.
+
 ## 2026-12-02 — The present stall after the garage step is the FIFO-park stall, not a skip artefact
 
 - **Symptom** (`ec3de70`, clean defaults, `scratch/shm2.*`):
