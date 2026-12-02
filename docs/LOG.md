@@ -2,6 +2,44 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-02 — The present stall after the garage step is the FIFO-park stall, not a skip artefact
+
+- **Symptom** (`ec3de70`, clean defaults, `scratch/shm2.*`):
+  `[stall] no present for 3000 ms after 511 presents`, then 11000 ms.
+  After that, about one frame per ~10 s.
+- **Same mechanism as the 2026-12-01 entry "an SPU display list never
+  refills a FIFO park"**, so that was not caused by the forced skip:
+  - The render thread (tid 30) waits in `0x00B79800` on
+    `0x016A83B8` (5 s timeout).
+  - The tick fiber (tid 32) waits on lwcond `0x4FFD4AF8`.
+  - `park at io 014976A8 / 00BB76A8 unpatched for 500 ms`, then
+    `FIFO resync (jump-park-timeout)`.
+- **Workload 6 ("PDI", control block `0x01681C00`, command list at
+  `0x01681C80` from `+0x30`):**
+  - `busy=0 ready=0 lanes=1`, 513–514 dispatches.
+  - Its one lane is at SPU pc `0x9C0` (lr `0x36A4`, image 1), holding a
+    reservation on `0x01681C00`. That is a lost-reservation wait on the
+    control line.
+  - Between the 3 s and 11 s dumps the command list changed from
+    `0x4148C4B0`/`0x41495FD8` to `0x41D6C4B0`/`0x41D75FD8` (the double
+    buffer). The words at `+0x40` stayed `0003 0003`. So the PPU still
+    writes commands to the `0x1C80` line each frame, but nothing writes
+    the reserved `0x1C00` line and the ready count stays 0.
+  - This is not a `cellSpurs` HLE job chain: the only HLE chain is
+    "soc-job" at `0x400A6000`.
+- **Ruled out:** `SPURS_READY_GATE=0` (the runtime's ready-count gate),
+  which gave the same stall after 504 presents.
+- **Not yet known:** which image runs at pc `0x9C0`. It is not
+  `body_01325900` (loaded at LS `0x4000`). Also unknown: what that idle
+  loop waits for, and who should wake it. The `POKE` log is capped at 4
+  per workload, so the later kicks are not visible.
+- **Next:**
+  - Identify image 1 and disassemble around `0x9C0`/`0x36A4`.
+  - Log every ready-count poke on workload 6 (remove the cap) around the
+    last good frame.
+  - Find the PPU code that writes the command list at `0x01681C80`.
+- **Files touched:** `docs/LOG.md`.
+
 ## 2026-12-02 — Fixed: GT6's pager moves blocks, so flat mmapper blocks gave SQLite zero pages
 
 - **Symptom:** the boot script reran its startup block after `game024.db`
