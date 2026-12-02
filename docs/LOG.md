@@ -2,6 +2,64 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-02 — Our boot script repeats its startup block after `game024.db`; RPCS3 goes on to the garage files
+
+Compared with RPCS3 v0.0.44-20683 logs (`scratch/rpcs3_timer1.log`,
+`rpcs3_bp1..3.log`) and our `org3`/`fst*`/`sdcb1` runs.
+
+- **Our organizer #1 is RPCS3's only organizer.**
+  - Both constructor calls in our build have the same native stack
+    (`00088080 000884A4 0009B4E4 ... 009B0770 ...` inside the Adhoc VM).
+    So the script runs the same operation twice.
+  - In both, the fiber does the same steps up to the first constructor:
+    `K/KG`, `K/LH`, `K/IE`, then `cellUserInfoGetList`, `sceNpInit`,
+    `K/8Q`, `Q8`, `MK` and `WD`. Then come the two `cellSaveDataAutoLoad2`
+    calls (`GAME6`, `BKUP6`, callback -4), `LoadModule(0xF044)` and the
+    constructor.
+- **Where the runs split:**
+  - Both then do trophies, grim2, specdb `DB0106.dat` (recreated, 15.3 MB),
+    `userdb0101.dat` and `game024.db` (`O_CREAT|O_RDWR`, truncated to
+    0x8000). Then SQLite calls `fstat` twice on `DB0106.dat` (fd 5)
+    for its size. That reaches the game's file wrapper `0x00A02ECC` via
+    `0x009F4660` and `0x00B5A9C0`; the caller is in SQLite's btree code
+    around `0x00B24EF4`.
+  - The size is the same in both (0xF4C800), and there is no read on fd 5
+    afterwards.
+  - **RPCS3:** two more `fstat` pairs from another call site, a 1 MB
+    mmapper block mapped to IO at `0x42800000`, then `garage024.dat`,
+    the stockyard files, `K/PQ` and `K/QI`.
+  - **Ours:** a stat of `/dev_hdd1/grim2/cache/header/2e4cef40...` (not
+    there), `K/L4`, `KZ`, `WY`, `7P` and `J4`, then the startup block again
+    from `K/KG` through both save loads and `0xF044`. That gives organizer
+    #2 and #1's teardown, which then deadlocks.
+  - Every RPCS3 log has the save loads and `0xF044` exactly once.
+  - The grim2 header stat, the K-file opens and the `game024.db` opens are
+    all queued to a file-I/O worker thread (frames end at the worker loop
+    `0x009F8090`). So the call stack does not show who requested them.
+- **Ruled out (each tested, no change to the repeat):**
+  - **Stale `dev_hdd1`:** RPCS3 empties it at every boot, ours keeps it.
+    Booted with an empty `dev_hdd1`: the same repeat. The old folder was
+    put back; the fresh one is kept as `gamedata/dev_hdd1.cleanrun_20261202`.
+  - **AutoLoad2's return code:** ours returns `CELL_OK` for "no data" (the
+    flOw compatibility mapping in `cellSaveDataAutoLoad2`); RPCS3 returns
+    `CELL_SAVEDATA_ERROR_CBRESULT` (0x8002B401). Returning CBRESULT
+    (temporary switch, reverted) changed nothing.
+  - **Free user memory:** ours reports 0x828xxxx–0x82Fxxxx of 0xD500000
+    (`PS3_MEMTRACE`), the same range as RPCS3's 0x81Bxxxx–0x8C1xxxx.
+  - **`fstat` values:** layout (packed `CellFsStat`), size and mode
+    (0100666) are the same. Our `st_ctime` is the Windows creation time,
+    which file tunnelling keeps from the deleted file. RPCS3's values are
+    not logged, so this one is not compared.
+- **Earlier notes still standing:** `cellNetCtlGetInfo` (RPCS3 fails with
+  NOT_CONNECTED) and `GetState` were tested before and made no difference.
+- **Next:** the decision is made between the first `fstat` pair and
+  RPCS3's second pair, with no syscall on the fiber in between. Find the
+  code after `0x00B24EF4` / `0x00AFCC68` that chooses between the garage
+  step and the grim2-header step, and what it reads.
+- **Files touched:** `docs/LOG.md`. The runtime diagnostics used here
+  (`FS_STAT_LOG` in `cellFs.c`) and the save-data switch were reverted;
+  `build\gt6.exe` is a clean rebuild.
+
 ## 2026-12-01 — RPCS3 debugger: the second organizer is never created there
 
 The RPCS3 debugger was driven from this session (RPCS3 v0.0.44-20683-26c0f450,
