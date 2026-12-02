@@ -932,6 +932,15 @@ static int locate_project_root(void)
  *   (lwmutex 0x016A8D08), and the first fiber deadlocked on it. Measured
  *   together (148 locks / 148 unlocks); no one of them alone is enough. The
  *   remaining GT5-only switches are not measured for GT6.
+ * - GT6 pages with real mmapper blocks: PS3_MMAPPER_SHM=1 and
+ *   PS3_PAGE_FAULT=1 instead of GT5's flat PS3_PAGE_FAULT=2. GT6's pager
+ *   fills a 64 KB block at a staging address (0x6FFE0000), unmaps it and maps
+ *   it at the faulting page; with flat blocks the data stayed at the staging
+ *   address and the faulting page read zeros. SQLite's in-memory database
+ *   images (spec database DB0106.dat at 0x61A10000) then failed with
+ *   SQLITE_NOTADB, and the boot script reran its startup and created a
+ *   second organizer, whose teardown deadlocked (docs/LOG.md, 2026-12-02).
+ *   Setting PS3_PAGE_FAULT=2 and PS3_MMAPPER_SHM=0 restores the old mode.
  * - SPURS_LANE_PIN=2: render lanes on cores of their own (Phase 64).
  * - SPURS_LANE_STAGGER_MS=0, GT5 only: start all of a job list's lanes
  *   together (GT5 Phase 44); unless either stagger variable is set.
@@ -984,7 +993,9 @@ static void apply_env_defaults()
         {"PS3_LWCOND_REAL",      "1",                gt5 || gt6},
         {"PS3_USER_MEM_ACCOUNT", "1",                gt5 || gt6},
         {"PS3_TIMER_ONESHOT",    "1",                gt5 || gt6},
-        {"PS3_PAGE_FAULT",       "2",                gt5 || gt6},
+        {"PS3_PAGE_FAULT",       "2",                gt5},
+        {"PS3_PAGE_FAULT",       "1",                gt6},
+        {"PS3_MMAPPER_SHM",      "1",                gt6},
         {"PS3_MMAPPER_LV2_AREA", "1",                gt5 || gt6},
         {"GCM_SUBCH1_M2MF",      "1",                gt5},
         {"GCM_PARK_TIMEOUT_MS",  "3000",             gt5},

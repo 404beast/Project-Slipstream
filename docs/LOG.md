@@ -2,6 +2,61 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-02 — Fixed: GT6's pager moves blocks, so flat mmapper blocks gave SQLite zero pages
+
+- **Symptom:** the boot script reran its startup block after `game024.db`
+  (save loads, `0xF044`, organizer #2), and #1's teardown deadlocked
+  (entries below). RPCS3 goes on to `garage024.dat`.
+- **What failed:** probes on SQLite (scratchpad `probe_sql.py`; entry hooks
+  only, restored):
+  - `sqlite3Prepare` is `0x00B413D8`, and its result is read at
+    `0x00B41934`.
+  - `SELECT ColorBegin, ColorEnd FROM AVATAR_MET WHERE ID=?` on the spec
+    database (`DB0106.dat`) failed with `SQLITE_NOTADB` (26). So did 17
+    opens of the online-content database (`t_news`, `t_museum`, `t_tv` ...).
+  - The game's SQLite VFS (`sqlite3_io_methods` at `0x0141B6D8`; `xRead`
+    `0x00B5B028`, `xFileSize` `0x00B5AC34`) serves these files from
+    in-memory images in the paged region. `DB0106.dat`'s image is at
+    `0x61A10000` (size 0xF50000); the online database's is at `0x619E0000`.
+  - `lockBtree`'s magic check (`memcmp` at `0x00B24F90`) saw an all-zero
+    page 1. That explains why no file read followed the `fstat`.
+- **Cause:** the title's pager (`MpAnk`) loads a page in three steps
+  (`PS3_MEMTRACE`, `PS3_PAGE_FAULT_LOG`):
+  1. On the fault (for example a read at `0x61A10000` from `0x00B24060`) it
+     allocates a 64 KB block and maps it at `0x6FFE0000`.
+  2. It fills the block there and unmaps it.
+  3. It maps the same block at the faulting page.
+
+  With GT5's flat mode (`PS3_PAGE_FAULT=2`, `PS3_MMAPPER_SHM` unset) a
+  block has no storage of its own: mapping only records an address. So the
+  filled data stayed at `0x6FFE0000` and the faulting page kept its zeros.
+- **Fix:** GT6 now defaults to real blocks, `PS3_MMAPPER_SHM=1` and
+  `PS3_PAGE_FAULT=1`. With real blocks, unmap saves a block's contents and
+  map restores them. GT5 keeps `PS3_PAGE_FAULT=2` (its notes say
+  `PS3_MMAPPER_SHM=1` corrupts GT5's heap).
+- **Result** (clean build, no overrides, 60 s):
+  - `AVATAR_MET` loads its schema and the save loads run once.
+  - `0xF044` loads once.
+  - The fiber writes `garage024.dat` and the stockyard files, then reads
+    `K/PQ`, `K/QI` and `5W/HH`, in RPCS3's order.
+  - No second organizer in the file trace.
+- **New stall:** `[stall] no present for 3000 ms after 511 presents`, then
+  11000 ms. Not investigated yet.
+- **Switch:** `PS3_PAGE_FAULT=2` and `PS3_MMAPPER_SHM=0` restore the old
+  behaviour.
+- **Corrections:**
+  - The 2026-12-01 note "pager (ruled out as never delivered)" was right
+    that faults arrive, but flat blocks lose the pager's page-ins.
+  - The SQLite "fstat values / save-data result / free memory" checks in
+    the entry below were not the cause.
+- **Files touched:** `src/main.cpp` (GT6 defaults and comment),
+  `docs/LOG.md`.
+- **How to test:** build as usual
+  (`scripts\build.cmd -DGT5P_TARGET=BCUS98296 -DGT5P_ENABLE_SPU=ON`) and
+  boot. The log should show the two `AutoLoad2` lines once and then
+  `Open(path='/dev_hdd1/garage024.dat'`. Before this change it showed four
+  `AutoLoad2` lines and no garage file.
+
 ## 2026-12-02 — Our boot script repeats its startup block after `game024.db`; RPCS3 goes on to the garage files
 
 Compared with RPCS3 v0.0.44-20683 logs (`scratch/rpcs3_timer1.log`,
