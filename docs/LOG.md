@@ -2,6 +2,51 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-02 — Fixed: FIFO-park stall was a second unlifted WWS job body (`0x01297400`)
+
+- **Symptom:** `[stall] no present for 3000 ms after ~510 presents`. The
+  GPU stayed parked at io `0x014976A8` for ever (`GCM_PARK_TIMEOUT_MS=0`).
+- **Cause:**
+  - Just before the first long park, the job manager DMAs a new job body
+    into its code buffer: `SPU_LS_WATCH=0x4000` gave `DMA-GET 0x04000 <-
+    ea=0x01297400 sz=5488`.
+  - That body was not lifted, so the run hit `[spu-smc] microstep ...
+    pc=0x04E60` and then `[spu] drain-miss pc=0x04E50 ... spans:` with no
+    spans.
+  - The runtime unwound three lanes (`[pm-end] lane 0/1/2 ... pc=0x01788
+    lr=0x04E90`, not through exitToKernel), stranding their claimed jobs.
+  - The stranded job's display-list block was never produced, so the park
+    was never patched and that frame's user commands were never raised.
+  - The PPU then waited out its 5 s flip timeout every frame.
+  - This is the same failure class as `0x01325900` on 2026-11-30.
+- **Note on the tools used:** `SPU_LS_WATCH` parses with base 0 (write
+  `0x4000`, not `4000`) and prints `[spu-watch ...]`.
+  `SPU_DUMP_OVL=analysis/spu/ovl,0x4000` up to the stall found only these
+  two bodies.
+- **Fix:**
+  - `config/targets.json` BCUS98296 `wws_job_bodies` gains
+    `["0x01297400", 5488, "0x4000"]`.
+  - `GT5P_TARGET=BCUS98296 python scripts/lift_spu_jobs.py` lifted it: 421
+    functions to `generated/spu_lifted/b01297400` (git-ignored) and
+    regenerated `src/gen/spu_workloads_bcus98296.c`.
+- **Result** (clean build, no overrides, 70 s):
+  - No `drain-miss`, no `[pm-end]`, no park resync and no stall.
+  - `[present-thread]` reports 301 frames per 5 s to the end of the run.
+  - The file trace ends at `K/PQ`, `K/QI`, `5W/HH` (likely a screen
+    waiting for input, as RPCS3's "Adjust Display Area"; not seen here).
+- **Corrections:** the entries below that blamed the render thread's park
+  handling and the type-2 release were following symptoms of the stranded
+  job.
+- **Files touched:** `config/targets.json`,
+  `src/gen/spu_workloads_bcus98296.c`, `docs/LOG.md`.
+- **How to test:**
+  1. Run `GT5P_TARGET=BCUS98296 python scripts/lift_spu_jobs.py` (needs
+     `input/EMAIN.ELF`).
+  2. Build as usual and boot.
+  3. Expect continuous frames past the point where it used to freeze
+     (about 8 s after the garage files), and the screen RPCS3 shows next
+     ("Adjust Display Area").
+
 ## 2026-12-02 — FIFO-park stall: a true deadlock; the render thread's wait is not the bug
 
 Corrects part of the entry below.

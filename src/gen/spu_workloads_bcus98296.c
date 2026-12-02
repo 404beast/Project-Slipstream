@@ -65,6 +65,7 @@ extern void gt5p_jFDFFAAC1_spu_recomp_register(void);
 extern void gt5p_jFE031AF6_spu_func_00000000(spu_context*);
 extern void gt5p_jFE031AF6_spu_recomp_register(void);
 extern void gt5p_b01325900_spu_recomp_register(void);
+extern void gt5p_b01297400_spu_recomp_register(void);
 
 #define WWS_JOB_PM_EA   0x013FFE00u
 #define WWS_JOB_PM_SIZE 12160u
@@ -173,6 +174,11 @@ void gt5p_spu_register_all(void)
     spu_begin_image(17);
     gt5p_b01325900_spu_recomp_register();
     spu_overlay_register_region(0x01325900u, 9616u, 17);
+
+    /* job body at 0x01297400, 5488 bytes, runs at LS 0x4000 */
+    spu_begin_image(18);
+    gt5p_b01297400_spu_recomp_register();
+    spu_overlay_register_region(0x01297400u, 5488u, 18);
 
     spu_begin_image(0);
 
