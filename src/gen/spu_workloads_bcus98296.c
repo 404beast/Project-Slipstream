@@ -66,6 +66,12 @@ extern void gt5p_jFE031AF6_spu_func_00000000(spu_context*);
 extern void gt5p_jFE031AF6_spu_recomp_register(void);
 extern void gt5p_b01325900_spu_recomp_register(void);
 extern void gt5p_b01297400_spu_recomp_register(void);
+extern void gt5p_b012B4080_spu_recomp_register(void);
+extern void gt5p_b011ECA00_spu_recomp_register(void);
+extern void gt5p_b012A3A80_spu_recomp_register(void);
+extern void gt5p_b01145300_spu_recomp_register(void);
+extern void gt5p_b0114E800_spu_recomp_register(void);
+extern void gt5p_b0113CB80_spu_recomp_register(void);
 
 #define WWS_JOB_PM_EA   0x013FFE00u
 #define WWS_JOB_PM_SIZE 12160u
@@ -179,6 +185,36 @@ void gt5p_spu_register_all(void)
     spu_begin_image(18);
     gt5p_b01297400_spu_recomp_register();
     spu_overlay_register_region(0x01297400u, 5488u, 18);
+
+    /* job body at 0x012B4080, 28320 bytes, runs at LS 0x4000 */
+    spu_begin_image(19);
+    gt5p_b012B4080_spu_recomp_register();
+    spu_overlay_register_region(0x012B4080u, 28320u, 19);
+
+    /* job body at 0x011ECA00, 34112 bytes, runs at LS 0x4000 */
+    spu_begin_image(20);
+    gt5p_b011ECA00_spu_recomp_register();
+    spu_overlay_register_region(0x011ECA00u, 34112u, 20);
+
+    /* job body at 0x012A3A80, 40224 bytes, runs at LS 0x4000 */
+    spu_begin_image(21);
+    gt5p_b012A3A80_spu_recomp_register();
+    spu_overlay_register_region(0x012A3A80u, 40224u, 21);
+
+    /* job body at 0x01145300, 5392 bytes, runs at LS 0x4000 */
+    spu_begin_image(22);
+    gt5p_b01145300_spu_recomp_register();
+    spu_overlay_register_region(0x01145300u, 5392u, 22);
+
+    /* job body at 0x0114E800, 92656 bytes, runs at LS 0x4000 */
+    spu_begin_image(23);
+    gt5p_b0114E800_spu_recomp_register();
+    spu_overlay_register_region(0x0114E800u, 92656u, 23);
+
+    /* job body at 0x0113CB80, 19968 bytes, runs at LS 0x4000 */
+    spu_begin_image(24);
+    gt5p_b0113CB80_spu_recomp_register();
+    spu_overlay_register_region(0x0113CB80u, 19968u, 24);
 
     spu_begin_image(0);
 

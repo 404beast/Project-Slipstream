@@ -2,6 +2,61 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-02 — Past "Adjust Display Area": five more job bodies, a save-load dialog, a new stall
+
+- **User report:** after confirming "Adjust Display Area" the game goes to
+  a black screen.
+- **Reproduced without the window:** `PAD_HOLD` presses Cross (`Z` on the
+  keyboard here, `A` on a pad) every 3 s from 20 s to 50 s:
+  ``PAD_HOLD=20000-20250:CROSS,23000-23250:CROSS,...``. After Cross the
+  game loads the movie decoders (VDEC/ADEC/PAMF/DMUX), unloads them, and
+  starts copying data from `GT.VOL` into `PDIPFS`.
+- **Unlifted job bodies again** (`drain-miss`, lanes unwound). Found with
+  `SPU_LS_WATCH=0x4000` (the body loaded before each miss) and
+  `SPU_DUMP_OVL=analysis/spu/ovl,0x4000` (full sizes). Added to
+  `wws_job_bodies` and lifted:
+
+  | Body | Size (bytes) | Functions |
+  | --- | --- | --- |
+  | `0x012B4080` | 28320 | 810 |
+  | `0x011ECA00` | 34112 | 633 |
+  | `0x012A3A80` | 40224 | 986 |
+  | `0x01145300` | 5392 | 743 |
+  | `0x0114E800` | 92656 | 2211 |
+  | `0x0113CB80` | 19968 | 1051 |
+
+  One `drain-miss pc=0x040DC` is left (the body was `0x0113CB80` in the
+  last match); not followed yet.
+- **"Insufficient free space on HDD. At least 32MB required. 0x0000001a"**
+  (system message dialog, no buttons, shown repeatedly):
+  - Only appears when a save (`BCJS37016-GAME6`, written by our own test
+    runs) is found and loaded.
+  - The code is `SQLITE_NOTADB`: `game024.db` is opened from an in-memory
+    image (`0x61150000`, 0x40000 bytes) that reads all zero
+    (`[magic] page1` all `00`).
+  - With the saves moved aside, the first-run path shows no dialog and
+    writes a new `GAME6` save.
+  - An empty `dev_hdd1` does not help.
+  - Not yet known: whether the saves our runs write are bad, or whether
+    loading a save fills the image wrongly.
+- **New stall, first-run path:** `[stall] no present for 3000 ms after
+  ~1590 presents`, at about the same frame in every run whatever the
+  misses were.
+  - The render thread (tid 30) is in a timed-sleep poll (syscall 141).
+  - One lane of workload 0 is busy.
+  - Not investigated yet.
+- **Save data moved aside (nothing deleted)**, under
+  `gamedata/dev_hdd0/home/00000001/`:
+  - `savedata.bak_20261202/` holds the saves from before these tests.
+  - `savedata.firstrun_20261202/` holds the saves each test run wrote.
+  - `savedata/` now has no `BCJS37016-*` saves, so the next boot takes the
+    first-run path.
+  - `gamedata/dev_hdd1.cleanrun2_20261202/` is an empty-`dev_hdd1` test
+    copy.
+- **Files touched:** `config/targets.json`,
+  `src/gen/spu_workloads_bcus98296.c`, `docs/LOG.md`. The SQL probes in
+  `generated/` were restored; `build\gt6.exe` is a clean rebuild.
+
 ## 2026-12-02 — Fixed: FIFO-park stall was a second unlifted WWS job body (`0x01297400`)
 
 - **Symptom:** `[stall] no present for 3000 ms after ~510 presents`. The
@@ -34,6 +89,8 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   - `[present-thread]` reports 301 frames per 5 s to the end of the run.
   - The file trace ends at `K/PQ`, `K/QI`, `5W/HH` (likely a screen
     waiting for input, as RPCS3's "Adjust Display Area"; not seen here).
+- **Confirmed by the user (2026-12-02):** the boot reaches the "Adjust
+  Display Area" screen, the same screen RPCS3 reaches after the cards.
 - **Corrections:** the entries below that blamed the render thread's park
   handling and the type-2 release were following symptoms of the stranded
   job.
