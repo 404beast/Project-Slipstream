@@ -63323,7 +63323,7 @@ index 9cc36701..5ca4416a 100644
          if (s_export_reg[i].nid == nid) {
              s_export_reg[i].guest_addr = guest_addr;
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 0b235d02..ca283e05 100644
+index 0b235d02..01da9649 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -1,70 +1,165 @@
@@ -63556,7 +63556,7 @@ index 0b235d02..ca283e05 100644
  /* Called after an SPU atomic commits a 128-byte line, with the lock-line lock
   * released. cellSpurs sets it so a PPU blocked in cellSpursEventFlagWait wakes
   * when a task sets the flag, instead of on its next 2 ms poll. */
-@@ -105,2667 +200,3163 @@ void spu_ls_watch_slow(uint32_t lsa, int is_write, const uint8_t* p, uint32_t pc
+@@ -105,2667 +200,3175 @@ void spu_ls_watch_slow(uint32_t lsa, int is_write, const uint8_t* p, uint32_t pc
      }
  }
  
@@ -67340,6 +67340,18 @@ index 0b235d02..ca283e05 100644
 +                  fprintf(stderr, "[spu-ovl] GET ea=0x%08X lsa=0x%05X size=%u (pc=0x%05X) evicts image %d at LS 0x%05X+0x%X (src 0x%08X)\n",
 +                          ea, lsa, size, ctx->pc & SPU_LS_MASK, ctx->resident_code[slot].image_id,
 +                          base, ctx->resident_code[slot].size, ctx->resident_code[slot].source_ea); }
++            /* SPU_OVL_TRIM (default on; =0 evict as before): a transfer that
++             * lands inside a resident body above its start is the body's own
++             * data (Gran Turismo 6's job 0x011ECA00 GETs 240 bytes to LS
++             * 0xB350, inside the span its dump gives). It overwrites only the
++             * tail, so keep the code below it: end the span there. Evicting
++             * the whole body sent the body's next return (0x40DC) to a
++             * drain-miss, the lane was unwound with DMA tag 3 still pending,
++             * and the job manager then waited on that tag for ever. A load at
++             * the span's start is a new body and still evicts. */
++            { static int trim = -1;
++              if (trim < 0) { const char* e = getenv("SPU_OVL_TRIM"); trim = !(e && e[0] == '0'); }
++              if (trim && lsa > base) { ctx->resident_code[slot].size = lsa - base; continue; } }
 +            ctx->resident_code[slot].image_id = 0;
 +        }
 +    }

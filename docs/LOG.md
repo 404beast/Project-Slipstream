@@ -2,6 +2,56 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-03 — First-run stall after the display screen: an unwound lane leaves DMA tag 3 pending
+
+- **Symptom (first-run path, scripted Cross):** `[stall] no present ...
+  after ~1590 presents`.
+  - The render thread (tid 30) polls every 100 us (`0x00494484`, callers
+    `004945A0 004918E4 004869E4 00252F60 001AB594 ... 007FA488`) for
+    workload 0 (`Wws_Job/ElemSetRenderHP`, data `0x40016080`) to go idle.
+  - Lane 0 of workload 0 spins in the job manager's service loop
+    (`0x2DE8`: tag check `0x2308` with mask 8, then `0x1B48`) for hundreds
+    of millions of steps, waiting for DMA tag 3. Load state `LS[0x12A0]`
+    is 2.
+- **Why tag 3 never completes:**
+  - The runtime clears a tag when a command starts (`spu_dma.h:1462`) and
+    sets it again at the end, or when a parked list finishes.
+  - In both runs the one remaining `drain-miss` unwound lane 0
+    (`[pm-end] lane 0`) in the middle of a load, so tag 3 stayed clear.
+  - The miss itself:
+    - The body `0x011ECA00` loads 240 bytes of its own data to LS `0xB350`
+      (pc `0x9FA4`, from `0x437C4A80`).
+    - That is inside the span registered from its dump (0x8540 bytes,
+      `0x4000`–`0xC540`), so the runtime evicted the whole body
+      (`SPU_OVL_SPANLOG=100`).
+    - The body's next return to `0x40DC` then had no resident code.
+  - Its lifted "code end" (`0xB8F4`) also passes `0xB350`, so the lifter
+    decodes part of the data area as code; a tighter registered size is not
+    reliable.
+- **Fix (runtime):** a transfer that lands inside a resident body above its
+  start now shortens the span to end there instead of evicting the body. A
+  load at the span's start (a new body) still evicts. `SPU_OVL_TRIM=0`
+  restores eviction.
+  - `patches/incremental/ovl-span-trim.patch`, folded into the main patch.
+  - `setup_runtime.py --check` passes.
+- **Also lifted:** body `0x011F4F80` (22848 bytes, 189 functions), found
+  with `SPU_LS_WATCH=0x4000`.
+- **Note on the tools used:**
+  - The SMC check's `word` is the local-store word: `0x0B618488` is
+    `0x011ECA00`'s code at that offset, not `0x012A3A80`'s.
+  - `SPU_LS_WATCH` lines do not name the lane.
+- **Result** (120 s, first-run path):
+  - The `0x40DC` miss is gone, and the boot gets one step further (reads
+    `PDIPFS/5D/ED`).
+  - Two misses remain (`0x6A58`, `0x4268`, both with no resident body),
+    and the stall remains at ~1648 presents.
+  - Next: the same treatment for those two.
+- **Files touched:** `config/targets.json`,
+  `src/gen/spu_workloads_bcus98296.c`,
+  `patches/ps3recomp-5244db9-local.patch`,
+  `patches/incremental/ovl-span-trim.patch`,
+  `patches/incremental/README.md`, `docs/LOG.md`.
+
 ## 2026-12-02 — Past "Adjust Display Area": five more job bodies, a save-load dialog, a new stall
 
 - **User report:** after confirming "Adjust Display Area" the game goes to

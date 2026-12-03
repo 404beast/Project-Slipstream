@@ -1,0 +1,21 @@
+--- a/runtime/spu/spu_channels.c
++++ b/runtime/spu/spu_channels.c
+@@ -2056,6 +2056,18 @@
+                   fprintf(stderr, "[spu-ovl] GET ea=0x%08X lsa=0x%05X size=%u (pc=0x%05X) evicts image %d at LS 0x%05X+0x%X (src 0x%08X)\n",
+                           ea, lsa, size, ctx->pc & SPU_LS_MASK, ctx->resident_code[slot].image_id,
+                           base, ctx->resident_code[slot].size, ctx->resident_code[slot].source_ea); }
++            /* SPU_OVL_TRIM (default on; =0 evict as before): a transfer that
++             * lands inside a resident body above its start is the body's own
++             * data (Gran Turismo 6's job 0x011ECA00 GETs 240 bytes to LS
++             * 0xB350, inside the span its dump gives). It overwrites only the
++             * tail, so keep the code below it: end the span there. Evicting
++             * the whole body sent the body's next return (0x40DC) to a
++             * drain-miss, the lane was unwound with DMA tag 3 still pending,
++             * and the job manager then waited on that tag for ever. A load at
++             * the span's start is a new body and still evicts. */
++            { static int trim = -1;
++              if (trim < 0) { const char* e = getenv("SPU_OVL_TRIM"); trim = !(e && e[0] == '0'); }
++              if (trim && lsa > base) { ctx->resident_code[slot].size = lsa - base; continue; } }
+             ctx->resident_code[slot].image_id = 0;
+         }
+     }
