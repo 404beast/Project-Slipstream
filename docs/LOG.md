@@ -2,6 +2,47 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-03 — All 71 WWS job bodies lifted; the first-run stall is now a reused GPUSyncArray flag
+
+- **Job bodies found statically:**
+  - Every body seen so far starts with the same 16 bytes: four `ila $r2,
+    imm` words (top byte `0x42`/`0x43`, low bytes `02 82 02 82`).
+  - Scanning `EMAIN.ELF` at 128-byte alignment finds 72 such headers,
+    including all 12 known bodies and the job-manager policy module
+    `0x013FFE00`, which is skipped.
+  - Each body's size is the gap to the next header. That gap matches the
+    dump size rounded to 0x80 for every known body (for example
+    `0x0114E800`: 0x169F0 vs 0x16A00; the module: 0x2F80). The largest gap
+    (0x38F00) still fits LS above `0x4000`.
+  - `config/targets.json` BCUS98296 now lists 71 bodies: the 11 earlier
+    entries keep their dump sizes, the rest use the gap.
+  - `lift_spu_jobs.py` (2.8 min) lifted 55,972 SPU functions; the
+    incremental build took 0.8 min.
+- **Result** (first-run path, scripted Cross, 150 s):
+  - No `drain-miss` and no `[pm-end]`; the boot reads `PDIPFS/5S/2X`.
+  - The stall remains at ~1653 presents, with every lane idle.
+- **The stall now:**
+  - The render thread (tid 30, lr `0x00B6E52C`) polls GPUSyncArray
+    (workload 5, data `0x01681E00`). Progress at `+0x40` is `0005 0003`;
+    the queues at `+0x30` are `0x4006C000` and `0x4007C000`.
+  - Queue 1 has not started (head 0). Its first command is a type-2 wait on
+    `0x413F5668`, then job `0x0040000141416650`, type-2 `0x41416690` and
+    type-5 `0x4010150C`.
+  - `PPU_WWATCH=413F5668` plus `SPU_ATOM_EA=413F5600` show normal cycles
+    until the end:
+    - `func_00B628B0` sets `0001 05 05` (count 1, workload 5, increment 5).
+    - The job manager's release (lr `0x05AA0`) clears it with a `putllc`.
+  - Then `func_00EC3AD0` (lr `0x00EC394C`) writes `0x10000002 0x413F50B0
+    0x47723560 0` over `0x413F5660`–`0x413F566F`. That looks like an
+    allocator's free-block header: the sync object was freed and reused,
+    and the flag stays `0x4772`.
+- **Open question:** either our build runs GPUSyncArray's queue 1 late or
+  never (on hardware it would run before the free), or the free is early.
+  Next: when queue 1 is first pushed and kicked, and whether the job
+  manager ever reads it.
+- **Files touched:** `config/targets.json`,
+  `src/gen/spu_workloads_bcus98296.c` (generated registry), `docs/LOG.md`.
+
 ## 2026-12-03 — First-run stall after the display screen: an unwound lane leaves DMA tag 3 pending
 
 - **Symptom (first-run path, scripted Cross):** `[stall] no present ...
