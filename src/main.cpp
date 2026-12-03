@@ -941,6 +941,12 @@ static int locate_project_root(void)
  *   SQLITE_NOTADB, and the boot script reran its startup and created a
  *   second organizer, whose teardown deadlocked (docs/LOG.md, 2026-12-02).
  *   Setting PS3_PAGE_FAULT=2 and PS3_MMAPPER_SHM=0 restores the old mode.
+ * - SPURS_WWS_PENDING_POLL_MS=1, GT6 only: a WWS job list with published
+ *   work beyond its slowest SPU is re-run every ms without a kick.
+ *   GPUSyncArray waits (type-5 command) on a GPU report; when the report lands
+ *   after the job manager's last check, it has set its own ready count to 0
+ *   and nothing kicks it again, so the render thread spins on its progress
+ *   for ever (docs/LOG.md, 2026-12-03). =0 turns it off.
  * - SPURS_LANE_PIN=2: render lanes on cores of their own (Phase 64).
  * - SPURS_LANE_STAGGER_MS=0, GT5 only: start all of a job list's lanes
  *   together (GT5 Phase 44); unless either stagger variable is set.
@@ -996,6 +1002,7 @@ static void apply_env_defaults()
         {"PS3_PAGE_FAULT",       "2",                gt5},
         {"PS3_PAGE_FAULT",       "1",                gt6},
         {"PS3_MMAPPER_SHM",      "1",                gt6},
+        {"SPURS_WWS_PENDING_POLL_MS", "1",           gt6},
         {"PS3_MMAPPER_LV2_AREA", "1",                gt5 || gt6},
         {"GCM_SUBCH1_M2MF",      "1",                gt5},
         {"GCM_PARK_TIMEOUT_MS",  "3000",             gt5},

@@ -2,6 +2,57 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-03 — Fixed: GPUSyncArray waited on a GPU report that landed after its last check
+
+- **What clears the type-5 flag (found):**
+  - The render step (`0x007F89E0`) takes the next sync slot
+    (`0x00B76CEC`: `*(0x01681F80) + index * 16`, slots from `0x40101400`)
+    and calls `func_00B5C470`.
+  - That emits `GET_REPORT` (`0x00041800`, data `0x01000000 |
+    io(slot)`) with the report context in main memory (`0xFEED0001`).
+  - The GPU writes a 16-byte report over the slot: timestamp, value, and a
+    zero word at `+0xC`, which clears the flag. (`func_00B62760` sets every
+    slot to 1 at start-up.)
+  - Our `cellGcmProcessReportMethod` does this correctly. The stall dump's
+    report ring shows `ea=40101400 written=1 pad_now=00000000`: at the
+    stall the flag was already 0.
+- **Why it still stalled:**
+  - When the job manager finds a type-5 wait not ready, it stores 0 to its
+    own ready count (`0x3898`), checks again (`0x23F0`), restores the count
+    only if work appeared (`0x37F0`), and exits.
+  - A GPU report carries no kick: type-2 flags carry "workload, increment"
+    and the releaser kicks.
+  - The PPU side, `func_00A6EBD8`, only spins on the lowest per-SPU
+    progress.
+  - So if the report lands after the job manager's last check, GPUSyncArray
+    is never dispatched again under the ready gate, and the render thread
+    spins for ever. On hardware the report evidently comes first.
+- **Tested:** `SPURS_READY_GATE=0` gets past it (133 files vs 107), but the
+  frame rate collapses (21 frames per 5 s) and a similar wait on workload 0
+  follows.
+- **Fix (runtime):** with the gate on, `SPURS_WWS_PENDING_POLL_MS=<ms>`
+  re-dispatches a WWS workload without a kick, at most every <ms>, when one
+  of its queues has a published head (`+0x40 + 16*q`) ahead of an active
+  SPU's progress. A new helper, `wws_queue_pending`, does the check.
+  - Off by default in the runtime; `src/main.cpp` sets it to 1 for GT6
+    only.
+  - `patches/incremental/wws-pending-poll.patch`, folded into the main
+    patch; `setup_runtime.py --check` passes.
+- **Result** (first-run path, scripted Cross, 180 s):
+  - No stall, no `drain-miss`, no dialogs.
+  - 139 distinct files; the boot is still copying data into `PDIPFS` at the
+    end, and the movie reader starts.
+  - Frames keep presenting at 63–74 per 5 s, not 60 fps. The cause is not
+    checked (likely the install and the movie).
+- **Files touched:** `src/main.cpp`, `patches/ps3recomp-5244db9-local.patch`,
+  `patches/incremental/wws-pending-poll.patch`,
+  `patches/incremental/README.md`, `docs/LOG.md`.
+- **How to test:**
+  1. Build as usual and boot.
+  2. Confirm "Adjust Display Area" with `Z`.
+  3. Expect it to keep running (movie or install/loading) instead of
+     freezing about 25 s after confirming.
+
 ## 2026-12-03 — GPUSyncArray stall: a type-5 flag at `0x4010140C` that nothing clears
 
 Corrects the entry below about a "reused flag in queue 1".

@@ -1,0 +1,56 @@
+--- a/libs/spurs/cellSpurs.c
++++ b/libs/spurs/cellSpurs.c
+@@ -2055,6 +2055,25 @@
+ #endif
+     return 1;
+ }
++/* 1 when a WWS job list header at hd has a queue whose published head is
++ * ahead of its slowest active SPU (rows: head, then per-SPU progress; 0xFFFF
++ * is an SPU not in use, 0x1FFF a row not used yet). */
++static int wws_queue_pending(u32 hd)
++{
++    if (!wws_addr_ok(hd, 0x80) || (hd & 0x7F)) return 0;
++    for (u32 q = 0; q < 4; q++) {
++        const u32 list = vm_read32(hd + 0x30 + 4 * q);
++        if (!wws_addr_ok(list, 16)) continue;
++        const u32 head = vm_read16(hd + 0x40 + 16 * q);
++        if (head == 0 || head >= 0x1000) continue;
++        for (u32 s = 1; s < 8; s++) {
++            const u32 p = vm_read16(hd + 0x40 + 16 * q + 2 * s);
++            if (p >= 0x1000) continue;     /* 0xFFFF / 0x1FFF: not in use */
++            if (p < head) return 1;
++        }
++    }
++    return 0;
++}
+ static int wws_lane_inflight(uint64_t arg, uint32_t spu)
+ {
+     const u32 hd = (u32)arg;
+@@ -3101,6 +3120,27 @@
+                 }
+                 continue;
+             }
++            /* SPURS_WWS_PENDING_POLL_MS=<ms> (0, the default: off): a WWS job
++             * list whose published head is ahead of its slowest SPU is run
++             * again at most every <ms> without a kick. Gran Turismo 6's
++             * GPUSyncArray waits (type-5 command) on a GPU report; when the
++             * report lands after the job manager's last check it has set its
++             * own ready count to 0, nothing kicks it again, and the render
++             * thread spins on the list's progress for ever. On the console
++             * the report comes first. */
++            if (s_gate && !kicked) {
++                static int pms = -1;
++                if (pms < 0) { const char* e = getenv("SPURS_WWS_PENDING_POLL_MS"); pms = e ? atoi(e) : 0; }
++                if (pms > 0) {
++                    static ULONGLONG last[CELL_SPURS_MAX_WORKLOAD];
++                    const ULONGLONG now = GetTickCount64();
++                    if (now - last[wid] >= (ULONGLONG)pms &&
++                        wws_queue_pending((u32)vm_read64(ea + SPURS_WKL_INFO1 + wid * SPURS_WKL_INFO_SZ + 8))) {
++                        last[wid] = now;
++                        kicked = 1;
++                    }
++                }
++            }
+             if (s_gate) { if (!kicked) continue; }
+             else if (*rdy) (*rdy)--;
+             if (flag_kick)
