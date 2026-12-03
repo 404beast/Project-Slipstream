@@ -2,6 +2,61 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-03 — Fixed: the player-name screen never got its on-screen keyboard
+
+- **Symptom (user report):** first run plays through to the "Player Name"
+  menu, then goes no further. The first-run save (`BCJS37016-GAME6`) is
+  written just before it.
+- **Cause:** GT6 imports 15 OSK functions (`cellOskDialog*` from
+  cellSysutil, plus six unnamed `cellOskExtUtility` NIDs). Each Cross on a
+  name field calls `SetLayoutMode(9216)`, `SetInitialKeyLayout(2)`, then
+  `cellOskDialogLoadAsync`. The runtime's stub refused `LoadAsync` with
+  `NOT_INITIALIZED` unless `cellOskDialogInit` had run. GT6 never calls that
+  function (it isn't imported, and as far as I know it isn't in the real
+  API). The stub also never posted the sysutil events a title waits on. So
+  no keyboard opened and nothing came back (99 tries in 450 s, `osk2`).
+- **Fix (runtime, `osk-dialog-events.patch`):**
+  - `LoadAsync` works without `Init`.
+  - It posts LOADED, then FINISHED once there is text; `UnloadAsync` writes
+    the result and posts UNLOADED. Events go to every registered sysutil
+    slot (GT6 registers slots 0 and 3). The event numbers (0x0502-0x0504)
+    are from memory of the SDK/RPCS3 headers, not verified.
+  - The text comes from `PS3_OSK_TEXT`, else from a small Windows input box
+    (OK/Cancel, on its own thread so the game keeps drawing), else (with
+    `PS3_OSK_PROMPT=0`) from the initial text or "Player". The game's limit
+    (12 characters here) is respected.
+  - While the box is open the keyboard pad is muted, so typing Z/X/A/S does
+    not press game buttons.
+  - The sysutil event ring is now locked, since the box posts from its own
+    thread.
+  - Test aids: milestone `OskFinished`; `PAD_HOLD` plain-time entries accept
+    `!<milestone>` (before, only `@` entries did, and the rest were silently
+    dropped).
+- **Verified (scripted, `PS3_OSK_TEXT=Tester`, first-run path, no saves):**
+  - The first name and last name each take "Tester" (`osk6`, `osk8`,
+    `osk9`).
+  - A frame capture 6 s after the first entry shows "Tester" in First Name.
+  - Pressing OK brings up the game's "Proceed with the following
+    details?" confirmation, showing "Tester Tester" / "T. Tester".
+  - One capture (`osk8`, 40 s after) showed a heavily blurred 3D scene;
+    whether that is a transition or a render bug is not checked.
+  - The input box itself was not exercised by me (scripted runs skip it).
+- **Seen once, not reproduced:** run `osk3` sent 4 million `[null-read]`
+  lines from `guest-fn=0x005EF3C4` starting early in boot (just after a
+  short-lived thread, tid 40, exited). It never reached the name screen.
+  The next six runs with the same build were clean. This looks like a boot
+  race, not the OSK change (no OSK call had happened yet).
+- **Still open:** booting with an existing save gives "Insufficient free
+  space on HDD… 32MB" (the game024.db NOTADB issue logged earlier).
+- **Test data:** the saves from these runs were moved to
+  `gamedata/.../savedata.osk_runs_20261203/`. The user's own save from
+  21:04 is copied in `savedata.user_namescreen_20261203/`.
+- **Files touched:** runtime `libs/misc/cellOskDialog.c`,
+  `libs/system/cellSysutil.c`, `libs/input/cellPad.c`;
+  `patches/ps3recomp-5244db9-local.patch`,
+  `patches/incremental/osk-dialog-events.patch`,
+  `patches/incremental/README.md`, `docs/LOG.md`.
+
 ## 2026-12-03 — Fixed: GPUSyncArray waited on a GPU report that landed after its last check
 
 - **What clears the type-5 flag (found):**

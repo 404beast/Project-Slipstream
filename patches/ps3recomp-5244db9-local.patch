@@ -9463,7 +9463,7 @@ index 49e13905..3f759a9a 100644
  /* Internal: feed a key event from the host input system */
  void cellKb_keyEvent(u32 port, u16 keycode, int pressed);
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index f2b4c119..1ea81292 100644
+index f2b4c119..7e71d701 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -4,7 +4,8 @@
@@ -9740,7 +9740,7 @@ index f2b4c119..1ea81292 100644
  static u8 pad_xinput_stick_to_u8(short raw, short deadzone)
  {
      float normalized;
-@@ -140,13 +356,337 @@ static int pad_host_window_focused(void)
+@@ -140,13 +356,342 @@ static int pad_host_window_focused(void)
      return pid == GetCurrentProcessId();
  }
  
@@ -9955,7 +9955,10 @@ index f2b4c119..1ea81292 100644
 +            if (*e == '@') {
 +                ok = sscanf(e, "@%47[^+]+%u-%u!%47[^:]:%15[A-Z]", anchor, &a, &b, unless, key) == 5;
 +                if (!ok) { unless[0] = 0; ok = sscanf(e, "@%47[^+]+%u-%u:%15[A-Z]", anchor, &a, &b, key) == 4; }
-+            } else ok = sscanf(e, "%u-%u:%15[A-Z]", &a, &b, key) == 3;
++            } else {
++                ok = sscanf(e, "%u-%u!%47[^:]:%15[A-Z]", &a, &b, unless, key) == 4;
++                if (!ok) { unless[0] = 0; ok = sscanf(e, "%u-%u:%15[A-Z]", &a, &b, key) == 3; }
++            }
 +            if (ok)
 +                for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++)
 +                    if (!strcmp(key, names[i].name)) {
@@ -10049,6 +10052,8 @@ index f2b4c119..1ea81292 100644
 +{
 +    if (s_kbd_off < 0) s_kbd_off = getenv("PAD_NO_KEYBOARD") ? 1 : 0;
 +    if (s_kbd_off || !pad_host_window_focused()) return 0;
++    /* Typing into the on-screen keyboard's input box is not pad input. */
++    { extern int cellOskDialog_host_box_open(void); if (cellOskDialog_host_box_open()) return 0; }
 +    u16 btns = 0;
 +    for (unsigned i = 0; i < sizeof s_kbd_map / sizeof s_kbd_map[0]; i++)
 +        if (s_kbd_map[i].vk && (GetAsyncKeyState(s_kbd_map[i].vk) & 0x8000)) btns |= s_kbd_map[i].btn;
@@ -10081,7 +10086,7 @@ index f2b4c119..1ea81292 100644
      if (!pad_host_window_focused()) {
          /* Release everything on focus loss, or a key held while alt-tabbing
           * would stay down forever. */
-@@ -157,19 +697,7 @@ static void pad_poll_keyboard(void)
+@@ -157,19 +702,7 @@ static void pad_poll_keyboard(void)
          return;
      }
  
@@ -10102,7 +10107,7 @@ index f2b4c119..1ea81292 100644
  
      hs->buttons   = btns;
      hs->connected = 1;
-@@ -188,17 +716,35 @@ static void pad_poll_keyboard(void)
+@@ -188,17 +721,35 @@ static void pad_poll_keyboard(void)
  }
  #endif
  
@@ -10140,7 +10145,7 @@ index f2b4c119..1ea81292 100644
  
          s_host_state[i].connected = 1;
          XINPUT_GAMEPAD* gp = &state.Gamepad;
-@@ -253,7 +799,8 @@ static void pad_poll_xinput(void)
+@@ -253,7 +804,8 @@ static void pad_poll_xinput(void)
  
  static void pad_init_backend(void)
  {
@@ -10150,7 +10155,7 @@ index f2b4c119..1ea81292 100644
  }
  
  static void pad_shutdown_backend(void)
-@@ -287,30 +834,142 @@ static u8 pad_sdl_trigger_to_u8(int raw)
+@@ -287,30 +839,142 @@ static u8 pad_sdl_trigger_to_u8(int raw)
      return (u8)val;
  }
  
@@ -10306,7 +10311,7 @@ index f2b4c119..1ea81292 100644
          u16 btns = 0;
          if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_BACK))          btns |= CELL_PAD_CTRL_SELECT;
          if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_LEFTSTICK))     btns |= CELL_PAD_CTRL_L3;
-@@ -362,33 +1021,538 @@ static void pad_poll_sdl2(void)
+@@ -362,33 +1026,538 @@ static void pad_poll_sdl2(void)
  static void pad_init_backend(void)
  {
      if (!s_sdl_inited) {
@@ -10507,7 +10512,7 @@ index f2b4c119..1ea81292 100644
 +            s_sdl.GameControllerHasRumbleTriggers(gc))
 +            s_sdl.GameControllerRumbleTriggers(gc, (u16)levels, (u16)(levels >> 16), PAD_RUMBLE_HOLD_MS);
 +        s_effect_last[i] = levels; s_effect_sent[i] = now;
-+    }
+     }
 +    int want = adaptive && (active&1) && s_sdl_type[i] == 7;
 +    if (want != s_effect_adaptive[i] && (!s_effect_failed[i] || !want) && s_sdl.GameControllerSendEffect) {
 +        u8 packet[47]; pad_dualsense_packet(packet, want);
@@ -10518,7 +10523,7 @@ index f2b4c119..1ea81292 100644
 +             * once on deactivation, even when further enables are suppressed. */
 +            s_effect_adaptive[i] = want ? -1 : 0;
 +        } else s_effect_adaptive[i] = want;
-     }
++    }
 +    /* A focus/overlay loss must not revive an old vibration on return. */
 +    if (!(active&1)) __atomic_store_n(&s_effect_request[i], 0, __ATOMIC_RELAXED);
 +}
@@ -10624,7 +10629,7 @@ index f2b4c119..1ea81292 100644
 +/* Open controllers that have appeared; a device already open is recognised
 + * by its instance id, since device indices shift as things are plugged in. */
 +static void pad_sdl_dyn_scan(void)
- {
++{
 +    int n = s_sdl.NumJoysticks();
 +    for (int d = 0; d < n; d++) {
 +        if (!s_sdl.IsGameController(d)) continue;
@@ -10677,7 +10682,7 @@ index f2b4c119..1ea81292 100644
 +static PadHostState s_sdl_state[PAD_MAX_HOST_PORTS];
 +
 +static void pad_poll_sdl_dyn(void)
-+{
+ {
 +    s_sdl_guide = 0;
 +    static unsigned long long last_scan = 0;
 +    unsigned long long now = GetTickCount64();
@@ -10854,7 +10859,7 @@ index f2b4c119..1ea81292 100644
  
  /* ---------------------------------------------------------------------------
   * Poll dispatcher
-@@ -407,7 +1571,6 @@ static void pad_shutdown_backend(void)
+@@ -407,7 +1576,6 @@ static void pad_shutdown_backend(void)
   * 4 ms is 250 Hz, well above the 60 Hz a title can actually observe (and above
   * a real DualShock 3's own report rate), so no game can tell the difference,
   * including one sampling for button-press edges. */
@@ -10862,7 +10867,7 @@ index f2b4c119..1ea81292 100644
  
  static unsigned long long pad_now_ms(void)
  {
-@@ -421,27 +1584,191 @@ static unsigned long long pad_now_ms(void)
+@@ -421,27 +1589,191 @@ static unsigned long long pad_now_ms(void)
  #endif
  }
  
@@ -11027,7 +11032,7 @@ index f2b4c119..1ea81292 100644
 +          }
 +      } }
 +    pad_skip_movie(&s_host_state[0]);
- #endif
++#endif
 +    pad_auto_install(&s_host_state[0]);
 +
 +    /* For a port's own overlay (a settings screen): every port's buttons ORed,
@@ -11038,7 +11043,7 @@ index f2b4c119..1ea81292 100644
 +          if (s_host_state[i].connected) all |= s_host_state[i].buttons;
 +#if PAD_BACKEND_XINPUT
 +      if (s_guide) all |= 1u << 16;
-+#endif
+ #endif
 +      g_pad_menu_buttons = all; /* F1 always navigates with physical buttons. */
 +
 +      if (g_pad_input_blocked)
@@ -11059,7 +11064,7 @@ index f2b4c119..1ea81292 100644
  }
  
  /* ---------------------------------------------------------------------------
-@@ -465,12 +1792,23 @@ s32 cellPadInit(u32 max_connect)
+@@ -465,12 +1797,23 @@ s32 cellPadInit(u32 max_connect)
      s_pad_initialized = 1;
      s_max_connect = max_connect > CELL_PAD_MAX_PORT_NUM ? CELL_PAD_MAX_PORT_NUM : max_connect;
      memset(s_port_setting, 0, sizeof(s_port_setting));
@@ -11084,7 +11089,7 @@ index f2b4c119..1ea81292 100644
  
      return CELL_OK;
  }
-@@ -482,13 +1820,49 @@ s32 cellPadEnd(void)
+@@ -482,13 +1825,49 @@ s32 cellPadEnd(void)
      if (!s_pad_initialized)
          return CELL_PAD_ERROR_NOT_OPENED;
  
@@ -11134,7 +11139,7 @@ index f2b4c119..1ea81292 100644
  void cellPad_poll(void)
  {
      if (s_pad_initialized) {
-@@ -516,6 +1890,25 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
+@@ -516,6 +1895,25 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
      CellPadData _d; CellPadData* data = &_d;
      memset(data, 0, sizeof(CellPadData));
  
@@ -11160,7 +11165,7 @@ index f2b4c119..1ea81292 100644
      /* Poll fresh state */
      pad_poll_backend();
  
-@@ -581,6 +1974,17 @@ skip_inject: ;
+@@ -581,6 +1979,17 @@ skip_inject: ;
          len = CELL_PAD_LEN_CHANGE_PRESS_ON;
  
      data->len = len;
@@ -11178,7 +11183,7 @@ index f2b4c119..1ea81292 100644
      /* button[0] is reserved and 0 on hardware; button[1] carries the pad mode
       * in its high nibble (0x7) and len/2 in its low one. GH3 drops any packet
       * whose button[0] is non-zero -- with len (8) there, every press was
-@@ -610,7 +2014,7 @@ skip_inject: ;
+@@ -610,7 +2019,7 @@ skip_inject: ;
        } }
  
      /* PAD_SCRIPT="<sec>:<mask>,<sec>:<mask>,..." -- press a NAMED button at a
@@ -11187,7 +11192,7 @@ index f2b4c119..1ea81292 100644
       * CROSS and START, which is enough to clear a "press start" screen but not
       * to navigate a menu: You Don't Know Jack needs DOWN to move off its name
       * field before CROSS means anything. Masks are CELL_PAD_CTRL_* packed as
-@@ -618,7 +2022,7 @@ skip_inject: ;
+@@ -618,7 +2027,7 @@ skip_inject: ;
       * LEFT 0x0080, RIGHT 0x0020, CROSS 0x4000, CIRCLE 0x2000, TRIANGLE 0x1000.
       * Legit input simulation on the same footing as PAD_AUTOPRESS/PAD_STICK. */
      { static int s_sc = -1;
@@ -11196,7 +11201,7 @@ index f2b4c119..1ea81292 100644
        static unsigned long long t0 = 0;   /* not ULONGLONG: this builds on POSIX too */
        if (s_sc < 0) {
            s_sc = 0;
-@@ -626,32 +2030,33 @@ skip_inject: ;
+@@ -626,32 +2035,33 @@ skip_inject: ;
            if (e && *e) {
                s_sc = 1; t0 = GetTickCount64();
                const char* p = e;
@@ -11235,7 +11240,7 @@ index f2b4c119..1ea81292 100644
                    if (!said[i]) { said[i] = 1;
                        printf("[cellPad] PAD_SCRIPT t=%.1fs press 0x%04X\n", ev[i].t, ev[i].mask); }
                }
-@@ -660,14 +2065,15 @@ skip_inject: ;
+@@ -660,14 +2070,15 @@ skip_inject: ;
  
      /* PAD_FILE=<path> -- closed-loop input. Each poll, if the file holds a
       * button mask (same encoding as PAD_SCRIPT), press it for a fixed number
@@ -11254,7 +11259,7 @@ index f2b4c119..1ea81292 100644
       *                            # long hold; the default is 40)
       */
      { static int s_pf = -1; static char pf_path[512];
-@@ -691,7 +2097,8 @@ skip_inject: ;
+@@ -691,7 +2102,8 @@ skip_inject: ;
                    if (held_n > 0) { FILE* w = fopen(pf_path, "wb"); if (w) fclose(w); }
                }
            }
@@ -11264,7 +11269,7 @@ index f2b4c119..1ea81292 100644
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |= (u16)(held_mask & 0xFF);
                data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= (u16)((held_mask >> 8) & 0xFF); }
        } }
-@@ -714,7 +2121,7 @@ skip_inject: ;
+@@ -714,7 +2126,7 @@ skip_inject: ;
                   sscanf(e, "%d,%d,%d,%d,%lf,%lf", &a,&b,&c,&d,&s_from,&s_until);
                   s_v[0]=(unsigned char)a; s_v[1]=(unsigned char)b;
                   s_v[2]=(unsigned char)c; s_v[3]=(unsigned char)d; } }
@@ -11273,7 +11278,7 @@ index f2b4c119..1ea81292 100644
                    hs->analog_rx = s_v[2]; hs->analog_ry = s_v[3];
                    hs->connected = 1; }
        /* PAD_SWEEP=<seconds per step>: walk the sticks through a fixed set of
-@@ -744,8 +2151,20 @@ skip_inject: ;
+@@ -744,8 +2156,20 @@ skip_inject: ;
                  fprintf(stderr, "[PADSWEEP] step %d: l=(%u,%u) r=(%u,%u)%c", k,
                          steps[k][0], steps[k][1], steps[k][2], steps[k][3], 10); } }
          } } }
@@ -11296,7 +11301,7 @@ index f2b4c119..1ea81292 100644
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X]  = hs->analog_lx;
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y]  = hs->analog_ly;
  
-@@ -781,8 +2200,16 @@ skip_inject: ;
+@@ -781,8 +2205,16 @@ skip_inject: ;
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x08, CELL_PAD_BTN_OFFSET_PRESS_R1 },
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x01, CELL_PAD_BTN_OFFSET_PRESS_L2 },
              { CELL_PAD_BTN_OFFSET_DIGITAL2, 0x02, CELL_PAD_BTN_OFFSET_PRESS_R2 } };
@@ -11314,7 +11319,7 @@ index f2b4c119..1ea81292 100644
                  data->button[pm[k].off] = 255;
      }
  
-@@ -808,7 +2235,8 @@ emit:
+@@ -808,7 +2240,8 @@ emit:
       * call made that loop infinite: the main thread pegged one core inside
       * libpad and the title never got past its first rendered screen.
       *
@@ -11324,7 +11329,7 @@ index f2b4c119..1ea81292 100644
       * after that until the next one arrives (pad_poll_backend sets the flag when
       * it actually re-polls, every PAD_POLL_INTERVAL_MS). That is what the
       * hardware does: a pad streams reports at a fixed rate whether or not
-@@ -821,14 +2249,6 @@ emit:
+@@ -821,14 +2254,6 @@ emit:
       * attack firing once.
       *
       * PAD_ALWAYS_CHANGE=1 restores the old always-a-packet behaviour. */
@@ -11339,7 +11344,7 @@ index f2b4c119..1ea81292 100644
      {
          unsigned int ea = (unsigned int)(uintptr_t)data_guest;
          vm_write32((unsigned long long)ea + 0, (unsigned int)data->len);   /* len (s32) */
-@@ -866,8 +2286,8 @@ s32 cellPadGetInfo(CellPadInfo2* info)
+@@ -866,8 +2291,8 @@ s32 cellPadGetInfo(CellPadInfo2* info)
       * it ever finished booting. Both entry points describe the same hardware
       * and have to answer the same way. */
      u32 connected = 0;
@@ -11350,7 +11355,7 @@ index f2b4c119..1ea81292 100644
  
      vm_write32(gaddr + 0x00, s_max_connect);
      vm_write32(gaddr + 0x04, connected);
-@@ -877,11 +2297,12 @@ s32 cellPadGetInfo(CellPadInfo2* info)
+@@ -877,11 +2302,12 @@ s32 cellPadGetInfo(CellPadInfo2* info)
       * Packed for 7 ports, status landed at 0x28 and GH3 -- which reads
       * info+0x208+port -- saw port 0 disconnected and never polled the pad. */
      for (u32 i = 0; i < CELL_PAD_MAX_PORT_NUM; i++) {
@@ -11368,7 +11373,7 @@ index f2b4c119..1ea81292 100644
      }
      return CELL_OK;
  }
-@@ -903,12 +2324,26 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
+@@ -903,12 +2329,26 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
      info->max_connect = s_max_connect;
  
      u32 connected = 0;
@@ -11397,7 +11402,7 @@ index f2b4c119..1ea81292 100644
              info->port_setting[i]      = s_port_setting[i];
              info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
                                         | CELL_PAD_CAPABILITY_PRESS_MODE
-@@ -918,7 +2353,7 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
+@@ -918,7 +2358,7 @@ s32 cellPadGetInfo2(CellPadInfo2* info_guest)
              info->device_type[i]       = CELL_PAD_DEV_TYPE_STANDARD;
              connected++;
          } else {
@@ -11406,7 +11411,7 @@ index f2b4c119..1ea81292 100644
          }
      }
      info->now_connect = connected;
-@@ -960,10 +2395,21 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -960,10 +2400,21 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
  
      u32 connected = 0;
      for (u32 i = 0; i < s_max_connect && i < CELL_PAD_MAX_PORT_NUM; i++) {
@@ -11429,7 +11434,7 @@ index f2b4c119..1ea81292 100644
              info->port_setting[i]      = s_port_setting[i];
              info->device_capability[i] = CELL_PAD_CAPABILITY_PS3_CONFORMITY
                                         | CELL_PAD_CAPABILITY_PRESS_MODE
-@@ -975,7 +2421,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -975,7 +2426,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
              info->pclass_profile[i]    = 0;
              connected++;
          } else {
@@ -11438,7 +11443,7 @@ index f2b4c119..1ea81292 100644
          }
      }
      info->now_connect = connected;
-@@ -985,7 +2431,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
+@@ -985,7 +2436,7 @@ s32 cellPadPeriphGetInfo(CellPadPeriphInfo* info_guest)
            vm_write32((unsigned long long)ea + _o, *(u32*)((char*)info + _o)); }
  
      { static int _n = 0;
@@ -11447,7 +11452,7 @@ index f2b4c119..1ea81292 100644
            printf("[cellPad] PeriphGetInfo(max=%u now=%u) -> STANDARD class\n",
                   info->max_connect, connected); }
      return CELL_OK;
-@@ -1039,6 +2485,39 @@ s32 cellPadSetPressMode(u32 port_no, u32 mode)
+@@ -1039,6 +2490,39 @@ s32 cellPadSetPressMode(u32 port_no, u32 mode)
      return CELL_OK;
  }
  
@@ -11487,7 +11492,7 @@ index f2b4c119..1ea81292 100644
  s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
  {
      if (!s_pad_initialized)
-@@ -1048,8 +2527,12 @@ s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
+@@ -1048,8 +2532,12 @@ s32 cellPadGetCapabilityInfo(u32 port_no, CellPadCapabilityInfo* info)
          return CELL_PAD_ERROR_INVALID_PARAMETER;
  
      u32 info_ea = (u32)(uintptr_t)info;
@@ -11502,7 +11507,7 @@ index f2b4c119..1ea81292 100644
  
      /* Report standard DualShock 3 capabilities */
      vm_write32(info_ea, CELL_PAD_CAPABILITY_PS3_CONFORMITY
-@@ -1071,25 +2554,46 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1071,25 +2559,46 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  
      param = GUEST_PTR(param, CellPadActParam*);
  
@@ -11562,7 +11567,7 @@ index f2b4c119..1ea81292 100644
  #endif
  
      return CELL_OK;
-@@ -1106,3 +2610,81 @@ s32 cellPadClearBuf(u32 port_no)
+@@ -1106,3 +2615,81 @@ s32 cellPadClearBuf(u32 port_no)
      /* Nothing to clear in our implementation -- state is polled fresh */
      return CELL_OK;
  }
@@ -11974,6 +11979,453 @@ index 00000000..0b5350ad
 +    R("cellMusicGetPlaybackStatus2",   hle_get_playback_status2);
 +#undef R
 +}
+diff --git a/libs/misc/cellOskDialog.c b/libs/misc/cellOskDialog.c
+index 17e7c674..17c384c9 100644
+--- a/libs/misc/cellOskDialog.c
++++ b/libs/misc/cellOskDialog.c
+@@ -1,29 +1,60 @@
+ /*
+  * ps3recomp - cellOskDialog HLE implementation
+  *
+- * Provides an on-screen keyboard stub.  When a game requests text input,
+- * the prompt is logged and an empty string (or configurable default) is
+- * returned immediately.  In a full implementation this would show an
+- * actual input dialog.
++ * The system on-screen keyboard. A title calls cellOskDialogLoadAsync with a
++ * prompt and initial text, then waits for sysutil events on its registered
++ * callbacks: LOADED once the keyboard is up, FINISHED when the user confirms
++ * or cancels, then it calls cellOskDialogUnloadAsync for the text and waits
++ * for UNLOADED.
++ *
++ * The text comes from, in order:
++ *   PS3_OSK_TEXT=<text>   used at once, no window (scripted runs)
++ *   a small Windows input box (prompt, initial text, OK/Cancel), shown on its
++ *     own thread so the game keeps drawing; the keyboard pad is muted while it
++ *     is open (cellOskDialog_host_box_open)
++ *   PS3_OSK_PROMPT=0, or not Windows: the initial text, or "Player" when the
++ *     title gave none, confirmed at once
++ *
++ * Event numbers are from memory of the SDK / RPCS3 headers, not verified
++ * against them: 0x0502 LOADED, 0x0503 FINISHED, 0x0504 UNLOADED. Like the
++ * real system, they go to every registered sysutil callback slot.
++ *
++ * Gran Turismo 6 (BCUS98296) asks for the player's name this way on first
++ * run. It never calls cellOskDialogInit (not one of its imports, and not part
++ * of the real API as far as I know), so LoadAsync no longer requires it; with
++ * that check LoadAsync returned NOT_INITIALIZED, no event came, and the name
++ * screen sat waiting.
+  */
+ 
+ #include "cellOskDialog.h"
++#include "../system/cellSysutil.h"   /* cellSysutilQueueEvent, CELL_SYSUTIL_MAX_CALLBACKS */
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include "../../runtime/ppu/ppu_memory.h"   /* vm_write*: guest EA -> host, byte-swapped */
+ #include "../guest_struct.h"   /* GUEST_EA, vm_read/vm_write: guest EA -> host */
+ 
++#ifdef _WIN32
++#include <windows.h>
++#endif
++
++#define OSK_EV_LOADED    0x0502u
++#define OSK_EV_FINISHED  0x0503u
++#define OSK_EV_UNLOADED  0x0504u
++
+ /* ---------------------------------------------------------------------------
+  * Internal state
+  * -----------------------------------------------------------------------*/
+ 
+ static int  s_osk_initialized = 0;
+-static int  s_osk_loaded = 0;
++static volatile int s_osk_loaded = 0;
+ static char s_default_response[CELL_OSK_MAX_TEXT_LENGTH + 1] = "";
+ 
+-/* Stored input result (UTF-16) */
++/* Stored input result (UTF-16, host order) */
+ static CellOskDialogChar s_result_text[CELL_OSK_MAX_TEXT_LENGTH + 1];
+-static u32               s_result_length = 0;
++static volatile u32      s_result_length = 0;
++static volatile s32      s_result_code = CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK;
++static volatile int      s_box_open = 0;
+ 
+ /* Convert narrow string to UTF-16LE (simple ASCII subset) */
+ static void osk_ascii_to_utf16(const char* src, CellOskDialogChar* dst,
+@@ -31,7 +62,7 @@ static void osk_ascii_to_utf16(const char* src, CellOskDialogChar* dst,
+ {
+     u32 i;
+     for (i = 0; i < maxChars && src[i] != '\0'; i++)
+-        dst[i] = (CellOskDialogChar)src[i];
++        dst[i] = (CellOskDialogChar)(unsigned char)src[i];
+     dst[i] = 0;
+ }
+ 
+@@ -45,10 +76,6 @@ static void osk_utf16_to_ascii(const CellOskDialogChar* src, char* dst,
+     dst[i] = '\0';
+ }
+ 
+-/* ---------------------------------------------------------------------------
+- * Configuration
+- * -----------------------------------------------------------------------*/
+-
+ /* ---------------------------------------------------------------------------
+  * Guest struct access
+  *
+@@ -69,8 +96,10 @@ enum {
+ static u32 osk_guest_utf16(u32 ea, CellOskDialogChar* dst, u32 max)
+ {
+     u32 n = 0;
+-    if (!ea)
++    if (!ea) {
++        dst[0] = 0;
+         return 0;
++    }
+     while (n < max) {
+         u16 c = vm_read16(ea + n * 2);
+         if (!c)
+@@ -81,6 +110,150 @@ static u32 osk_guest_utf16(u32 ea, CellOskDialogChar* dst, u32 max)
+     return n;
+ }
+ 
++/* An OSK event goes to every registered callback slot (CheckCallback skips
++ * the empty ones). */
++static void osk_event(u32 status)
++{
++    for (int slot = 0; slot < CELL_SYSUTIL_MAX_CALLBACKS; slot++)
++        cellSysutilQueueEvent(slot, status, 0);
++}
++
++/* Prompt, initial text and limit of the dialog being shown. */
++static CellOskDialogChar s_msg[CELL_OSK_MAX_TEXT_LENGTH + 1];
++static CellOskDialogChar s_init[CELL_OSK_MAX_TEXT_LENGTH + 1];
++static u32               s_limit = CELL_OSK_MAX_TEXT_LENGTH;
++
++static void osk_finish(const CellOskDialogChar* text, u32 len, s32 code)
++{
++    if (len > s_limit) len = s_limit;
++    memcpy(s_result_text, text, len * sizeof(CellOskDialogChar));
++    s_result_text[len] = 0;
++    s_result_length = len;
++    s_result_code = code;
++    {
++        char a[CELL_OSK_MAX_TEXT_LENGTH + 1];
++        osk_utf16_to_ascii(s_result_text, a, CELL_OSK_MAX_TEXT_LENGTH);
++        printf("[cellOskDialog] finished: result=%d text=\"%s\" (%u chars)\n",
++               (int)code, a, len);
++    }
++    /* PAD_HOLD presses can be timed from here ("@OskFinished+..."). */
++    { extern void pad_milestone_mark(const char*); pad_milestone_mark("OskFinished"); }
++    osk_event(OSK_EV_FINISHED);
++}
++
++/* ---------------------------------------------------------------------------
++ * Windows input box
++ * -----------------------------------------------------------------------*/
++#ifdef _WIN32
++int cellOskDialog_host_box_open(void) { return s_box_open; }
++
++enum { OSK_ID_EDIT = 101, OSK_ID_OK = IDOK, OSK_ID_CANCEL = IDCANCEL };
++
++typedef struct { HWND edit; int done; int ok; } OskBox;
++
++static LRESULT CALLBACK osk_box_proc(HWND h, UINT m, WPARAM w, LPARAM l)
++{
++    OskBox* b = (OskBox*)GetWindowLongPtrW(h, GWLP_USERDATA);
++    switch (m) {
++    case WM_COMMAND:
++        if (b && (LOWORD(w) == OSK_ID_OK || LOWORD(w) == OSK_ID_CANCEL)) {
++            b->ok = LOWORD(w) == OSK_ID_OK;
++            b->done = 1;
++            return 0;
++        }
++        break;
++    case WM_CLOSE:
++        if (b) { b->ok = 0; b->done = 1; }
++        return 0;
++    }
++    return DefWindowProcW(h, m, w, l);
++}
++
++static DWORD WINAPI osk_box_thread(LPVOID unused)
++{
++    (void)unused;
++    HINSTANCE inst = GetModuleHandleW(NULL);
++    static int reg = 0;
++    if (!reg) {
++        WNDCLASSW wc = {0};
++        wc.lpfnWndProc = osk_box_proc;
++        wc.hInstance = inst;
++        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
++        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
++        wc.lpszClassName = L"ps3recomp_osk";
++        RegisterClassW(&wc);
++        reg = 1;
++    }
++
++    wchar_t msg[CELL_OSK_MAX_TEXT_LENGTH + 1], init[CELL_OSK_MAX_TEXT_LENGTH + 1];
++    for (u32 i = 0; ; i++) { msg[i] = s_msg[i]; if (!s_msg[i]) break; }
++    for (u32 i = 0; ; i++) { init[i] = s_init[i]; if (!s_init[i]) break; }
++    if (!msg[0]) wcscpy(msg, L"Enter text");
++
++    OskBox b = {0};
++    const int W = 460, H = 170;
++    int x = (GetSystemMetrics(SM_CXSCREEN) - W) / 2;
++    int y = (GetSystemMetrics(SM_CYSCREEN) - H) / 2;
++    HWND win = CreateWindowExW(WS_EX_TOPMOST | WS_EX_DLGMODALFRAME, L"ps3recomp_osk",
++        L"On-screen keyboard", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
++        x, y, W, H, NULL, NULL, inst, NULL);
++    if (!win) {
++        osk_finish(s_init, (u32)wcslen(init), CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK);
++        s_box_open = 0;
++        return 0;
++    }
++    SetWindowLongPtrW(win, GWLP_USERDATA, (LONG_PTR)&b);
++    HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
++    HWND lbl = CreateWindowW(L"STATIC", msg, WS_CHILD | WS_VISIBLE,
++        12, 10, W - 36, 36, win, NULL, inst, NULL);
++    b.edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", init,
++        WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
++        12, 50, W - 36, 24, win, (HMENU)(INT_PTR)OSK_ID_EDIT, inst, NULL);
++    HWND ok = CreateWindowW(L"BUTTON", L"OK", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
++        W - 200, 88, 80, 26, win, (HMENU)(INT_PTR)OSK_ID_OK, inst, NULL);
++    HWND cancel = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
++        W - 110, 88, 80, 26, win, (HMENU)(INT_PTR)OSK_ID_CANCEL, inst, NULL);
++    SendMessageW(lbl, WM_SETFONT, (WPARAM)font, TRUE);
++    SendMessageW(b.edit, WM_SETFONT, (WPARAM)font, TRUE);
++    SendMessageW(ok, WM_SETFONT, (WPARAM)font, TRUE);
++    SendMessageW(cancel, WM_SETFONT, (WPARAM)font, TRUE);
++    SendMessageW(b.edit, EM_LIMITTEXT, s_limit, 0);
++    SendMessageW(b.edit, EM_SETSEL, 0, -1);
++    SetForegroundWindow(win);
++    SetFocus(b.edit);
++
++    /* A timer so an Abort from the title (s_osk_loaded dropping) is seen even
++     * when no input arrives. */
++    SetTimer(win, 1, 100, NULL);
++    MSG m;
++    while (!b.done && s_osk_loaded && GetMessageW(&m, NULL, 0, 0) > 0) {
++        if (!IsDialogMessageW(win, &m)) {
++            TranslateMessage(&m);
++            DispatchMessageW(&m);
++        }
++    }
++
++    wchar_t text[CELL_OSK_MAX_TEXT_LENGTH + 1] = {0};
++    GetWindowTextW(b.edit, text, CELL_OSK_MAX_TEXT_LENGTH + 1);
++    DestroyWindow(win);
++    s_box_open = 0;
++
++    if (!s_osk_loaded || s_result_code == CELL_OSK_DIALOG_INPUT_FIELD_RESULT_ABORT)
++        return 0;   /* aborted by the title while open */
++    CellOskDialogChar out[CELL_OSK_MAX_TEXT_LENGTH + 1];
++    u32 n = 0;
++    while (n < CELL_OSK_MAX_TEXT_LENGTH && text[n]) { out[n] = (CellOskDialogChar)text[n]; n++; }
++    out[n] = 0;
++    if (b.ok)
++        osk_finish(out, n, CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK);
++    else
++        osk_finish(out, 0, CELL_OSK_DIALOG_INPUT_FIELD_RESULT_CANCELED);
++    return 0;
++}
++#else
++int cellOskDialog_host_box_open(void) { return 0; }
++#endif
++
+ void cellOskDialogSetDefaultResponse(const char* text)
+ {
+     if (text) {
+@@ -125,82 +298,97 @@ s32 cellOskDialogLoadAsync(u32 container,
+ {
+     (void)container; (void)dialogParam;
+ 
+-    if (!s_osk_initialized)
+-        return CELL_OSK_ERROR_NOT_INITIALIZED;
+-
+-    if (s_osk_loaded)
++    if (s_osk_loaded || s_box_open) {
++        printf("[cellOskDialog] LoadAsync while loaded -> ALREADY_LOADED\n");
+         return CELL_OSK_ERROR_DIALOG_ALREADY_LOADED;
+-
+-    s_osk_loaded = 1;
++    }
+ 
+     u32 info_ea    = GUEST_EA(inputFieldInfo);
+-    u32 message_ea = info_ea ? vm_read32(info_ea + OSKIF_O_MESSAGE)   : 0;
+-    u32 init_ea    = info_ea ? vm_read32(info_ea + OSKIF_O_INIT_TEXT) : 0;
+-
+-    static CellOskDialogChar host_init[CELL_OSK_MAX_TEXT_LENGTH + 1];
+-    u32 init_len = osk_guest_utf16(init_ea, host_init, CELL_OSK_MAX_TEXT_LENGTH);
+-
+-    /* Log the prompt if available */
+-    if (message_ea) {
+-        static CellOskDialogChar host_msg[CELL_OSK_MAX_TEXT_LENGTH + 1];
+-        osk_guest_utf16(message_ea, host_msg, CELL_OSK_MAX_TEXT_LENGTH);
+-        char prompt[256];
+-        osk_utf16_to_ascii(host_msg, prompt, sizeof(prompt) - 1);
+-        printf("[cellOskDialog] LoadAsync - Prompt: \"%s\"\n", prompt);
+-    } else {
+-        printf("[cellOskDialog] LoadAsync - (no prompt)\n");
++    if (!info_ea)
++        return CELL_OSK_ERROR_INVALID_PARAMETER;
++    u32 message_ea = vm_read32(info_ea + OSKIF_O_MESSAGE);
++    u32 init_ea    = vm_read32(info_ea + OSKIF_O_INIT_TEXT);
++    u32 limit      = vm_read32(info_ea + OSKIF_O_LIMIT_LENGTH);
++    s_limit = (limit && limit < CELL_OSK_MAX_TEXT_LENGTH) ? limit : CELL_OSK_MAX_TEXT_LENGTH;
++
++    osk_guest_utf16(message_ea, s_msg, CELL_OSK_MAX_TEXT_LENGTH);
++    u32 init_len = osk_guest_utf16(init_ea, s_init, CELL_OSK_MAX_TEXT_LENGTH);
++
++    {
++        char prompt[256], init[256];
++        osk_utf16_to_ascii(s_msg, prompt, sizeof(prompt) - 1);
++        osk_utf16_to_ascii(s_init, init, sizeof(init) - 1);
++        printf("[cellOskDialog] LoadAsync - prompt \"%s\", initial \"%s\", limit %u\n",
++               prompt, init, limit);
++    }
++
++    s_osk_loaded = 1;
++    s_result_length = 0;
++    s_result_code = CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK;
++    memset(s_result_text, 0, sizeof(s_result_text));
++    osk_event(OSK_EV_LOADED);
++
++    const char* fixed = getenv("PS3_OSK_TEXT");
++    if (!fixed && s_default_response[0])
++        fixed = s_default_response;
++    if (fixed) {
++        CellOskDialogChar t[CELL_OSK_MAX_TEXT_LENGTH + 1];
++        osk_ascii_to_utf16(fixed, t, CELL_OSK_MAX_TEXT_LENGTH);
++        osk_finish(t, (u32)strlen(fixed), CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK);
++        return CELL_OK;
+     }
+ 
+-    if (init_ea) {
+-        char init[256];
+-        osk_utf16_to_ascii(host_init, init, sizeof(init) - 1);
+-        printf("[cellOskDialog] Initial text: \"%s\"\n", init);
++#ifdef _WIN32
++    const char* p = getenv("PS3_OSK_PROMPT");
++    if (!(p && p[0] == '0')) {
++        s_box_open = 1;
++        HANDLE th = CreateThread(NULL, 0, osk_box_thread, NULL, 0, NULL);
++        if (th) {
++            CloseHandle(th);
++            return CELL_OK;
++        }
++        s_box_open = 0;
+     }
++#endif
+ 
+-    /* Prepare the result: use default response or empty string */
+-    memset(s_result_text, 0, sizeof(s_result_text));
+-    if (s_default_response[0] != '\0') {
+-        osk_ascii_to_utf16(s_default_response, s_result_text,
+-                           CELL_OSK_MAX_TEXT_LENGTH);
+-        s_result_length = (u32)strlen(s_default_response);
+-        printf("[cellOskDialog] Returning default response: \"%s\"\n",
+-               s_default_response);
+-    } else if (init_ea) {
+-        /* Copy initial text as the response */
+-        memcpy(s_result_text, host_init,
+-               (init_len + 1) * sizeof(CellOskDialogChar));
+-        s_result_length = init_len;
++    if (init_len) {
++        osk_finish(s_init, init_len, CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK);
+     } else {
+-        s_result_length = 0;
++        CellOskDialogChar t[8];
++        osk_ascii_to_utf16("Player", t, 7);
++        osk_finish(t, 6, CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK);
+     }
+-
+     return CELL_OK;
+ }
+ 
+-s32 cellOskDialogUnloadAsync(CellOskDialogCallbackReturnParam* result)
++/* Write the result into the title's CellOskDialogCallbackReturnParam. */
++static void osk_write_result(u32 res_ea, s32 code)
+ {
+-    if (!s_osk_initialized)
+-        return CELL_OSK_ERROR_NOT_INITIALIZED;
++    const u32 len = (code == CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK) ? s_result_length : 0;
++    vm_write32(res_ea + OSKRET_O_RESULT, (u32)code);
++    vm_write32(res_ea + OSKRET_O_NUMCHARS, len);
++    u32 str_ea = vm_read32(res_ea + OSKRET_O_PRESULTSTRING);
++    if (str_ea) {
++        /* UTF-16, big-endian in guest memory: one unit at a time. */
++        for (u32 i = 0; i < len; i++)
++            vm_write16(str_ea + i * 2, s_result_text[i]);
++        vm_write16(str_ea + len * 2, 0);
++    }
++}
+ 
++s32 cellOskDialogUnloadAsync(CellOskDialogCallbackReturnParam* result)
++{
+     if (!s_osk_loaded)
+         return CELL_OSK_ERROR_DIALOG_NOT_LOADED;
+ 
+     printf("[cellOskDialog] UnloadAsync()\n");
+ 
+-    if (result) {
+-        u32 res_ea = GUEST_EA(result);
+-        vm_write32(res_ea + OSKRET_O_RESULT,
+-                   CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK);
+-        vm_write32(res_ea + OSKRET_O_NUMCHARS, s_result_length);
+-        u32 str_ea = vm_read32(res_ea + OSKRET_O_PRESULTSTRING);
+-        if (str_ea && s_result_length > 0) {
+-            /* UTF-16, big-endian in guest memory: one unit at a time. */
+-            for (u32 i = 0; i <= s_result_length; i++)
+-                vm_write16(str_ea + i * 2, s_result_text[i]);
+-        }
+-    }
++    u32 res_ea = GUEST_EA(result);
++    if (res_ea)
++        osk_write_result(res_ea, s_result_code);
+ 
+     s_osk_loaded = 0;
++    osk_event(OSK_EV_UNLOADED);
+     return CELL_OK;
+ }
+ 
+@@ -222,7 +410,11 @@ s32 cellOskDialogAbort(void)
+     if (!s_osk_loaded)
+         return CELL_OSK_ERROR_DIALOG_NOT_LOADED;
+ 
+-    s_osk_loaded = 0;
++    /* An open box sees the ABORT code at its next timer tick and closes
++     * without reporting. The title still unloads. */
++    s_result_length = 0;
++    s_result_code = CELL_OSK_DIALOG_INPUT_FIELD_RESULT_ABORT;
++    osk_event(OSK_EV_FINISHED);
+     return CELL_OK;
+ }
+ 
+@@ -254,24 +446,11 @@ s32 cellOskDialogSetSeparateWindowOption(u32 option)
+ 
+ s32 cellOskDialogGetInputText(CellOskDialogCallbackReturnParam* result)
+ {
+-    if (!s_osk_initialized)
+-        return CELL_OSK_ERROR_NOT_INITIALIZED;
+-
+     if (!result)
+         return CELL_OSK_ERROR_INVALID_PARAMETER;
+ 
+-    u32 res_ea = GUEST_EA(result);
+-    vm_write32(res_ea + OSKRET_O_RESULT, (s_result_length > 0)
++    osk_write_result(GUEST_EA(result), (s_result_length > 0)
+                ? CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK
+                : CELL_OSK_DIALOG_INPUT_FIELD_RESULT_NO_INPUT_TEXT);
+-    vm_write32(res_ea + OSKRET_O_NUMCHARS, s_result_length);
+-
+-    u32 str_ea = vm_read32(res_ea + OSKRET_O_PRESULTSTRING);
+-    if (str_ea && s_result_length > 0) {
+-        /* UTF-16, big-endian in guest memory: one unit at a time. */
+-        for (u32 i = 0; i <= s_result_length; i++)
+-            vm_write16(str_ea + i * 2, s_result_text[i]);
+-    }
+-
+     return CELL_OK;
+ }
 diff --git a/libs/network/cellHttpUtil.c b/libs/network/cellHttpUtil.c
 index 2c557f4d..c890d64a 100644
 --- a/libs/network/cellHttpUtil.c
@@ -18743,10 +19195,59 @@ index 79ea8cab..e3ef01bc 100644
 +                                funcStat, funcFile, container, NULL);
 +}
 diff --git a/libs/system/cellSysutil.c b/libs/system/cellSysutil.c
-index 252c3e8c..0f9833a4 100644
+index 252c3e8c..f2836125 100644
 --- a/libs/system/cellSysutil.c
 +++ b/libs/system/cellSysutil.c
-@@ -272,8 +272,25 @@ s32 cellSysutilGetSystemParamInt(s32 id, u32 value_ea)
+@@ -60,10 +60,26 @@ static SysutilEvent s_event_queue[SYSUTIL_EVENT_QUEUE_SIZE];
+ static int          s_event_head = 0;  /* next read */
+ static int          s_event_tail = 0;  /* next write */
+ 
++/* Events may be posted from host threads (the on-screen keyboard's input box
++ * answers from its own thread), so the ring is locked on both ends. */
++#ifdef _WIN32
++#include <windows.h>
++static SRWLOCK s_event_lock = SRWLOCK_INIT;
++#define EVENT_LOCK() AcquireSRWLockExclusive(&s_event_lock)
++#define EVENT_UNLOCK() ReleaseSRWLockExclusive(&s_event_lock)
++#else
++#include <pthread.h>
++static pthread_mutex_t s_event_lock = PTHREAD_MUTEX_INITIALIZER;
++#define EVENT_LOCK() pthread_mutex_lock(&s_event_lock)
++#define EVENT_UNLOCK() pthread_mutex_unlock(&s_event_lock)
++#endif
++
+ void cellSysutilQueueEvent(int slot, uint32_t status, uint32_t param)
+ {
++    EVENT_LOCK();
+     int next = (s_event_tail + 1) % SYSUTIL_EVENT_QUEUE_SIZE;
+     if (next == s_event_head) {
++        EVENT_UNLOCK();
+         printf("[cellSysutil] event queue full — dropping status=0x%X\n", status);
+         return;
+     }
+@@ -71,6 +87,7 @@ void cellSysutilQueueEvent(int slot, uint32_t status, uint32_t param)
+     s_event_queue[s_event_tail].status = status;
+     s_event_queue[s_event_tail].param  = param;
+     s_event_tail = next;
++    EVENT_UNLOCK();
+ }
+ 
+ /* Dialog and other one-shot completions carry their own OPD, rather than a
+@@ -227,9 +244,12 @@ s32 cellSysutilCheckCallback(void)
+      * Stops when the queue empties OR when no guest caller is installed
+      * (in which case we drop pending events to avoid stalling).
+      */
+-    while (s_event_head != s_event_tail) {
++    for (;;) {
++        EVENT_LOCK();
++        if (s_event_head == s_event_tail) { EVENT_UNLOCK(); break; }
+         SysutilEvent e = s_event_queue[s_event_head];
+         s_event_head = (s_event_head + 1) % SYSUTIL_EVENT_QUEUE_SIZE;
++        EVENT_UNLOCK();
+ 
+         if (e.slot < 0 || e.slot >= CELL_SYSUTIL_MAX_CALLBACKS) continue;
+         if (!s_callbacks[e.slot].registered) continue;
+@@ -272,8 +292,25 @@ s32 cellSysutilGetSystemParamInt(s32 id, u32 value_ea)
          break;
      case CELL_SYSUTIL_SYSTEMPARAM_ID_DATE_FORMAT:    v = 0; break; /* YYYYMMDD */
      case CELL_SYSUTIL_SYSTEMPARAM_ID_TIME_FORMAT:    v = 0; break; /* 24-hour */
@@ -18774,7 +19275,7 @@ index 252c3e8c..0f9833a4 100644
      case CELL_SYSUTIL_SYSTEMPARAM_ID_GAME_PARENTAL_LEVEL:           v = 0; break;
      case CELL_SYSUTIL_SYSTEMPARAM_ID_GAME_PARENTAL_LEVEL0_RESTRICT: v = 0; break;
      case CELL_SYSUTIL_SYSTEMPARAM_ID_CURRENT_USER_HAS_NP_ACCOUNT:   v = 1; break;
-@@ -308,7 +325,9 @@ s32 cellSysutilGetSystemParamString(s32 id, u32 buf_ea, u32 bufsize)
+@@ -308,7 +345,9 @@ s32 cellSysutilGetSystemParamString(s32 id, u32 buf_ea, u32 bufsize)
          break;
      }
      case CELL_SYSUTIL_SYSTEMPARAM_ID_CURRENT_USERNAME: {
@@ -18785,7 +19286,7 @@ index 252c3e8c..0f9833a4 100644
          u32 i;
          for (i = 0; s[i] && i < bufsize - 1; i++) vm_write8(buf_ea + i, (uint8_t)s[i]);
          vm_write8(buf_ea + i, 0);
-@@ -408,14 +427,31 @@ s32 cellSysCacheMount(char* param)
+@@ -408,14 +447,31 @@ s32 cellSysCacheMount(char* param)
      cache_id[32] = '\0';
      printf("[cellSysutil] SysCacheMount(id='%s')\n", cache_id);
  

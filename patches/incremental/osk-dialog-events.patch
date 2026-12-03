@@ -1,0 +1,525 @@
+diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
+index 1ea81292..7e71d701 100644
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -567,7 +567,10 @@ static int pad_script_buttons(void)
+             if (*e == '@') {
+                 ok = sscanf(e, "@%47[^+]+%u-%u!%47[^:]:%15[A-Z]", anchor, &a, &b, unless, key) == 5;
+                 if (!ok) { unless[0] = 0; ok = sscanf(e, "@%47[^+]+%u-%u:%15[A-Z]", anchor, &a, &b, key) == 4; }
+-            } else ok = sscanf(e, "%u-%u:%15[A-Z]", &a, &b, key) == 3;
++            } else {
++                ok = sscanf(e, "%u-%u!%47[^:]:%15[A-Z]", &a, &b, unless, key) == 4;
++                if (!ok) { unless[0] = 0; ok = sscanf(e, "%u-%u:%15[A-Z]", &a, &b, key) == 3; }
++            }
+             if (ok)
+                 for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++)
+                     if (!strcmp(key, names[i].name)) {
+@@ -661,6 +664,8 @@ static u16 pad_keyboard_buttons(void)
+ {
+     if (s_kbd_off < 0) s_kbd_off = getenv("PAD_NO_KEYBOARD") ? 1 : 0;
+     if (s_kbd_off || !pad_host_window_focused()) return 0;
++    /* Typing into the on-screen keyboard's input box is not pad input. */
++    { extern int cellOskDialog_host_box_open(void); if (cellOskDialog_host_box_open()) return 0; }
+     u16 btns = 0;
+     for (unsigned i = 0; i < sizeof s_kbd_map / sizeof s_kbd_map[0]; i++)
+         if (s_kbd_map[i].vk && (GetAsyncKeyState(s_kbd_map[i].vk) & 0x8000)) btns |= s_kbd_map[i].btn;
+diff --git a/libs/misc/cellOskDialog.c b/libs/misc/cellOskDialog.c
+index 17e7c674..17c384c9 100644
+--- a/libs/misc/cellOskDialog.c
++++ b/libs/misc/cellOskDialog.c
+@@ -1,29 +1,60 @@
+ /*
+  * ps3recomp - cellOskDialog HLE implementation
+  *
+- * Provides an on-screen keyboard stub.  When a game requests text input,
+- * the prompt is logged and an empty string (or configurable default) is
+- * returned immediately.  In a full implementation this would show an
+- * actual input dialog.
++ * The system on-screen keyboard. A title calls cellOskDialogLoadAsync with a
++ * prompt and initial text, then waits for sysutil events on its registered
++ * callbacks: LOADED once the keyboard is up, FINISHED when the user confirms
++ * or cancels, then it calls cellOskDialogUnloadAsync for the text and waits
++ * for UNLOADED.
++ *
++ * The text comes from, in order:
++ *   PS3_OSK_TEXT=<text>   used at once, no window (scripted runs)
++ *   a small Windows input box (prompt, initial text, OK/Cancel), shown on its
++ *     own thread so the game keeps drawing; the keyboard pad is muted while it
++ *     is open (cellOskDialog_host_box_open)
++ *   PS3_OSK_PROMPT=0, or not Windows: the initial text, or "Player" when the
++ *     title gave none, confirmed at once
++ *
++ * Event numbers are from memory of the SDK / RPCS3 headers, not verified
++ * against them: 0x0502 LOADED, 0x0503 FINISHED, 0x0504 UNLOADED. Like the
++ * real system, they go to every registered sysutil callback slot.
++ *
++ * Gran Turismo 6 (BCUS98296) asks for the player's name this way on first
++ * run. It never calls cellOskDialogInit (not one of its imports, and not part
++ * of the real API as far as I know), so LoadAsync no longer requires it; with
++ * that check LoadAsync returned NOT_INITIALIZED, no event came, and the name
++ * screen sat waiting.
+  */
+ 
+ #include "cellOskDialog.h"
++#include "../system/cellSysutil.h"   /* cellSysutilQueueEvent, CELL_SYSUTIL_MAX_CALLBACKS */
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include "../../runtime/ppu/ppu_memory.h"   /* vm_write*: guest EA -> host, byte-swapped */
+ #include "../guest_struct.h"   /* GUEST_EA, vm_read/vm_write: guest EA -> host */
+ 
++#ifdef _WIN32
++#include <windows.h>
++#endif
++
++#define OSK_EV_LOADED    0x0502u
++#define OSK_EV_FINISHED  0x0503u
++#define OSK_EV_UNLOADED  0x0504u
++
+ /* ---------------------------------------------------------------------------
+  * Internal state
+  * -----------------------------------------------------------------------*/
+ 
+ static int  s_osk_initialized = 0;
+-static int  s_osk_loaded = 0;
++static volatile int s_osk_loaded = 0;
+ static char s_default_response[CELL_OSK_MAX_TEXT_LENGTH + 1] = "";
+ 
+-/* Stored input result (UTF-16) */
++/* Stored input result (UTF-16, host order) */
+ static CellOskDialogChar s_result_text[CELL_OSK_MAX_TEXT_LENGTH + 1];
+-static u32               s_result_length = 0;
++static volatile u32      s_result_length = 0;
++static volatile s32      s_result_code = CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK;
++static volatile int      s_box_open = 0;
+ 
+ /* Convert narrow string to UTF-16LE (simple ASCII subset) */
+ static void osk_ascii_to_utf16(const char* src, CellOskDialogChar* dst,
+@@ -31,7 +62,7 @@ static void osk_ascii_to_utf16(const char* src, CellOskDialogChar* dst,
+ {
+     u32 i;
+     for (i = 0; i < maxChars && src[i] != '\0'; i++)
+-        dst[i] = (CellOskDialogChar)src[i];
++        dst[i] = (CellOskDialogChar)(unsigned char)src[i];
+     dst[i] = 0;
+ }
+ 
+@@ -45,10 +76,6 @@ static void osk_utf16_to_ascii(const CellOskDialogChar* src, char* dst,
+     dst[i] = '\0';
+ }
+ 
+-/* ---------------------------------------------------------------------------
+- * Configuration
+- * -----------------------------------------------------------------------*/
+-
+ /* ---------------------------------------------------------------------------
+  * Guest struct access
+  *
+@@ -69,8 +96,10 @@ enum {
+ static u32 osk_guest_utf16(u32 ea, CellOskDialogChar* dst, u32 max)
+ {
+     u32 n = 0;
+-    if (!ea)
++    if (!ea) {
++        dst[0] = 0;
+         return 0;
++    }
+     while (n < max) {
+         u16 c = vm_read16(ea + n * 2);
+         if (!c)
+@@ -81,6 +110,150 @@ static u32 osk_guest_utf16(u32 ea, CellOskDialogChar* dst, u32 max)
+     return n;
+ }
+ 
++/* An OSK event goes to every registered callback slot (CheckCallback skips
++ * the empty ones). */
++static void osk_event(u32 status)
++{
++    for (int slot = 0; slot < CELL_SYSUTIL_MAX_CALLBACKS; slot++)
++        cellSysutilQueueEvent(slot, status, 0);
++}
++
++/* Prompt, initial text and limit of the dialog being shown. */
++static CellOskDialogChar s_msg[CELL_OSK_MAX_TEXT_LENGTH + 1];
++static CellOskDialogChar s_init[CELL_OSK_MAX_TEXT_LENGTH + 1];
++static u32               s_limit = CELL_OSK_MAX_TEXT_LENGTH;
++
++static void osk_finish(const CellOskDialogChar* text, u32 len, s32 code)
++{
++    if (len > s_limit) len = s_limit;
++    memcpy(s_result_text, text, len * sizeof(CellOskDialogChar));
++    s_result_text[len] = 0;
++    s_result_length = len;
++    s_result_code = code;
++    {
++        char a[CELL_OSK_MAX_TEXT_LENGTH + 1];
++        osk_utf16_to_ascii(s_result_text, a, CELL_OSK_MAX_TEXT_LENGTH);
++        printf("[cellOskDialog] finished: result=%d text=\"%s\" (%u chars)\n",
++               (int)code, a, len);
++    }
++    /* PAD_HOLD presses can be timed from here ("@OskFinished+..."). */
++    { extern void pad_milestone_mark(const char*); pad_milestone_mark("OskFinished"); }
++    osk_event(OSK_EV_FINISHED);
++}
++
++/* ---------------------------------------------------------------------------
++ * Windows input box
++ * -----------------------------------------------------------------------*/
++#ifdef _WIN32
++int cellOskDialog_host_box_open(void) { return s_box_open; }
++
++enum { OSK_ID_EDIT = 101, OSK_ID_OK = IDOK, OSK_ID_CANCEL = IDCANCEL };
++
++typedef struct { HWND edit; int done; int ok; } OskBox;
++
++static LRESULT CALLBACK osk_box_proc(HWND h, UINT m, WPARAM w, LPARAM l)
++{
++    OskBox* b = (OskBox*)GetWindowLongPtrW(h, GWLP_USERDATA);
++    switch (m) {
++    case WM_COMMAND:
++        if (b && (LOWORD(w) == OSK_ID_OK || LOWORD(w) == OSK_ID_CANCEL)) {
++            b->ok = LOWORD(w) == OSK_ID_OK;
++            b->done = 1;
++            return 0;
++        }
++        break;
++    case WM_CLOSE:
++        if (b) { b->ok = 0; b->done = 1; }
++        return 0;
++    }
++    return DefWindowProcW(h, m, w, l);
++}
++
++static DWORD WINAPI osk_box_thread(LPVOID unused)
++{
++    (void)unused;
++    HINSTANCE inst = GetModuleHandleW(NULL);
++    static int reg = 0;
++    if (!reg) {
++        WNDCLASSW wc = {0};
++        wc.lpfnWndProc = osk_box_proc;
++        wc.hInstance = inst;
++        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
++        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
++        wc.lpszClassName = L"ps3recomp_osk";
++        RegisterClassW(&wc);
++        reg = 1;
++    }
++
++    wchar_t msg[CELL_OSK_MAX_TEXT_LENGTH + 1], init[CELL_OSK_MAX_TEXT_LENGTH + 1];
++    for (u32 i = 0; ; i++) { msg[i] = s_msg[i]; if (!s_msg[i]) break; }
++    for (u32 i = 0; ; i++) { init[i] = s_init[i]; if (!s_init[i]) break; }
++    if (!msg[0]) wcscpy(msg, L"Enter text");
++
++    OskBox b = {0};
++    const int W = 460, H = 170;
++    int x = (GetSystemMetrics(SM_CXSCREEN) - W) / 2;
++    int y = (GetSystemMetrics(SM_CYSCREEN) - H) / 2;
++    HWND win = CreateWindowExW(WS_EX_TOPMOST | WS_EX_DLGMODALFRAME, L"ps3recomp_osk",
++        L"On-screen keyboard", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
++        x, y, W, H, NULL, NULL, inst, NULL);
++    if (!win) {
++        osk_finish(s_init, (u32)wcslen(init), CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK);
++        s_box_open = 0;
++        return 0;
++    }
++    SetWindowLongPtrW(win, GWLP_USERDATA, (LONG_PTR)&b);
++    HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
++    HWND lbl = CreateWindowW(L"STATIC", msg, WS_CHILD | WS_VISIBLE,
++        12, 10, W - 36, 36, win, NULL, inst, NULL);
++    b.edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", init,
++        WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
++        12, 50, W - 36, 24, win, (HMENU)(INT_PTR)OSK_ID_EDIT, inst, NULL);
++    HWND ok = CreateWindowW(L"BUTTON", L"OK", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
++        W - 200, 88, 80, 26, win, (HMENU)(INT_PTR)OSK_ID_OK, inst, NULL);
++    HWND cancel = CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
++        W - 110, 88, 80, 26, win, (HMENU)(INT_PTR)OSK_ID_CANCEL, inst, NULL);
++    SendMessageW(lbl, WM_SETFONT, (WPARAM)font, TRUE);
++    SendMessageW(b.edit, WM_SETFONT, (WPARAM)font, TRUE);
++    SendMessageW(ok, WM_SETFONT, (WPARAM)font, TRUE);
++    SendMessageW(cancel, WM_SETFONT, (WPARAM)font, TRUE);
++    SendMessageW(b.edit, EM_LIMITTEXT, s_limit, 0);
++    SendMessageW(b.edit, EM_SETSEL, 0, -1);
++    SetForegroundWindow(win);
++    SetFocus(b.edit);
++
++    /* A timer so an Abort from the title (s_osk_loaded dropping) is seen even
++     * when no input arrives. */
++    SetTimer(win, 1, 100, NULL);
++    MSG m;
++    while (!b.done && s_osk_loaded && GetMessageW(&m, NULL, 0, 0) > 0) {
++        if (!IsDialogMessageW(win, &m)) {
++            TranslateMessage(&m);
++            DispatchMessageW(&m);
++        }
++    }
++
++    wchar_t text[CELL_OSK_MAX_TEXT_LENGTH + 1] = {0};
++    GetWindowTextW(b.edit, text, CELL_OSK_MAX_TEXT_LENGTH + 1);
++    DestroyWindow(win);
++    s_box_open = 0;
++
++    if (!s_osk_loaded || s_result_code == CELL_OSK_DIALOG_INPUT_FIELD_RESULT_ABORT)
++        return 0;   /* aborted by the title while open */
++    CellOskDialogChar out[CELL_OSK_MAX_TEXT_LENGTH + 1];
++    u32 n = 0;
++    while (n < CELL_OSK_MAX_TEXT_LENGTH && text[n]) { out[n] = (CellOskDialogChar)text[n]; n++; }
++    out[n] = 0;
++    if (b.ok)
++        osk_finish(out, n, CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK);
++    else
++        osk_finish(out, 0, CELL_OSK_DIALOG_INPUT_FIELD_RESULT_CANCELED);
++    return 0;
++}
++#else
++int cellOskDialog_host_box_open(void) { return 0; }
++#endif
++
+ void cellOskDialogSetDefaultResponse(const char* text)
+ {
+     if (text) {
+@@ -125,82 +298,97 @@ s32 cellOskDialogLoadAsync(u32 container,
+ {
+     (void)container; (void)dialogParam;
+ 
+-    if (!s_osk_initialized)
+-        return CELL_OSK_ERROR_NOT_INITIALIZED;
+-
+-    if (s_osk_loaded)
++    if (s_osk_loaded || s_box_open) {
++        printf("[cellOskDialog] LoadAsync while loaded -> ALREADY_LOADED\n");
+         return CELL_OSK_ERROR_DIALOG_ALREADY_LOADED;
+-
+-    s_osk_loaded = 1;
++    }
+ 
+     u32 info_ea    = GUEST_EA(inputFieldInfo);
+-    u32 message_ea = info_ea ? vm_read32(info_ea + OSKIF_O_MESSAGE)   : 0;
+-    u32 init_ea    = info_ea ? vm_read32(info_ea + OSKIF_O_INIT_TEXT) : 0;
+-
+-    static CellOskDialogChar host_init[CELL_OSK_MAX_TEXT_LENGTH + 1];
+-    u32 init_len = osk_guest_utf16(init_ea, host_init, CELL_OSK_MAX_TEXT_LENGTH);
+-
+-    /* Log the prompt if available */
+-    if (message_ea) {
+-        static CellOskDialogChar host_msg[CELL_OSK_MAX_TEXT_LENGTH + 1];
+-        osk_guest_utf16(message_ea, host_msg, CELL_OSK_MAX_TEXT_LENGTH);
+-        char prompt[256];
+-        osk_utf16_to_ascii(host_msg, prompt, sizeof(prompt) - 1);
+-        printf("[cellOskDialog] LoadAsync - Prompt: \"%s\"\n", prompt);
+-    } else {
+-        printf("[cellOskDialog] LoadAsync - (no prompt)\n");
++    if (!info_ea)
++        return CELL_OSK_ERROR_INVALID_PARAMETER;
++    u32 message_ea = vm_read32(info_ea + OSKIF_O_MESSAGE);
++    u32 init_ea    = vm_read32(info_ea + OSKIF_O_INIT_TEXT);
++    u32 limit      = vm_read32(info_ea + OSKIF_O_LIMIT_LENGTH);
++    s_limit = (limit && limit < CELL_OSK_MAX_TEXT_LENGTH) ? limit : CELL_OSK_MAX_TEXT_LENGTH;
++
++    osk_guest_utf16(message_ea, s_msg, CELL_OSK_MAX_TEXT_LENGTH);
++    u32 init_len = osk_guest_utf16(init_ea, s_init, CELL_OSK_MAX_TEXT_LENGTH);
++
++    {
++        char prompt[256], init[256];
++        osk_utf16_to_ascii(s_msg, prompt, sizeof(prompt) - 1);
++        osk_utf16_to_ascii(s_init, init, sizeof(init) - 1);
++        printf("[cellOskDialog] LoadAsync - prompt \"%s\", initial \"%s\", limit %u\n",
++               prompt, init, limit);
++    }
++
++    s_osk_loaded = 1;
++    s_result_length = 0;
++    s_result_code = CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK;
++    memset(s_result_text, 0, sizeof(s_result_text));
++    osk_event(OSK_EV_LOADED);
++
++    const char* fixed = getenv("PS3_OSK_TEXT");
++    if (!fixed && s_default_response[0])
++        fixed = s_default_response;
++    if (fixed) {
++        CellOskDialogChar t[CELL_OSK_MAX_TEXT_LENGTH + 1];
++        osk_ascii_to_utf16(fixed, t, CELL_OSK_MAX_TEXT_LENGTH);
++        osk_finish(t, (u32)strlen(fixed), CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK);
++        return CELL_OK;
+     }
+ 
+-    if (init_ea) {
+-        char init[256];
+-        osk_utf16_to_ascii(host_init, init, sizeof(init) - 1);
+-        printf("[cellOskDialog] Initial text: \"%s\"\n", init);
++#ifdef _WIN32
++    const char* p = getenv("PS3_OSK_PROMPT");
++    if (!(p && p[0] == '0')) {
++        s_box_open = 1;
++        HANDLE th = CreateThread(NULL, 0, osk_box_thread, NULL, 0, NULL);
++        if (th) {
++            CloseHandle(th);
++            return CELL_OK;
++        }
++        s_box_open = 0;
+     }
++#endif
+ 
+-    /* Prepare the result: use default response or empty string */
+-    memset(s_result_text, 0, sizeof(s_result_text));
+-    if (s_default_response[0] != '\0') {
+-        osk_ascii_to_utf16(s_default_response, s_result_text,
+-                           CELL_OSK_MAX_TEXT_LENGTH);
+-        s_result_length = (u32)strlen(s_default_response);
+-        printf("[cellOskDialog] Returning default response: \"%s\"\n",
+-               s_default_response);
+-    } else if (init_ea) {
+-        /* Copy initial text as the response */
+-        memcpy(s_result_text, host_init,
+-               (init_len + 1) * sizeof(CellOskDialogChar));
+-        s_result_length = init_len;
++    if (init_len) {
++        osk_finish(s_init, init_len, CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK);
+     } else {
+-        s_result_length = 0;
++        CellOskDialogChar t[8];
++        osk_ascii_to_utf16("Player", t, 7);
++        osk_finish(t, 6, CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK);
+     }
+-
+     return CELL_OK;
+ }
+ 
+-s32 cellOskDialogUnloadAsync(CellOskDialogCallbackReturnParam* result)
++/* Write the result into the title's CellOskDialogCallbackReturnParam. */
++static void osk_write_result(u32 res_ea, s32 code)
+ {
+-    if (!s_osk_initialized)
+-        return CELL_OSK_ERROR_NOT_INITIALIZED;
++    const u32 len = (code == CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK) ? s_result_length : 0;
++    vm_write32(res_ea + OSKRET_O_RESULT, (u32)code);
++    vm_write32(res_ea + OSKRET_O_NUMCHARS, len);
++    u32 str_ea = vm_read32(res_ea + OSKRET_O_PRESULTSTRING);
++    if (str_ea) {
++        /* UTF-16, big-endian in guest memory: one unit at a time. */
++        for (u32 i = 0; i < len; i++)
++            vm_write16(str_ea + i * 2, s_result_text[i]);
++        vm_write16(str_ea + len * 2, 0);
++    }
++}
+ 
++s32 cellOskDialogUnloadAsync(CellOskDialogCallbackReturnParam* result)
++{
+     if (!s_osk_loaded)
+         return CELL_OSK_ERROR_DIALOG_NOT_LOADED;
+ 
+     printf("[cellOskDialog] UnloadAsync()\n");
+ 
+-    if (result) {
+-        u32 res_ea = GUEST_EA(result);
+-        vm_write32(res_ea + OSKRET_O_RESULT,
+-                   CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK);
+-        vm_write32(res_ea + OSKRET_O_NUMCHARS, s_result_length);
+-        u32 str_ea = vm_read32(res_ea + OSKRET_O_PRESULTSTRING);
+-        if (str_ea && s_result_length > 0) {
+-            /* UTF-16, big-endian in guest memory: one unit at a time. */
+-            for (u32 i = 0; i <= s_result_length; i++)
+-                vm_write16(str_ea + i * 2, s_result_text[i]);
+-        }
+-    }
++    u32 res_ea = GUEST_EA(result);
++    if (res_ea)
++        osk_write_result(res_ea, s_result_code);
+ 
+     s_osk_loaded = 0;
++    osk_event(OSK_EV_UNLOADED);
+     return CELL_OK;
+ }
+ 
+@@ -222,7 +410,11 @@ s32 cellOskDialogAbort(void)
+     if (!s_osk_loaded)
+         return CELL_OSK_ERROR_DIALOG_NOT_LOADED;
+ 
+-    s_osk_loaded = 0;
++    /* An open box sees the ABORT code at its next timer tick and closes
++     * without reporting. The title still unloads. */
++    s_result_length = 0;
++    s_result_code = CELL_OSK_DIALOG_INPUT_FIELD_RESULT_ABORT;
++    osk_event(OSK_EV_FINISHED);
+     return CELL_OK;
+ }
+ 
+@@ -254,24 +446,11 @@ s32 cellOskDialogSetSeparateWindowOption(u32 option)
+ 
+ s32 cellOskDialogGetInputText(CellOskDialogCallbackReturnParam* result)
+ {
+-    if (!s_osk_initialized)
+-        return CELL_OSK_ERROR_NOT_INITIALIZED;
+-
+     if (!result)
+         return CELL_OSK_ERROR_INVALID_PARAMETER;
+ 
+-    u32 res_ea = GUEST_EA(result);
+-    vm_write32(res_ea + OSKRET_O_RESULT, (s_result_length > 0)
++    osk_write_result(GUEST_EA(result), (s_result_length > 0)
+                ? CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK
+                : CELL_OSK_DIALOG_INPUT_FIELD_RESULT_NO_INPUT_TEXT);
+-    vm_write32(res_ea + OSKRET_O_NUMCHARS, s_result_length);
+-
+-    u32 str_ea = vm_read32(res_ea + OSKRET_O_PRESULTSTRING);
+-    if (str_ea && s_result_length > 0) {
+-        /* UTF-16, big-endian in guest memory: one unit at a time. */
+-        for (u32 i = 0; i <= s_result_length; i++)
+-            vm_write16(str_ea + i * 2, s_result_text[i]);
+-    }
+-
+     return CELL_OK;
+ }
+diff --git a/libs/system/cellSysutil.c b/libs/system/cellSysutil.c
+index 0f9833a4..f2836125 100644
+--- a/libs/system/cellSysutil.c
++++ b/libs/system/cellSysutil.c
+@@ -60,10 +60,26 @@ static SysutilEvent s_event_queue[SYSUTIL_EVENT_QUEUE_SIZE];
+ static int          s_event_head = 0;  /* next read */
+ static int          s_event_tail = 0;  /* next write */
+ 
++/* Events may be posted from host threads (the on-screen keyboard's input box
++ * answers from its own thread), so the ring is locked on both ends. */
++#ifdef _WIN32
++#include <windows.h>
++static SRWLOCK s_event_lock = SRWLOCK_INIT;
++#define EVENT_LOCK() AcquireSRWLockExclusive(&s_event_lock)
++#define EVENT_UNLOCK() ReleaseSRWLockExclusive(&s_event_lock)
++#else
++#include <pthread.h>
++static pthread_mutex_t s_event_lock = PTHREAD_MUTEX_INITIALIZER;
++#define EVENT_LOCK() pthread_mutex_lock(&s_event_lock)
++#define EVENT_UNLOCK() pthread_mutex_unlock(&s_event_lock)
++#endif
++
+ void cellSysutilQueueEvent(int slot, uint32_t status, uint32_t param)
+ {
++    EVENT_LOCK();
+     int next = (s_event_tail + 1) % SYSUTIL_EVENT_QUEUE_SIZE;
+     if (next == s_event_head) {
++        EVENT_UNLOCK();
+         printf("[cellSysutil] event queue full — dropping status=0x%X\n", status);
+         return;
+     }
+@@ -71,6 +87,7 @@ void cellSysutilQueueEvent(int slot, uint32_t status, uint32_t param)
+     s_event_queue[s_event_tail].status = status;
+     s_event_queue[s_event_tail].param  = param;
+     s_event_tail = next;
++    EVENT_UNLOCK();
+ }
+ 
+ /* Dialog and other one-shot completions carry their own OPD, rather than a
+@@ -227,9 +244,12 @@ s32 cellSysutilCheckCallback(void)
+      * Stops when the queue empties OR when no guest caller is installed
+      * (in which case we drop pending events to avoid stalling).
+      */
+-    while (s_event_head != s_event_tail) {
++    for (;;) {
++        EVENT_LOCK();
++        if (s_event_head == s_event_tail) { EVENT_UNLOCK(); break; }
+         SysutilEvent e = s_event_queue[s_event_head];
+         s_event_head = (s_event_head + 1) % SYSUTIL_EVENT_QUEUE_SIZE;
++        EVENT_UNLOCK();
+ 
+         if (e.slot < 0 || e.slot >= CELL_SYSUTIL_MAX_CALLBACKS) continue;
+         if (!s_callbacks[e.slot].registered) continue;
