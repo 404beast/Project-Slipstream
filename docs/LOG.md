@@ -2,6 +2,45 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-03 — GPUSyncArray stall: a type-5 flag at `0x4010140C` that nothing clears
+
+Corrects the entry below about a "reused flag in queue 1".
+
+- **Reading the dump correctly** (`cellSpurs.c:2833`): each queue's row at
+  `+0x40` is the published head, then per-SPU progress.
+  - GPUSyncArray (`0x01681E00`): queue 0 published 5, progress 3. Queue 1
+    published 0, so it is not expected to run and the freed `0x413F5668`
+    in it does not matter.
+  - The render thread waits for queue 0 to reach 5. Entry 3 is
+    `000000054010140C` (type 5, address `0x4010140C`); entry 4 is
+    `0000000400000001`.
+- **Job-manager command types:** the check at `0x24B4`–`0x24D8` handles
+  types 0, 3, 4 and 1. Every other type, including 2 and 5, takes the wait
+  path at `0x2508`: wait until the u16 at the address is 0.
+- **The flag:**
+  - `func_00B6E300` (render thread) gets the object from `0x00B76CEC`
+    (here `0x40101400`, offset `0x1400` of the "PDI" SPURS2 instance, past
+    the 0x1000 bytes our runtime models), sets `+0xC=1` and `+0xE=0`, and
+    calls `func_00B5C3E0`.
+  - That pushes, via `0x00B5C2A4`, an optional type-2 wait on
+    `*(0x016819DC)`, then a type-5 command on `obj+0xC`.
+  - It is set ten times in the run, not every frame.
+- **Nothing in our build clears it:**
+  - `PPU_WWATCH=4010140C`: only the sets (`1`, and `0` at `+0xE`).
+  - `SPU_ATOM_EA=40101400`: no atomics.
+  - `SPU_DMA_RANGE=40101400-40101410`: only the job manager's 16-byte
+    polls (pc `0x2508`).
+  - `RSX_LABELDBG=1`: back-end labels only at `0x480`–`0x4B0` and `0xFF0`.
+  - `GCM_RECDBG=1` and `GCM_SEMALOG=1`: NV406E semaphores only at label
+    offsets `0x4D0`, `0x4E0`, `0xFE0`, `0xFF0`.
+  - `GCM_SUBCH1_M2MF=1`: no change.
+- **Next:** find what clears `obj+0xC` on hardware. Candidates: a PPU path
+  that never runs here (a GPU-event callback, or a step of the render loop
+  this boot does not reach), or a GPU write our RSX does not model.
+  Statically: stores of 0 to `+0xC` of objects from `0x00B76CEC`, and
+  RPCS3 with a write watch on that address.
+- **Files touched:** `docs/LOG.md`.
+
 ## 2026-12-03 — All 71 WWS job bodies lifted; the first-run stall is now a reused GPUSyncArray flag
 
 - **Job bodies found statically:**
