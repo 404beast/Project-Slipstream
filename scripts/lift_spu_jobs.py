@@ -53,6 +53,10 @@ REGCACHE = os.environ.get("SPU_REGCACHE", "0") == "1"
 # Seed the targets of position-independent jump tables (pic_tables below).
 # SPU_PIC_TABLES=0 lifts without them, as before Phase 47.
 PIC_TABLES = os.environ.get("SPU_PIC_TABLES", "1") != "0"
+# How many instructions after the `ila` the `a rY, rT, r126` may come. GT5P's
+# SmoothMesh body 0x012BAF80 (LS 0x7668) has it 16 later, so with the former 8
+# its opcode table was not seen and opcode 0's handler, LS 0x777C, not lifted.
+PIC_WINDOW = int(os.environ.get("SPU_PIC_WINDOW", "32"))
 PIC_ANYREG = os.environ.get("SPU_PIC_ANYREG", "1") != "0"
 
 # Resume entries (Phase 66): a job the job manager suspends at an interrupt
@@ -309,7 +313,7 @@ def pic_tables(raw, lsa):
         if off % 4 or not 0 <= off < len(raw):
             continue
         if not any(nxt >> 21 == 0x0C0 and {(nxt >> 7) & 0x7F, (nxt >> 14) & 0x7F} == {rt, 126}
-                   for nxt in words[i + 1:i + 9]):         # a rY, rT, r126
+                   for nxt in words[i + 1:i + 1 + PIC_WINDOW]):   # a rY, rT, r126
             # GT5's 0x016D2700 adds a load offset it computes (r79 = r11 - r12)
             # instead of r126, then `bi` within a few instructions (switches
             # at LS 0x10BA8 and 0x10D00, GT5 Phase 23). SPU_PIC_ANYREG=0: r126 only.

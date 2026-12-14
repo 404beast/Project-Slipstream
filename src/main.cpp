@@ -259,6 +259,15 @@ static void dump_hostmap(void)
     fflush(stderr);
 }
 
+/* A guest word for a report, 0 when its page is not mapped. vm_read32 from a
+ * host thread would raise a page fault that the title's pager then acts on. */
+static uint32_t peek32(uint32_t ea)
+{
+    uint32_t w = 0; SIZE_T got = 0;
+    ReadProcessMemory(GetCurrentProcess(), vm_base + ea, &w, 4, &got);
+    return got == 4 ? _byteswap_ulong(w) : 0;
+}
+
 /* GT5P_THREADS=1: with each main-thread sample, every guest thread the runtime
  * created -- where it is and what it last asked the kernel for -- then every
  * kernel mutex that is held and by whom. A deadlock needs both halves: the
@@ -373,8 +382,8 @@ static DWORD WINAPI main_stack_dump(LPVOID secs)
     for (int r = 0; r < 32; r++)
         fprintf(stderr, " r%d=%08X", r, (uint32_t)g_main_ctx.gpr[r]);
     fprintf(stderr, "\n[mainregs] [r9]=%08X [r26]=%08X\n",
-            vm_read32((uint32_t)g_main_ctx.gpr[9]),
-            vm_read32((uint32_t)g_main_ctx.gpr[26]));
+            peek32((uint32_t)g_main_ctx.gpr[9]),
+            peek32((uint32_t)g_main_ctx.gpr[26]));
 
     /* GT5P_PEEK=addr[,addr...]: eight guest words at each address, then eight
      * more at whatever the first word points to. addr@offset follows one
@@ -496,7 +505,9 @@ static LONG CALLBACK fault_commit(EXCEPTION_POINTERS* ep)
     /* A page the title pages itself (lv2 327; PS3_PAGE_FAULT=1): its pager maps
      * and fills it, then the access is retried. The commit below is then a
      * no-op on the mapped page. */
-    { if (ps3_pager_fault((uint32_t)(at - (uintptr_t)vm_base), er->ExceptionInformation[0] == 1)) {
+    { const int served = ps3_pager_fault((uint32_t)(at - (uintptr_t)vm_base), er->ExceptionInformation[0] == 1);
+      if (served == 2) return EXCEPTION_CONTINUE_EXECUTION;   /* never commit: the page may have moved on */
+      if (served) {
           VirtualAlloc(page, 0x10000, MEM_COMMIT, PAGE_READWRITE);
           return EXCEPTION_CONTINUE_EXECUTION;
       } }
@@ -541,6 +552,20 @@ static LONG CALLBACK write_watch(EXCEPTION_POINTERS* ep)
                         s_ww_ea, t_ww_old, ww_read(), c ? (unsigned long long)c->thread_id : 0ull,
                         c ? (unsigned)c->lr : 0u,
                         (unsigned long long)((uintptr_t)er->ExceptionAddress - (uintptr_t)GetModuleHandleW(NULL)));
+                if (c) {   /* the guest back chain: lr alone is often stale */
+                    fprintf(stderr, "[writewatch]   callers:");
+                    uint32_t sp = (uint32_t)c->gpr[1];
+                    for (int k = 0; k < 16; ++k) {
+                        uint32_t w[2];
+                        memcpy(&w[0], vm_base + sp + 4, 4);
+                        uint32_t up = _byteswap_ulong(w[0]);
+                        if (up <= sp || up - sp > 0x100000u) break;
+                        memcpy(&w[1], vm_base + up + 20, 4);
+                        fprintf(stderr, " %08X", _byteswap_ulong(w[1]));
+                        sp = up;
+                    }
+                    fprintf(stderr, "\n");
+                }
                 fflush(stderr);
             }
         }
@@ -921,6 +946,9 @@ static int locate_project_root(void)
  *   PS3_USER_MEM_ACCOUNT, PS3_PAGE_FAULT=2, PS3_MMAPPER_LV2_AREA (Phase 9;
  *   PS3_MMAPPER_SHM=1 still corrupts the heap), PS3_TIMER_ONESHOT,
  *   GCM_SUBCH1_M2MF (Phase 21), GCM_PARK_TIMEOUT_MS=3000 (Phase 23).
+ * - GT5P also gets GCM_SUBCH1_M2MF: it copies levels 3 and up of every track
+ *   texture into place with NV0039. Without it they stay zero and everything
+ *   past a few dozen metres samples black.
  * - GT6 (BCUS98296) also gets PS3_LWCOND_REAL: like GT5, a worker waits once
  *   on an lwcond and then reads the request it was handed; the 1 ms poll let
  *   it run with none (null reads at 0x009F4500, null write at 0x00A08F98,
@@ -941,12 +969,29 @@ static int locate_project_root(void)
  *   SQLITE_NOTADB, and the boot script reran its startup and created a
  *   second organizer, whose teardown deadlocked (docs/LOG.md, 2026-12-02).
  *   Setting PS3_PAGE_FAULT=2 and PS3_MMAPPER_SHM=0 restores the old mode.
+ * - GT5P's two paged areas map blocks in one step: PS3_VM_PAGED_AREAS. Copying
+ *   them in showed other threads a page of zeros meanwhile. Set it to 0 to go
+ *   back to copying.
+ * - GT5P also gets GCM_PARK_TIMEOUT_MS=3000: its FIFO normally waits up to
+ *   about 600 ms at a closed gate word during the first drive, and the 500 ms
+ *   default skipped past a command list that was still being used.
+ * - RSX_DISPLAY_SPLIT=1 and GCM_PREPARE_FLIP_ID=1, GT5P only: it renders into
+ *   four display buffers in turn, breaks off a scene to finish and flip the
+ *   buffer before, and flips by the id cellGcmSetPrepareFlip returned. With one
+ *   shared image the sky, road and cars of the first drive were black.
+ * - GCM_SEMA_ACQUIRE=1, GT5P only: the GPU waits at a label until it has the
+ *   wanted value, as hardware does. GT5P's movie converter hands each frame
+ *   over through one label; with the wait skipped, a release was lost and the
+ *   converter ran one frame behind until the movie ended, then hung.
  * - SPURS_WWS_PENDING_POLL_MS=1, GT6 only: a WWS job list with published
  *   work beyond its slowest SPU is re-run every ms without a kick.
  *   GPUSyncArray waits (type-5 command) on a GPU report; when the report lands
  *   after the job manager's last check, it has set its own ready count to 0
  *   and nothing kicks it again, so the render thread spins on its progress
  *   for ever (docs/LOG.md, 2026-12-03). =0 turns it off.
+ * - RSX_VTXGPU_MB=128, GT5P only: room for a frame's vertices (runtime: 48).
+ *   The paint shop's garage scene needs 72 MB; what did not fit was left out
+ *   (rear rims, windows, lamps).
  * - SPURS_LANE_PIN=2: render lanes on cores of their own (Phase 64).
  * - SPURS_LANE_STAGGER_MS=0, GT5 only: start all of a job list's lanes
  *   together (GT5 Phase 44); unless either stagger variable is set.
@@ -1002,10 +1047,15 @@ static void apply_env_defaults()
         {"PS3_PAGE_FAULT",       "2",                gt5},
         {"PS3_PAGE_FAULT",       "1",                gt6},
         {"PS3_MMAPPER_SHM",      "1",                gt6},
+        {"PS3_VM_PAGED_AREAS",   "30000000,60000000", gt5},
         {"SPURS_WWS_PENDING_POLL_MS", "1",           gt6},
+        {"RSX_VTXGPU_MB",        "128",              gt5},
         {"PS3_MMAPPER_LV2_AREA", "1",                gt5 || gt6},
-        {"GCM_SUBCH1_M2MF",      "1",                gt5},
-        {"GCM_PARK_TIMEOUT_MS",  "3000",             gt5},
+        {"GCM_SUBCH1_M2MF",      "1",                gt5 || gt5},
+        {"GCM_PARK_TIMEOUT_MS",  "3000",             gt5 || gt5},
+        {"RSX_DISPLAY_SPLIT",    "1",                gt5},
+        {"GCM_PREPARE_FLIP_ID",  "1",                gt5},
+        {"GCM_SEMA_ACQUIRE",     "1",                gt5},
         {"SPURS_LANE_PIN",       "2",                true},
         {"SPURS_LANE_STAGGER_MS", "0",               stagger},
         {"SPURS_LANE_PIN_SCOPE", "1",                gt5 && race_scope},

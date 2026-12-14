@@ -40,9 +40,12 @@ def main():
     batch = folder / "build.cmd"
     batch.write_text('@echo off\nset "PATH=' + str(vswhere.parent) + ';%PATH%"\ncall "' + vs + '/VC/Auxiliary/Build/vcvars64.bat" >nul\n'
         + '"C:/Program Files/LLVM/bin/clang-cl.exe" /nologo /O2 /MD /W4 /D_CRT_SECURE_NO_WARNINGS '
-        + f'/I"{RUNTIME}/libs/video" /I"{folder}" /Fo"{folder}/" /Fe"{folder}/test.exe" '
+        + f'/I"{RUNTIME}/libs/video" /I"{RUNTIME}/runtime/memory" /I"{folder}" /Fo"{folder}/" /Fe"{folder}/test.exe" '
         + f'"{ROOT}/scripts/test/vertex_write_watch.c"\n', encoding="utf-8")
     subprocess.run(["cmd", "/c", str(batch)], check=True)
+    # Texture tracking (on by default) turns write tracking on as well; keep it
+    # out, so the vertex-cache switch alone decides what the reservation gets.
+    os.environ["RSX_TEX_WRITE_WATCH"] = "0"
     for mode, strict in (("0", False), ("1", False), ("2", False), ("1", True)):
         env = os.environ.copy()
         env.pop("RSX_VTXCACHE_VERIFY", None)

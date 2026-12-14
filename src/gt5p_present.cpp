@@ -74,6 +74,8 @@ static BOOL CALLBACK apply_project_icon(HWND window, LPARAM)
  * address of its last syscall/HLE call. "Runs its job loop but never loads
  * anything" is exactly the shape a wedged worker produces, and nothing else
  * shows which thread is where. */
+extern "C" volatile int g_gcm_brdbg_stall;
+extern "C" volatile int g_gcm_park_report;
 extern "C" const char* g_hle_inflight[];
 extern "C" uint32_t g_sc_inflight[];
 extern "C" ppu_context* g_sc_context[];
@@ -93,6 +95,15 @@ static void dump_threads(void)
     if (now < next) return;
     next = now + 2000;
     dump_threads_now(getenv("GT5P_THREADS")[0] == '2');
+}
+
+/* Copy guest bytes for a report. A page the title has paged out stays out: a
+ * plain read would raise a page fault and the title's own pager would act on
+ * it (GT5P stopped at the logo when a dump read its staging page). */
+static bool peek_guest(uint32_t ea, void* out, size_t n)
+{
+    SIZE_T got = 0;
+    return ReadProcessMemory(GetCurrentProcess(), (const uint8_t*)vm_base + ea, out, n, &got) && got == n;
 }
 
 static void dump_threads_now(int regs)
@@ -121,9 +132,10 @@ static void dump_threads_now(int regs)
                     (uint32_t)c->gpr[3], (uint32_t)c->gpr[4], (uint32_t)c->gpr[5], r9,
                     (uint32_t)c->gpr[31], (uint32_t)c->lr);
             if (r9 >= 0x10000 && r9 < 0xF0000000u) {
-                const uint8_t* m = (const uint8_t*)vm_base + r9;
+                uint8_t m[16];
                 fprintf(stderr, " [r9]=");
-                for (int k = 0; k < 16; k += 2) fprintf(stderr, " %02X%02X", m[k], m[k + 1]);
+                if (!peek_guest(r9, m, sizeof m)) fprintf(stderr, " (not mapped)");
+                else for (int k = 0; k < 16; k += 2) fprintf(stderr, " %02X%02X", m[k], m[k + 1]);
             }
             fprintf(stderr, "\n");
             if (getenv("GT5P_STALL_STACKS")) {
@@ -131,9 +143,12 @@ static void dump_threads_now(int regs)
                     uint32_t sp = (uint32_t)c->gpr[1];
                     fprintf(stderr, "      callers:");
                     for (int k = 0; k < 12; ++k) {
-                        uint32_t back = (uint32_t)vm_read64(sp);
+                        uint64_t link = 0, ret = 0;
+                        if (!peek_guest(sp, &link, 8)) break;
+                        uint32_t back = (uint32_t)_byteswap_uint64(link);
                         if (back <= sp || back - sp > 0x100000u || back >= 0xF0000000u) break;
-                        fprintf(stderr, " %08X", (uint32_t)vm_read64(back + 16));
+                        if (!peek_guest(back + 16, &ret, 8)) break;
+                        fprintf(stderr, " %08X", (uint32_t)_byteswap_uint64(ret));
                         sp = back;
                     }
                     fprintf(stderr, "\n");
@@ -150,12 +165,14 @@ static void dump_threads_now(int regs)
     if (const char* pk = getenv("GT5P_PEEK")) {
         for (const char* s = pk; s && *s; ) {
             uint32_t ea = (uint32_t)strtoul(s, nullptr, 16);
-            uint32_t base = (ea >= 0x10000) ? _byteswap_ulong(*(const uint32_t*)((const uint8_t*)vm_base + ea)) : 0;
+            uint32_t base = 0;
+            uint8_t row[0xC0];
+            if (ea >= 0x10000 && peek_guest(ea, &base, 4)) base = _byteswap_ulong(base);
             fprintf(stderr, "   peek [%08X] = %08X\n", ea, base);
-            if (base >= 0x10000 && base < 0xF0000000u)
+            if (base >= 0x10000 && base < 0xF0000000u && peek_guest(base, row, sizeof row))
                 for (uint32_t r = 0; r < 0xC0; r += 16) {
                     fprintf(stderr, "     +%02X:", r);
-                    for (uint32_t k = 0; k < 16; k += 2) fprintf(stderr, " %04X", _byteswap_ushort(*(const uint16_t*)((const uint8_t*)vm_base + base + r + k)));
+                    for (uint32_t k = 0; k < 16; k += 2) fprintf(stderr, " %04X", (unsigned)(row[r + k] << 8 | row[r + k + 1]));
                     fprintf(stderr, "\n");
                 }
             s = strchr(s, ','); if (s) s++;
@@ -724,7 +741,11 @@ static void stall_dump_check(unsigned long long presents_total, bool suspended =
     if (!on) return;
     static unsigned long long last_n = 0; static ULONGLONG last_ms = 0; static int dumped = 0;
     const ULONGLONG now = GetTickCount64();
-    if (suspended || presents_total != last_n) { last_n = presents_total; last_ms = now; dumped = 0; return; }
+    /* GCM_PARK_REPORT_MS: the FIFO walker reported a long park. The present
+     * thread may still be re-showing the last frame, so do not ask it. */
+    static int seen_park = 0; const bool park = g_gcm_park_report != seen_park;
+    if (park) seen_park = g_gcm_park_report;
+    else if (suspended || presents_total != last_n) { last_n = presents_total; last_ms = now; dumped = 0; return; }
     /* GT5P_STALL_MS lowers the first snapshot threshold for short recoverable
      * stalls in diagnostic runs. Normal play keeps the 3/8-second thresholds. */
     static unsigned threshold = 0;
@@ -741,8 +762,8 @@ static void stall_dump_check(unsigned long long presents_total, bool suspended =
     if (!ndumps) { const char* e = getenv("GT5P_STALL_DUMPS"); ndumps = e && atoi(e) > 0 ? (unsigned)atoi(e) : 2u;
                    const char* f = getenv("GT5P_STALL_SECOND_MS"); second = f && atoi(f) > 0 ? (unsigned)atoi(f) : 8000u; }
     static ULONGLONG last_dump = 0;
-    if ((unsigned)dumped >= ndumps || presents_total < 200 || now - last_ms < threshold) return;
-    if (dumped && now - last_dump < second) return;
+    if (!park && ((unsigned)dumped >= ndumps || presents_total < 200 || now - last_ms < threshold)) return;
+    if (!park && dumped && now - last_dump < second) return;
     last_dump = now;
     dumped++;
     /* GT5P_STALL_LOG (on; =0 off): a game started by hand has its stderr on
@@ -768,6 +789,7 @@ static void stall_dump_check(unsigned long long presents_total, bool suspended =
     }
     fprintf(stderr, "[stall] no present for %llu ms after %llu presents\n",
             (unsigned long long)(now - last_ms), presents_total);
+    g_gcm_brdbg_stall = 1;   /* GCM_BRDBG_ONSTALL: start the branch trace now */
     dump_threads_now(1);
     /* Each SPURS pool lane's host call stack (offsets from the executable
      * base, or module!offset), so a lane that holds still between snapshots

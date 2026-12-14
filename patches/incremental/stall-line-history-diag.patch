@@ -1,0 +1,260 @@
+diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
+index f8c43a6b..257f351d 100644
+--- a/libs/spurs/cellSpurs.c
++++ b/libs/spurs/cellSpurs.c
+@@ -2857,11 +2857,21 @@ void cellSpurs_debug_dump_to(FILE* out)
+                 const u32 list = vm_read32(hd + 0x30 + 4 * qn);
+                 const u32 head = vm_read16(hd + 0x40 + 16 * qn);
+                 if (head > 0x1000 || !wws_addr_ok(list, 8 * (head + 8))) continue;
+-                const u32 from = head >= 2 ? head - 2 : 0;
++                /* SPURS_STALL_JOBS_ALL=1 (diagnostic): every job from 0, and
++                 * for each wait (type 2/5) the halfword it waits on now. */
++                static int all = -1; if (all < 0) all = getenv("SPURS_STALL_JOBS_ALL") ? 1 : 0;
++                const u32 from = all ? 0 : head >= 2 ? head - 2 : 0;
+                 fprintf(out, "[stall]     queue %u @%08X head %u, jobs %u..%u:", qn, list, head, from, head + 5);
+                 for (u32 j = from; j < head + 6; j++)
+                     fprintf(out, " %08X%08X", vm_read32(list + 8 * j), vm_read32(list + 8 * j + 4));
+                 fprintf(out, "%c", 10);
++                for (u32 j = from; all && j < head; j++) {
++                    const u32 hi = vm_read32(list + 8 * j), lo = vm_read32(list + 8 * j + 4);
++                    if ((hi == 5 || hi == 2) && wws_addr_ok(lo & ~1u, 2))
++                    { fprintf(out, "[stall]       job %u: type %u wait at %08X = %04X%c", j, hi, lo, vm_read16(lo & ~1u), 10);
++                      extern void spu_line_hist_dump(FILE*, uint32_t);
++                      if (vm_read16(lo & ~1u)) spu_line_hist_dump(out, lo & ~1u); }
++                }
+             }
+     }
+     /* SPURS_KEVLOG=<wid>: that workload's recent events, oldest first. */
+diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
+index 841eba97..8329a6fe 100644
+--- a/libs/video/cellGcmSys.c
++++ b/libs/video/cellGcmSys.c
+@@ -1637,14 +1637,48 @@ static u32 gcm_spu_block_for_put(u32 put)
+  * into that range of guest addresses (a buffer some SPU job writes, say), and
+  * every time it finds itself parked on a jump to itself there. */
+ static u32 gcm_io2ea(u32 io);
++volatile int g_gcm_brdbg_stall;   /* set by the host present-stall detector */
+ volatile int g_gcm_brdbg_arm;      /* set by the SPURS kernel when a multi-SPU workload first runs */
++/* GCM_PARK_REPORT_MS=<ms> (diagnostic, off): when a park is held this long,
++ * print the words around it, the last 64 branches walked, the SPU writes to
++ * its line (with SPU_LINE_HIST=1), and ask the host for a stall dump. */
++volatile int g_gcm_park_report;      /* bumped per report; the stall detector follows it */
++static struct { char what; u32 from, to; ULONGLONG ms; } s_br_ring[64];
++static unsigned s_br_n;
++static int gcm_park_report_ms(void)
++{
++    static int v = -1;
++    if (v < 0) { const char* e = getenv("GCM_PARK_REPORT_MS"); v = e ? atoi(e) : 0; if (v < 0) v = 0; }
++    return v;
++}
++static void gcm_park_report(u32 io, u32 put, ULONGLONG held)
++{
++    extern void spu_line_hist_dump(FILE*, uint32_t);
++    fprintf(stderr, "[park-report] io %08X (ea %08X) held %llu ms, put %08X\n", io, gcm_io2ea(io), (unsigned long long)held, put);
++    for (int k = -24; k <= 16; k++) { const u32 e = gcm_io2ea(io + (u32)(k * 4));
++        if (e) fprintf(stderr, "[park-report]   %+3d io %08X = %08X%s\n", k, io + (u32)(k * 4), vm_read32(e), k ? "" : "  <-- park"); }
++    const ULONGLONG now = GetTickCount64();
++    for (unsigned k = s_br_n > 64 ? s_br_n - 64 : 0; k < s_br_n; k++)
++        fprintf(stderr, "[park-report]   branch %c %08X -> %08X  -%llums\n", s_br_ring[k & 63].what,
++                s_br_ring[k & 63].from, s_br_ring[k & 63].to, (unsigned long long)(now - s_br_ring[k & 63].ms));
++    spu_line_hist_dump(stderr, gcm_io2ea(io));
++    fflush(stderr);
++    g_gcm_park_report++;
++}
++
+ static void gcm_brdbg(const char* what, u32 from_io, u32 to_io)
+ {
++    if (gcm_park_report_ms() && what[0] != 'P') {
++        s_br_ring[s_br_n & 63].what = what[0]; s_br_ring[s_br_n & 63].from = from_io;
++        s_br_ring[s_br_n & 63].to = to_io; s_br_ring[s_br_n & 63].ms = GetTickCount64(); s_br_n++;
++    }
+     static u32 lo = 1, hi = 0;
+     if (lo == 1) { const char* e = getenv("GCM_BRDBG"); lo = 0;
+         if (e) { char* end; lo = (u32)strtoul(e, &end, 16); hi = (*end == ',') ? (u32)strtoul(end + 1, 0, 16) : lo + 0x100000u; } }
+     if (!hi) return;
+     if (getenv("GCM_BRDBG_ARMED") && !g_gcm_brdbg_arm) return;   /* only once something arms it */
++    /* GCM_BRDBG_ONSTALL=1: only once the present-stall detector has fired. */
++    { extern volatile int g_gcm_brdbg_stall; if (getenv("GCM_BRDBG_ONSTALL") && !g_gcm_brdbg_stall) return; }
+     if (what[0] == 'C' && getenv("GCM_BRDBG_NOCALL")) return;
+     u32 fe = gcm_io2ea(from_io), te = gcm_io2ea(to_io);
+     if (!((fe >= lo && fe < hi) || (te >= lo && te < hi))) return;
+@@ -2300,10 +2334,16 @@ static void gcm_rsx_process_fifo_unlocked(void)
+                         seen_methods = s_walk_methods;
+                         if (since_io != s_fifo_getoff || nowp - seen_ms > 100 || moved) { since_io = s_fifo_getoff; since_ms = nowp; }
+                         seen_ms = nowp;
++                        { static ULONGLONG reported = 0;   /* since_ms of the park already reported */
++                          const int rep = gcm_park_report_ms();
++                          if (rep && reported != since_ms && nowp - since_ms >= (ULONGLONG)rep) {
++                              reported = since_ms; gcm_park_report(s_fifo_getoff, put, nowp - since_ms); } }
+                         if (tmo > 0 && nowp - since_ms >= (ULONGLONG)tmo) {
+                             static unsigned nto = 0;
+                             if ((nto < 16 && ++nto)) fprintf(stderr, "[cellGcmSys] park at io %08X unpatched for %llu ms: following put %08X%c",
+                                                     s_fifo_getoff, (unsigned long long)(nowp - since_ms), put, 10);
++                            { extern void spu_line_hist_dump(FILE*, uint32_t);
++                              spu_line_hist_dump(stderr, gcm_io2ea(s_fifo_getoff)); }
+                             since_io = 0xFFFFFFFFu;
+                             gcm_fifo_resync_why("jump-park-timeout", &s_fifo_getoff, put);
+                         } else {
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index c67ce561..553bd4a8 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -3343,6 +3343,18 @@ static void rsx_capture_frame(u32 fi, u32 ndraws, u32 capidx)
+                                 (r->tex[u].fmt & 0x40) ? ",NR" : "",
+                                 r->tex[u].w, r->tex[u].h, r->tex[u].depth, r->tex[u].ctrl1 & 0xFFFF,
+                                 r->tex_control0[u], r->tex_filter[u], r->tex_address[u], r->tex[u].local ? "LOCAL" : "MAIN");
++                /* RSX_CAP_TEXNZ=1 (diagnostic): how many of 4096 bytes sampled
++                 * across each bound texture's first level are non-zero. */
++                { static int nz = -1; if (nz < 0) nz = getenv("RSX_CAP_TEXNZ") ? 1 : 0;
++                  extern uint8_t* vm_base;
++                  for (int u = 0; nz && vm_base && u < RSX_TEX_UNITS; u++) {
++                      if (!r->tex[u].set || !r->tex[u].off) continue;
++                      const u32 o = r->tex[u].off;
++                      u32 span = r->tex[u].w * r->tex[u].h; if (span < 4096) span = 4096; if (span > (64u << 20)) span = 64u << 20;
++                      u32 cnt = 0; const u32 step = span / 4096u ? span / 4096u : 1;
++                      for (u32 i = 0; i < 4096u; i++) if (vm_base[(size_t)o + (size_t)i * step]) cnt++;
++                      fprintf(mf, "      t%d nz=%u/4096\n", u, cnt);
++                  } }
+                 /* RSX_CAP_SMALLTEX=1: also each small 2D texture this frame binds,
+                  * as the raw guest bytes (tex_<offset>_<w>x<h>_<fmt>.bin), once. */
+                 { static int st = -1; if (st < 0) st = getenv("RSX_CAP_SMALLTEX") ? 1 : 0;
+@@ -9986,6 +9998,27 @@ static ID3D12PipelineState* vp_get_fp_pso(int vs_idx, u32 fp_addr, u32 blend, in
+               }
+           }
+       } }
++    /* RSX_FP_TINT=<hex>,<hex>,... (diagnostic, up to 8): each listed program
++     * outputs a solid colour (red, green, blue, yellow, magenta, cyan, white,
++     * orange in list order), to see on screen which program draws what. Use
++     * an empty RSX_SHADER_CACHE, as for RSX_FP_OUT. */
++    { static int on = -1; static u32 want[8]; static int nw;
++      static const char* col[8] = { "float4(1,0,0,1)", "float4(0,1,0,1)", "float4(0,0,1,1)", "float4(1,1,0,1)",
++                                    "float4(1,0,1,1)", "float4(0,1,1,1)", "float4(1,1,1,1)", "float4(1,0.5,0,1)" };
++      if (on < 0) { const char* e = getenv("RSX_FP_TINT"); on = e ? 1 : 0;
++                    while (e && *e && nw < 8) { want[nw++] = (u32)strtoul(e, NULL, 16); e = strchr(e, ','); if (e) e++; } }
++      for (int k = 0; on && k < nw; k++) if (fp_addr == want[k]) {
++          char* p = strstr(hlsl, "float4 _o = ");
++          char* q = p ? strchr(p, ';') : NULL;
++          if (q && strlen(hlsl) + 64 < sizeof hlsl) {
++              static char tail[131072]; size_t tl = strlen(q + 1);
++              if (tl < sizeof tail) {
++                  memcpy(tail, q + 1, tl + 1);
++                  snprintf(p, sizeof hlsl - (size_t)(p - hlsl), "float4 _o = %s;%s", col[k], tail);
++                  fprintf(stderr, "[FP_TINT] fp=0x%08X -> %s%c", fp_addr, col[k], 10);
++              }
++          }
++      } }
+     /* [dlss] 1080p anamorphic boundary copy: 2-tap floor() resolve -> 1-tap. */
+     if (cmask & DLSS_CMASK_UPRES) {
+         const int fits = dlss_apply_resolve_hlsl(hlsl, sizeof hlsl);
+@@ -19492,6 +19525,11 @@ static void render_frame_body_inner(void)
+                       int ok = kind == 1 && px == 0 && py == 0 && !(dr->tex[_u].fmt & 0x40u) &&
+                                (float)dr->tex[_u].w == mw && (float)dr->tex[_u].h == mh &&
+                                dr->tex[_u].mips <= 1 && !s_d3d.off_rt[rt].ms;
++                      /* RT_UNIT4_ANY=1 (diagnostic): keep the target even when
++                       * the texture is only part of it. Units 4-15 have no
++                       * scale/offset constants, so the sample is misplaced. */
++                      { static int any = -1; if (any < 0) any = getenv("RT_UNIT4_ANY") ? 1 : 0;
++                        if (any && kind == 1 && !s_d3d.off_rt[rt].ms) ok = 1; }
+                       if (ok) {
+                           int wr = dr->rt_off ? off_rt_find(dr->rt_off) : -1;
+                           if (wr == rt) ok = 0;
+diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
+index 01da9649..721134ad 100644
+--- a/runtime/spu/spu_channels.c
++++ b/runtime/spu/spu_channels.c
+@@ -164,6 +164,66 @@ static uint64_t spu_host_ns(void)
+  * released. cellSpurs sets it so a PPU blocked in cellSpursEventFlagWait wakes
+  * when a task sets the flag, instead of on its next 2 ms poll. */
+ void (*g_spu_line_commit_hook)(uint32_t line) = 0;
++/* SPU_LINE_HIST=1 (diagnostic): the last 16 SPU writes to each 128-byte line
++ * (hashed into 8192 buckets), each with the line as it stood right after the
++ * write. A counter that should have reached zero and sits at one means one
++ * decrement was lost; this shows every write the line took, which SPU made
++ * it, from where, and whether a plain PUT replaced an atomic's result.
++ * kind: 1 PUTLLC commit, 2 PUTLLUC, 3 DMA PUT. */
++#define LH_BUCKETS 8192u
++#define LH_SLOTS   16u
++typedef struct { uint32_t seq, ea, size, lr; uint32_t spu; int kind; unsigned long long ms; uint8_t line[128]; } lh_ent;
++static lh_ent* s_lh;
++static volatile long s_lh_seq;
++static volatile long s_lh_idx[LH_BUCKETS];
++int g_spu_line_hist = -1;
++static unsigned lh_hash(uint32_t line) { line >>= 7; return (line ^ (line >> 13) ^ (line * 2654435761u >> 19)) & (LH_BUCKETS - 1); }
++void spu_line_hist_rec(int kind, uint32_t ea, uint32_t size, uint32_t lr, uint32_t spu)
++{
++    if (g_spu_line_hist < 0) g_spu_line_hist = getenv("SPU_LINE_HIST") ? 1 : 0;
++    if (!g_spu_line_hist) return;
++    if (!s_lh) { lh_ent* p = (lh_ent*)calloc(LH_BUCKETS * LH_SLOTS, sizeof(lh_ent));
++        if (InterlockedCompareExchangePointer((void* volatile*)&s_lh, p, 0)) free(p); }
++    extern uint8_t* vm_base;
++    uint32_t a0 = ea & ~127u, a1 = (ea + (size ? size : 1) - 1u) & ~127u;
++    if (a1 - a0 > 128u * 128u) a1 = a0 + 128u * 128u;   /* one MFC transfer is at most 16 KB */
++    const long seq = InterlockedIncrement(&s_lh_seq);
++    for (uint32_t a = a0; ; a += 128u) {
++        const unsigned b = lh_hash(a);
++        const unsigned k = (unsigned)InterlockedIncrement(&s_lh_idx[b]) % LH_SLOTS;
++        lh_ent* e = &s_lh[b * LH_SLOTS + k];
++        e->seq = (uint32_t)seq; e->ea = ea; e->size = size; e->lr = lr; e->spu = spu; e->kind = kind; e->ms = GetTickCount64();
++        memcpy(e->line, vm_base + a, 128);
++        if (a == a1) break;
++    }
++}
++/* Print the recorded writes to ea's line, oldest first, with the halfword
++ * at ea and the 16 bytes around it as each write left them. */
++void spu_line_hist_dump(FILE* out, uint32_t ea)
++{
++    if (!s_lh) return;
++    const uint32_t line = ea & ~127u; const unsigned b = lh_hash(line);
++    lh_ent* v[LH_SLOTS]; unsigned n = 0;
++    for (unsigned k = 0; k < LH_SLOTS; k++) {
++        lh_ent* e = &s_lh[b * LH_SLOTS + k];
++        if (!e->seq) continue;
++        uint32_t a0 = e->ea & ~127u, a1 = (e->ea + (e->size ? e->size : 1) - 1u) & ~127u;
++        if (line < a0 || line > a1) continue;
++        v[n++] = e;
++    }
++    for (unsigned i = 1; i < n; i++) for (unsigned j = i; j && v[j-1]->seq > v[j]->seq; j--) { lh_ent* t = v[j]; v[j] = v[j-1]; v[j-1] = t; }
++    const unsigned o = ea & 127u, r = o & ~15u;
++    fprintf(out, "[linehist] %08X: %u writes recorded (now seq %ld)\n", ea, n, s_lh_seq);
++    for (unsigned i = 0; i < n; i++) {
++        const lh_ent* e = v[i];
++        fprintf(out, "[linehist]   seq %u -%llums %s spu%u lr=%05X ea=%08X size=%u -> %02X%02X |", e->seq, (unsigned long long)(GetTickCount64() - e->ms),
++                e->kind == 1 ? "PUTLLC " : e->kind == 2 ? "PUTLLUC" : "PUT    ", e->spu, e->lr, e->ea, e->size,
++                e->line[o & ~1u], e->line[(o & ~1u) + 1]);
++        for (unsigned k = 0; k < 16; k++) fprintf(out, "%s%02X", (k & 3) ? "" : " ", e->line[r + k]);
++        fprintf(out, "\n");
++    }
++}
++
+ /* SPU_LS_WATCH=0x1BE80[,0x927D80...]: watch up to 4 16-byte LS lines (reads
+  * and writes) in every SPU image. See spu_ls_watch_hit2 for the fast path. */
+ #define SPU_WATCH_MAX 4
+@@ -873,6 +933,7 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+                                 n, ctx->image_id, (void*)ctx, ea,
+                                 w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]); } } }
+             spu_coh_notify_write(ea);
++            spu_line_hist_rec(1, ea, 128, ctx->gpr[0]._u32[0] & SPU_LS_MASK, ctx->spu_id);
+             ctx->atomic_stat = 0;                      /* PUTLLC_SUCCESS */
+         } else {
+             ctx->atomic_stat = 1;                      /* PUTLLC_FAILURE -> retry */
+@@ -941,6 +1002,7 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+          * reservation here would commit a PUTLLC against a snapshot this store
+          * has already overwritten. */
+         spu_coh_notify_write(ea);
++        spu_line_hist_rec(2, ea, 128, ctx->gpr[0]._u32[0] & SPU_LS_MASK, ctx->spu_id);
+         ctx->resv_valid = 0; ctx->atomic_stat = 2;   /* PUTLLUC complete */
+         spu_lockline_unlock();
+         if (g_spu_line_commit_hook) g_spu_line_commit_hook(ea & ~127u);
+diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
+index feae5cbe..de8ad1db 100644
+--- a/runtime/spu/spu_dma.h
++++ b/runtime/spu/spu_dma.h
+@@ -847,6 +847,8 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+                 }
+             }
+         }
++        { extern int g_spu_line_hist; extern void spu_line_hist_rec(int, uint32_t, uint32_t, uint32_t, uint32_t);
++          if (g_spu_line_hist) spu_line_hist_rec(3, (uint32_t)ea, size, spu->gpr[0]._u32[0] & SPU_LS_MASK, spu->spu_id); }
+         /* Tell whoever is listening where this PUT landed.
+          *
+          * A title whose SPUs build the RSX command stream never tells libgcm

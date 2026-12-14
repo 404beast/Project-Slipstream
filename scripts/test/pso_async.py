@@ -2,9 +2,11 @@
 from pathlib import Path
 import subprocess
 import os
+import tempfile
 root=Path(__file__).resolve().parents[2]
 runtime=Path(os.environ.get('PS3RECOMP_DIR',root.parent/'ps3recomp-tourline5'))
-work=root/'scratch/pso-async-test';work.mkdir(exist_ok=True)
+# A fresh folder each time: the test reads back the index files it writes.
+work=Path(tempfile.mkdtemp(prefix='pso-async-',dir=root/'scratch'))
 s=(runtime/'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
 block=s[s.index('/* PSO_ASYNC_BEGIN'):s.index('/* PSO_ASYNC_END */')]
 (work/'queue.inc').write_text(block,encoding='utf-8')

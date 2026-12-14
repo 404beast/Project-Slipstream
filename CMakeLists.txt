@@ -267,6 +267,43 @@ if(GT5P_ENABLE_SPU)
             set_property(SOURCE "${spu_source}" APPEND PROPERTY COMPILE_DEFINITIONS SPU_SHUFB_OR)
         endif()
     endforeach()
+    # Images whose maths relies on the SPU's own float range: exponent 255 is an
+    # ordinary large number there (1/0 is one, and 0 times it is 0), where the
+    # host reads NaN/Inf. Costs a lane check per float op, so only where needed.
+    string(JSON ext_images ERROR_VARIABLE ext_images_err GET "${GT5P_T}" spu_extended_range_images)
+    if(NOT ext_images_err AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+        string(JSON ext_count LENGTH "${ext_images}")
+        math(EXPR ext_last "${ext_count} - 1")
+        foreach(i RANGE ${ext_last})
+            string(JSON image GET "${ext_images}" ${i})
+            set(ext_source "${GT5P_SPU_GENERATED_DIR}/${image}/spu_recomp.c")
+            if(NOT EXISTS "${ext_source}")
+                message(FATAL_ERROR "spu_extended_range_images: ${image} is not a lifted image")
+            endif()
+            set_property(SOURCE "${ext_source}" APPEND PROPERTY COMPILE_OPTIONS
+                "/FI${CMAKE_SOURCE_DIR}/src/gt5p_spu_audio_math.h")
+            set_property(SOURCE "${ext_source}" APPEND PROPERTY COMPILE_DEFINITIONS
+                GT5P_AUDIO_EXTENDED_ZERO=1 GT5P_AUDIO_EXTENDED_RANGE_BUILD=1)
+        endforeach()
+    endif()
+    # spu_extended_zero_images: the cheap half only, 0 x extended = 0. For audio
+    # images that receive such products but do not make extended values.
+    string(JSON zero_images ERROR_VARIABLE zero_images_err GET "${GT5P_T}" spu_extended_zero_images)
+    if(NOT zero_images_err AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+        string(JSON zero_count LENGTH "${zero_images}")
+        math(EXPR zero_last "${zero_count} - 1")
+        foreach(i RANGE ${zero_last})
+            string(JSON image GET "${zero_images}" ${i})
+            set(zero_source "${GT5P_SPU_GENERATED_DIR}/${image}/spu_recomp.c")
+            if(NOT EXISTS "${zero_source}")
+                message(FATAL_ERROR "spu_extended_zero_images: ${image} is not a lifted image")
+            endif()
+            set_property(SOURCE "${zero_source}" APPEND PROPERTY COMPILE_OPTIONS
+                "/FI${CMAKE_SOURCE_DIR}/src/gt5p_spu_audio_math.h")
+            set_property(SOURCE "${zero_source}" APPEND PROPERTY COMPILE_DEFINITIONS
+                GT5P_AUDIO_EXTENDED_ZERO=1 GT5P_AUDIO_EXTENDED_RANGE_BUILD=0)
+        endforeach()
+    endif()
 endif()
 
 

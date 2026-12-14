@@ -119,6 +119,8 @@ Order matters; each step's input is the previous step's output.
 11. `spin_patch.py`, `ui_mask_patch.py`, `script_error_patch.py`,
     `guest_eh_patch.py`, `spu_native_patch.py`, `spu_regpromo.py`,
     `spu_region.py` (in that order).
+    For GT5P, `spu_native_patch.py` writes the sound fix's rounding scopes: skip
+    it after an SPU lift and the sound is wrong.
 12. `ps3recomp/tools/gen_hle_nids.py --all --out src/gen/ppu_hle_nids.cpp`
 13. `scripts\build.cmd -DGT5P_TARGET=BCUS98114-v104`
 

@@ -1,6 +1,7 @@
 /* Synthetic Windows tests of the real tracker and extracted backend cache path.
  * No GPU, game data, or other processes are used. */
 #include <windows.h>
+#include "vm_paged.h"   /* vm_init's reservation uses it */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

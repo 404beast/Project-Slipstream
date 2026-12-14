@@ -39,6 +39,10 @@ static SRWLOCK s_pso_warm_lock=SRWLOCK_INIT;
 static u32 s_pso_warm_n;
 static ID3D12PipelineState* warm;
 static int shc_async_on(void){return 1;}
+/* Defined outside the extracted block: a wake-up for draws waiting on a pipeline,
+ * and the start-up cap (no slots held back here). */
+static inline void pso_wait_notify(void){}
+static u32 pso_startup_max(void){return PSO_WARM_MAX;}
 static void ps3_name_thread(const wchar_t* s){(void)s;}
 /* Renderer helpers the queue block calls (background priority, CPU set, frame-wait priority). */
 static int rsx_bg_build_prio(void){return THREAD_PRIORITY_BELOW_NORMAL;}

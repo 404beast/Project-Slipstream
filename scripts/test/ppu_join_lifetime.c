@@ -12,6 +12,7 @@ static CRITICAL_SECTION s_table_lock;
 static int s_table_lock_init;
 ppu_thread_info g_ppu_threads[PPU_THREAD_MAX];
 ppu_thread_entry_fn g_ppu_thread_entry_trampoline;
+void (*g_ppu_tls_free_fn)(uint32_t tp);
 static HANDLE gate_enter, gate_release, join_enter;
 static volatile LONG hold_exit;
 static unsigned char guest_memory[32];

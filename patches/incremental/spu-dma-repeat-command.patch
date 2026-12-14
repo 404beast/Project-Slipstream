@@ -1,0 +1,57 @@
+diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
+index 5b5bd7f8..feae5cbe 100644
+--- a/runtime/spu/spu_dma.h
++++ b/runtime/spu/spu_dma.h
+@@ -1391,7 +1391,12 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+      * pages on demand the counter never advanced and a spinning job simply hung
+      * the chain walker instead. Count repeats whether or not the transfer
+      * succeeds, and halt at a known pc rather than hanging silently. */
+-    { static _Thread_local uint32_t s_last_ea, s_last_lsa, s_rep;   /* per host thread: other SPUs transfer in between */
++    /* The command and size are part of "the same transfer". A job that polls a
++     * label until the RSX sets it and then clears it from the same buffer
++     * PUTs to the address it was reading: counted as one more repeat, that
++     * PUT had no polling grace, and a job that had waited 256 reads was
++     * halted at the moment its wait ended (Gran Turismo 6, first drive). */
++    { static _Thread_local uint32_t s_last_ea, s_last_lsa, s_last_cmd, s_last_size, s_rep;   /* per host thread: other SPUs transfer in between */
+       static uint32_t s_limit = 0;
+       if (!s_limit) { const char* e = getenv("SPU_DMA_REPEAT_LIMIT");
+                       s_limit = e ? (uint32_t)strtoul(e, 0, 0) : 256u; }
+@@ -1412,7 +1417,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+        * boot load stopped (GT5 Phase 23). */
+       static int s_line = -1;
+       if (s_line < 0) { const char* e = getenv("SPU_DMA_REPEAT_LINE"); s_line = !(e && *e == '0'); }
+-      if ((uint32_t)ea == s_last_ea && lsa == s_last_lsa) {
++      if ((uint32_t)ea == s_last_ea && lsa == s_last_lsa && cmd == s_last_cmd && size == s_last_size) {
+           if (s_rep == 0) s_rep_t0 = ((uint64_t)time(NULL) * 1000u);
+           if (++s_rep >= s_limit && mfc_is_get(cmd) && size <= (s_line ? 128u : 16u) && (uint32_t)ea != 0 &&
+               ((uint64_t)time(NULL) * 1000u) - s_rep_t0 < s_rep_ms) {
+@@ -1421,9 +1426,9 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+               s_rep = 0;   /* re-arm: the chain may run this job again */
+               extern void spu_halt(spu_context*);
+               fprintf(stderr, "[spu-dma] img=%d pc=0x%05X: %u identical "
+-                      "transfers to ea=0x%08X -- halting the SPU\n",
++                      "transfers (cmd=0x%02X size=0x%X) to ea=0x%08X -- halting the SPU\n",
+                       spu->image_id, (uint32_t)spu->pc & SPU_LS_MASK, s_limit,
+-                      (uint32_t)ea);
++                      cmd, size, (uint32_t)ea);
+               { const char* hd = getenv("SPU_DMA_HALT_DUMP");
+                 if (hd) {
+                     unsigned reg = (unsigned)strtoul(hd, 0, 0) & 127u;
+@@ -1456,7 +1461,16 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+               fflush(stderr);
+               spu_halt(spu);
+           }
+-      } else { s_last_ea = (uint32_t)ea; s_last_lsa = lsa; s_rep = 0; } }
++      } else {
++          /* SPU_DMA_REPEAT_TRACE=1: a long wait that ended in a different
++           * command on the same word (the case above), with its length. */
++          static int s_trace = -1;
++          if (s_trace < 0) { const char* e = getenv("SPU_DMA_REPEAT_TRACE"); s_trace = e && *e == '1'; }
++          if (s_trace && s_rep + 1u >= s_limit && (uint32_t)ea == s_last_ea && lsa == s_last_lsa)
++              fprintf(stderr, "[spu-dma] img=%d pc=0x%05X: wait on ea=0x%08X ended after %u repeats "
++                      "(cmd 0x%02X then 0x%02X)\n", spu->image_id, (uint32_t)spu->pc & SPU_LS_MASK,
++                      (uint32_t)ea, s_rep, s_last_cmd, cmd);
++          s_last_ea = (uint32_t)ea; s_last_lsa = lsa; s_last_cmd = cmd; s_last_size = size; s_rep = 0; } }
+ 
+     /* Mark tag as in-progress */
+     mfc->tag_completed &= ~(1u << tag);

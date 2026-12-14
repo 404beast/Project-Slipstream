@@ -39,7 +39,10 @@ static struct {
     unsigned long long frame_count;
     u32 vb_offset, vp_vb_offset, width, height;
     int initialized;
+    struct { u32 w, h, gw, gh; } off_rt[1];
 } s_d3d;
+static u32 rt_gw(int i) { return s_d3d.off_rt[i].gw; }
+static u32 rt_gh(int i) { return s_d3d.off_rt[i].gh; }
 static u32 s_mask_zeta_off, s_clear_presents, s_dbg_clears_since_present;
 static unsigned s_clear_present_flip, flips = 1;
 static int presents, resets;
@@ -64,9 +67,9 @@ static void render_frame(void) { presents++; }
 static void ix_frame_reset(void) { resets++; }
 '''
 harness += recording
-harness += '\nstatic int replay_rect(D3D12DrawRecord* dr, D3D12_RECT* out) {\nint cur_rt=-1;\nfor(int once=1;once;once=0) {\n'
+harness += '\nstatic int replay_rect_on(D3D12DrawRecord* dr, D3D12_RECT* out, int cur_rt) {\nfor(int once=1;once;once=0) {\n'
 harness += rectangle
-harness += '\n*out=cr; return nr;\n}\nreturn -1;\n}\n'
+harness += '\n*out=cr; return nr;\n}\nreturn -1;\n}\nstatic int replay_rect(D3D12DrawRecord* dr, D3D12_RECT* out) { return replay_rect_on(dr, out, -1); }\n'
 harness += r'''
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x); return 1; } } while(0)
 static void seed(void) {
@@ -96,6 +99,9 @@ int main(void) {
     } else CHECK(presents==1 && resets==1 && frame.draw_count==0);
     seed(); target=0x2880000; d3d12_clear(NULL,0xf1,0,1,0);
     CHECK(presents==0 && frame.draw_count==8 && frame.draws[7].rt_off==target);
+    /* An off-screen clear keeps its scissor (RSX_CLEAR_SCISSOR=0: whole target). */
+    { const char* m=getenv("RSX_CLEAR_SCISSOR"); const int keep=!(m && m[0]=='0');
+      CHECK(frame.draws[7].sc_w==(keep?506u:0u) && frame.draws[7].sc_x==(keep?385u:0u)); }
     seed(); d3d12_clear(NULL,1,0,0.5f,0);
     CHECK(presents==0 && frame.draw_count==7 && frame.draws[6].clear_z_flags==1);
     seed(); d3d12_clear(NULL,0,0,1,0);
@@ -114,6 +120,14 @@ int main(void) {
     CHECK(replay_rect(&dr,&r)==1 && r.right==3840 && r.bottom==2160);
     dr.sc_x=1300; CHECK(replay_rect(&dr,&r)==-1);
     memset(&dr,0,sizeof dr); CHECK(replay_rect(&dr,&r)==0);
+    s_d3d.off_rt[0].w=s_d3d.off_rt[0].gw=1280; s_d3d.off_rt[0].h=s_d3d.off_rt[0].gh=2048;
+    CHECK(replay_rect_on(&dr,&r,0)==0);
+    dr.sc_w=391; dr.sc_h=333;   /* GT5P's blurred menu panel */
+    CHECK(replay_rect_on(&dr,&r,0)==1 && r.left==0 && r.top==0 && r.right==391 && r.bottom==333);
+    s_d3d.off_rt[0].w=2560;
+    CHECK(replay_rect_on(&dr,&r,0)==1 && r.right==782 && r.bottom==333);
+    dr.sc_w=4095; dr.sc_h=4095; CHECK(replay_rect_on(&dr,&r,0)==0);
+    dr.sc_w=1280; dr.sc_h=2048; CHECK(replay_rect_on(&dr,&r,0)==0);
     puts(fixed ? "PASS scissored clears: ordered colour/depth, no mid-frame present, scaled/clipped rectangles" :
                  "PASS rollback reproduces mid-frame presentation; rectangle replay checks pass");
     return 0;
@@ -127,9 +141,10 @@ batch.write_text('@echo off\nset "PATH=C:\\Program Files (x86)\\Microsoft Visual
     '"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /O2 /MD /std:c17 /D_CRT_SECURE_NO_WARNINGS '
     f'/I"{runtime}/include" /I"{runtime}/libs/video" /Fo"{folder}/test.obj" /Fe"{folder}/test.exe" "{folder}/test.c"\n')
 subprocess.run(['cmd','/c',str(batch)],check=True)
-for mode in [None, '0']:
+for mode, keep in [(None, None), ('0', None), (None, '0')]:
     env=os.environ.copy()
-    for key in ['RSX_SCISSORED_CLEAR','RSX_ACCUM_FRAME','CLEARDBG','RSX_CLEAR_TRACE','RSX_CLEAR_PRESENT_STICKY','CLEAR_RGB']:
+    for key in ['RSX_SCISSORED_CLEAR','RSX_ACCUM_FRAME','CLEARDBG','RSX_CLEAR_TRACE','RSX_CLEAR_PRESENT_STICKY','CLEAR_RGB','RSX_CLEAR_SCISSOR']:
         env.pop(key,None)
     if mode is not None: env['RSX_SCISSORED_CLEAR']=mode
+    if keep is not None: env['RSX_CLEAR_SCISSOR']=keep
     subprocess.run([str(folder/'test.exe')],env=env,check=True)

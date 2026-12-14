@@ -2,6 +2,922 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-14 - Checks: track sweep
+
+- One fresh start per track, arcade race, rental car, three pictures each:
+  19 tracks (eight world circuits, eight original, three city; day, dusk and night).
+  All loaded, no picture fault found, 66 to 97 FPS.
+- **A pause of 5 to 9 s on the loading screen, once per track, on 4 of the 19.** Not a hang:
+  the game bakes textures in one frame, and draws of such a one-time surface wait
+  for their shaders (`RSX_PSO_WAIT_ONESHOT`, 2.2 and 2.9 s in one frame). On the second
+  visit to the same track the shaders come from the disk cache and no 5 s window
+  lost a frame. `GT5P_STALL_DUMP` writes a `[stall]` report for it all the same.
+- Tried against that pause: more shader workers (`RSX_PSO_DEMAND_THREADS=10`, the runtime
+  takes 8) with an empty shader cache. No gain (148 frames in the slow 5 s window, 174
+  with the default of 3), so the default stays.
+- A pit wall that looks pure white is sunlit and textured before the SPUs add the glow;
+  the glow takes it to white. Not compared with a PS3.
+
+## 2026-12-14 - Fixed: the car came and went in replays, and a dark line crossed its doors
+
+Both seen in the London replay (trackside cameras, close-ups of the car).
+
+**The car was missing, only its shadow was there**
+
+- **Symptom:** for many frames in a row the car and the motion blur were gone; at
+  times a faint red ghost was left.
+- **Cause:** a draw that reads the surface it draws to gets a snapshot of it.
+  `RSX_SELF_EPOCH` let such draws share one snapshot as long as the game had not
+  invalidated its texture cache. GT5P draws car glass over the scene behind it
+  (snapshot), then the car, then one draw that puts the scene back with its blur. When
+  no invalidate fell in between, that last draw read the glass's snapshot, from
+  before the car was drawn.
+- **Fix:** a snapshot is shared only by draws that follow each other directly and
+  read it through the same units. `RSX_SELF_EPOCH=2`: as before, `=0`: never shared.
+- **Cost:** about 8 snapshots a batch in this replay, which ran at 77 batches a second.
+
+**The thin dark line across the door**
+
+- **Symptom:** a black line, 2 to 4 pixels high, slid over the lower door, the
+  sill and the wheel arch as the camera moved.
+- **Cause:** the GPU method `SET_WINDOW_OFFSET` was not handled. Surfaces start on a
+  4 KB line; the faces of the reflection cube do not, so the game draws face n
+  (0 to 5) with an offset of n rows. We drew every face without it, up to five rows
+  too high, and the cube then took as many foreign rows along the lower edge of a face.
+- **Fix:** the offset is added to viewport, scissor and clears.
+  `RSX_WINDOW_OFFSET=0`: ignored, as before.
+- **Check:** average brightness of a face's last row against its border row.
+  Before: 255 against 0, 2 against 85, 0 against 253. After: 116 against 117, 89
+  against 89, 117 against 116. No line in the same close-ups.
+- In the menus and a night race (Matterhorn) no other surface used an offset.
+
+- **New diagnostics:** `RSX_FLIPDBG=<from>-<to>` (what each batch draws and which
+  buffer it shows), `RSX_WINOFF_DBG=1` (window offsets per surface).
+- **Also checked on this build:** all four driving views in London (bumper, cockpit with
+  mirrors and dials, roof, chase), a night race and its replay, seven tests, 8 of 8 boots
+  under load.
+- **Not compared** with a PS3 or RPCS3.
+- **Files:** runtime `rsx_d3d12_backend.c`, `rsx_commands.c/.h`;
+  `src/gt5p_debug_export.cpp`.
+
+## 2026-12-14 - Fixed: headlights lit nothing
+
+- **Symptom:** at dusk and at night the lamps glowed, but no light fell on the road,
+  barriers or people (Brands Hatch 20:00, Matterhorn 23:50).
+- **Cause:** two faults in a row.
+  (1) The game draws the light of the car lamps into a small cube map (six 32x32
+  faces at 0x04DC0000, a second one at 0x04DD8000) and the track programs read it by
+  direction. Such a cube has to be copied from its six targets. A draw remembered only
+  one cube to copy, and these draws also have the reflection cube bound (unit 14), which
+  came last. So the lamps' cube was never filled and stayed black.
+  (2) With that fixed the light was still about a hundred times too weak. The cube is
+  half-float and holds values around 100 (the road divides by 100), but it is drawn with
+  the sRGB write flag on, and our encode stops at 1.
+- **Fix:** a draw refreshes every cube of this kind that it uses. A face is copied again
+  once it was drawn since its last copy, no longer once a frame, as the reflection draws
+  read the lamps' cube before the frame has drawn it. `RSX_CUBE_RT_MULTI=0`: as before.
+  No sRGB encode into float targets (`RSX_SRGB_FLOAT=1`: as before). In a captured frame
+  the lamps' cubes are the only float targets with the flag on. That the console skips
+  the encode there is an assumption; the values fit it.
+- **Checked:** Matterhorn at 23:50, same start: pitch black with the first fix off; road,
+  kerbs, barriers, boards and spectators lit with both, at the same speed. The first fix
+  also at Brands Hatch at 20:00 and in a night replay. Not compared with a PS3 or RPCS3.
+- **New diagnostic:** `RSX_CAP_FP=1` writes every fragment program of a captured frame and
+  the constants of each draw. `FP_DUMP_DIR` misses programs loaded from the disk cache.
+  Captures also keep small half-float targets unclipped (`.f16`).
+- **Files:** runtime `libs/video/rsx_d3d12_backend.c`; `src/gt5p_debug_export.cpp`.
+
+## 2026-12-14 - Fixed: red blot in the bottom right corner (Drift Trial, Brands Hatch)
+
+- **Symptom:** a soft red glow stayed in the bottom right corner, in the menu before the
+  start and while driving. Its colour came from a picture shown earlier.
+- **Cause:** our own 16x anisotropic filter (`RSX_ANISO`; the game asks for none). The
+  glow is built from ever smaller pictures in the corner of one surface, and a texture
+  read is clamped at the picture's edge. In the last row that clamp shortens one side of
+  the pixel's footprint, so the filter spreads its samples along the other. For the very
+  last pixel they ran past the edge into old contents beside the picture.
+- **Fix:** a read clamped to a window passes gradients of zero, which is plain
+  filtering. Other textures keep the anisotropic filter. `RSX_TEX_WINDOW_ANISO=1`: as
+  before.
+- **Proof:** the glow program left out in a capture, the only wrong pixel of each small
+  picture was its last. With the fix the corner is clean on the same route.
+- **Ruled out on the way:** the coordinates the game sends, the edge clamp itself, the
+  copy of the surface a draw reads from.
+- **New diagnostic:** `RSX_CAP_GEOM_FP=<program>,<target>,<row>` (hex, with
+  `RSX_CAP_GEOM=1`) prints the vertices of small draws, once per rectangle.
+- **How to test:** Arcade, Drift Trial, World Circuits, Brands Hatch Indy. Corners of
+  the picture must be clean.
+- **Test:** `scripts/test/texture_window.py` runs the rewritten shader on WARP, no game
+  needed. From a black picture the old filter read 102, the new one 0. It covers the
+  border colour fix below too (1000 before, at most 1 now).
+- **Files:** runtime `libs/video/rsx_d3d12_backend.c`; `scripts/test/texture_window.py`,
+  `texture_window.cpp`.
+
+## 2026-12-14 - Fixed: green line at the edge of replays
+
+- **Symptom:** in replays with motion blur 2 to 4 columns at the right edge turned green
+  for a moment, mostly in the close-up at the start.
+- **Cause:** the game blurs a 640x360 picture that sits in one corner of a larger
+  surface, and asks for the border colour outside it. The renderer tested the edges of
+  the surface instead of the picture, so samples past the right or bottom edge read
+  whatever else the surface held.
+- **Fix:** for such a window the sample stops at the window's edge and the border colour
+  is blended in over the last texel. `RSX_TEX_WINDOW_BORDER=0`: as before.
+- **Result:** no green edge in 112 screenshots of two races and a replay start.
+- **Left as it is:** a dark fade at the left edge while the camera pans. The game asks
+  for a border there, so this is taken for its own look (assumption, not compared with
+  RPCS3 or a PS3).
+- **How to test:** finish or leave a race and watch the replay's edges.
+- **Files:** runtime `libs/video/rsx_d3d12_backend.c`.
+
+## 2026-12-14 - Fixed: flicker at display size 100 %
+
+- **Symptom:** with Display Size at 100 the left 1024 columns went black every other
+  frame, on the pause screen too.
+- **Cause:** one display buffer lies at video memory offset 0. The renderer files it
+  under key 1, because 0 means "none". A copy out of offset 0 looked for key 0, found no
+  surface and read stale memory; a copy from column 1024 was read one column off.
+- **Fix:** the copy path turns key 1 back into offset 0 (`rt_key_off`).
+- **Failed first version:** it cleared all low bits of the key. Bit 1 marks half-float
+  surfaces, so the glow copy took the wrong one and a loading picture's leftovers showed
+  as a faint light band. Only key 1 is changed now.
+- **How to test:** START, Options, Display, Display Size, HD 100. Race and pause: the
+  picture must stay steady.
+- **Files:** runtime `libs/video/rsx_d3d12_backend.c`.
+
+## 2026-12-14 - Fixed: menu hang after changing Display Size
+
+- **Symptom:** after a change of Display Size, My Home came back without its top bar,
+  START span forever and the setting was not saved. 3 of 3 tries.
+- **Cause:** the game asks the system which picture modes the TV supports. The answer
+  lacked the block with the TV's colour data, so the list of modes was read from the
+  wrong place and looked empty. The menu script then stopped at "Array index out of
+  range (index 0 array size 0)", `getResolution` in `option/ScreenRoot.ad`.
+- **Fix:** the block is there, modes start at byte 32, refresh rates are filled in, and
+  1080p is listed only when the game runs at 1080p.
+- **Result:** the dialog closes, START opens, the setting is saved and survives a
+  restart.
+- **Not verified:** the port type and state values in the same answer.
+- **Tip:** the black frame round the picture is the game's default size of 90 %.
+  Display Size, HD 100 fills the window.
+- **Files:** runtime `libs/video/cellVideoOut.h`, `cellVideoOut.c`.
+
+## 2026-12-14 - Checks
+
+- Eiger, London, Toscana, Chamonix (snow), time trial, day rain, night, two-player menus,
+  Stats page and 8 of 8 boots under load passed. These ran before the four entries of
+  this day above the dirt race one, except Chamonix.
+- Drift Trial (Brands Hatch, 70 to 105 FPS), snowfall at Chamonix (about 60 FPS), car
+  wash, rear wing preview: passed on the current build. Goodwood, Photo Travel and the
+  online menus are locked by the game at this point of the career.
+- Rain streaks are hardly visible at night. May be the game's look (assumption).
+- Not checked: licence tests (they need 15 stars), sound by ear, brightness against a PS3.
+
+## 2026-12-14 - Fixed: the "Current Car" picture was a white cut-out
+
+- **Symptom:** Arcade, Car Selection shows the car as a plain white shape. The small
+  picture of the same car on the Stats page was right.
+- **Cause:** the game renders a car's picture once, when the car is bought or painted,
+  and keeps it as a PNG in the game data. It draws the car at 1440x810, shrinks it with
+  two draws and reads it back. A draw whose pipeline is still being built is left out;
+  normally the next frame makes that good, but here there is none. The first shrinking
+  draw was the first ever to use its program, so the saved picture was the white of the
+  clear, for good. The small picture came after it and found the program ready.
+- **Proof:** with `RSX_PSO_ASYNC=0` and `RSX_SHADER_ASYNC=0` the picture was right.
+- **Fix:** draws wait for their pipeline (up to 500 ms each, as small targets already
+  did) when their surface was not in use for the last 240 batches, or when the batch
+  ends in a readback not seen in that time. Display buffers are exempt.
+  `RSX_PSO_WAIT_ONESHOT=0`: as before.
+- **Correction:** the note below of the same day took the white shape for the game's
+  intention. That was wrong.
+- **A picture already saved white stays white** until the game makes it again: repaint
+  the car in GT Auto, or buy another.
+- **New diagnostics (off unless set):** `RSX_CAP_BLIT=<width>` captures a frame that
+  reads back, or draws through a viewport, of that width (negative: readbacks only);
+  `RSX_BLIT_READBACK_DUMP_W=<width>` limits the readback dump to that width.
+- **How to test:** GT Auto, Paint, paint the car and wait for "Completing work" to end.
+  Then Arcade, Single Race, any course: the current car must be in colour.
+- **Files:** runtime `libs/video/rsx_d3d12_backend.c`.
+
+## 2026-12-14 - Fixed: giant dark shapes over the sky in the Toscana dirt race
+
+- **Symptom:** for about the first 35 s of the race flat brown and dark shapes covered
+  the sky and distant ground, sometimes the mirror too.
+- **Cause:** car positions are arrays of three numbers; the fourth (`w`) must be 1. The
+  renderer filled it from the constant vertex register, which another draw can leave at
+  something else. With `w` = 0 a car loses its place in the world and its parts cover
+  the whole open sky at the far plane. (That the register held 0 is inferred from the
+  picture and the cure; the value itself was not printed.)
+- **Fix:** components an enabled array does not supply are 0, 0, 0, 1. The register is
+  used only where there is no array. Three places: the shared reader, the planned CPU
+  reader and the defaults sent to the GPU reader. `RSX_VTX_FILL=0`: as before.
+- **Result:** depth pictures of the first seconds: sky covered 88-100 % before, 8 %
+  (hills, trees, cars) after.
+- **Why it hid:** `RSX_VTX_GPU=check` compares two readers that shared the mistake, so
+  it reported 1.7 billion reads and no difference.
+- **Ruled out on the way:** depth not cleared; old textures or haze tables; skipped
+  colour writes; depth buffers mixed up; the vertex compaction of 2026-12-14; the CPU
+  vertex path; copying to video memory (`RSX_VRAM_FRAME=0`); shared constant slots
+  (`RSX_VCB_REUSE=0`); unrolled vertex reads (`RSX_VFETCH_LOOP=0`); wrong viewport;
+  stand-in shaders.
+- **New diagnostics (off unless set):** `RSX_GPU_DRAWTIME=2` prints the pixels each draw
+  covers (`RSX_GPU_DRAWPIX` = smallest shown, `RSX_GPU_DRAWPIX_EVERY` = frames between);
+  `DRAW_LIMIT=@<file>` reads the limit, and programs to leave out, while running;
+  `RSX_CAP_REARM=1` takes one capture per trigger file; `RSX_CAP_VPC_OPS` saves the
+  vertex constants of a range of draws; the manifest shows a viewport transform that
+  differs from its rectangle.
+- **How to test:** Arcade, Single Race, Dirt/Snow, Toscana. The sky must be clear from
+  the countdown on.
+- **Files:** runtime `libs/video/rsx_vertex_fetch.c`, `rsx_vertex_fetch.h`,
+  `rsx_d3d12_backend.c`; `scripts/test/vertex_missing_components.py`.
+
+## 2026-12-14 - Fixed: tuning shop at 5 FPS, car there without rear rims
+
+The wheel and aero pages of GT Auto show the car at its highest detail. Picture
+rate there 5 -> 28 FPS; the car is complete.
+
+**1. One SPU did the work of five**
+
+- **Symptom:** five lanes started each pass of workload 5, four left within 25 ms
+  and the last ran alone for 350 ms, while no thread of the PC was busy.
+- **Cause:** the list holds about 100 commands. Between the car jobs stand some 30
+  waits (type 5) on GPU progress flags. An SPU that meets a flag still set leaves
+  and lowers the ready count. The GPU's report clears the flag but kicks nobody.
+- **Fix:** the kernel thread sends lanes back into a running pass when the next
+  command of the list can run, and a list restarted without a kick gets all its
+  lanes instead of one. `SPURS_WWS_RECALL=0`: as before. 412 -> 206 ms.
+- **Tried first:** `SPURS_LANE_STAY=1` (lanes keep retrying): also about twice as
+  fast, but lanes still dropped out after their retries.
+
+**2. The float check cost half of the job time**
+
+- **Cause:** the check for SPU values above the PC's range (added for the missing
+  body panels) was one large function. It was called for every float instruction
+  and saved ten registers each time, nearly always to find nothing.
+- **Fix:** the test is inline and looks at the result only (the PC turns any Inf or
+  NaN operand into such a result). The rare case is out of line and no longer calls
+  the C library. Results are unchanged: `scripts/test/audio_extended.py`, six
+  modes. 206 -> 100 ms.
+
+**3. Rear rims, side windows, lamps and badge missing**
+
+- **Cause:** the frame's vertices did not fit the renderer's two buffers (64 and
+  48 MB). Draws that found no room were left out without a word, so whatever the
+  game draws last was missing. Most of the room was wasted:
+  - a batch of some 870 triangle corners copied the whole span between its lowest
+    and highest index, 180 KB on average;
+  - indexed quads were converted corner by corner, at four times the game's size.
+- **Fix:** a batch with far apart indices copies only the vertices it uses, packed
+  (`RSX_VTXGPU_COMPACT=0` off). Indexed quads take the same path as triangles
+  (`RSX_QUADS_INDEXED=0` off) and their batches join into one draw. Room for 8
+  instead of 4 million indices, `RSX_VTXGPU_MB=128` for GT5P, and a line in the log
+  when a frame still does not fit (vertices or draws).
+- **Result:** wheel shop 84 + 119 MB -> 1 + 24 MB, 2,851 -> 796 draws, 19 -> 28 FPS.
+  Paint shop's garage scene, which did not even fit 128 + 160 MB: 1 + 72 MB, 883
+  draws, 10 -> 20 FPS and more.
+- **Tried first:** only larger buffers. Enough for the wheel shop, not for the
+  garage scene, whose windows were drawn as shards.
+- **Checked:** `RSX_VTX_GPU=check` compares each value the GPU reads with the old
+  conversion: 2.3 billion, no difference.
+
+**4. Dark strip beside the driver in GT Auto's Racing Gear page**
+
+- **Cause:** the SPUs finish that small picture in video memory. The renderer noted
+  what they wrote in steps of 32 pixels; the picture starts between two steps, so
+  24 pixels of old memory came along.
+- **Fix:** steps of 4 pixels.
+
+- **Checked:** all four sides in the wheel shop; showroom 56 FPS (Fit) and about 117
+  (simpler cars); a purchase with its delivery scene about 100 FPS (Honda Today, not
+  the Fit that ran at 9 to 21); race 88 to 115 FPS; replay.
+- **Menus checked:** dealerships (two purchases, "insufficient credits"), tuning
+  parts, custom parts, racing gear, paint, pit service (wash), garage, car list,
+  gallery, arcade race at Brands Hatch (80 to 95 FPS). 12 of 12 boots under load
+  reached the menu with the new SPU scheduling.
+- **Assumption:** the dotted dark lines at the doors and sill of the Fit are its panel
+  gaps, under a pixel wide and drawn without edge smoothing. Judged from one enlarged
+  picture; not compared with a PS3 or RPCS3.
+- **Wrong assumption, fixed above:** the white car next to "Current Car" in the arcade
+  menu was taken for a silhouette the game intends.
+- **How to test:** My Home, Custom Parts, Wheels. The car must show all four rims and
+  L1/R1 must turn it without long waits.
+- **Files:** `src/gt5p_spu_audio_math.h`, `src/main.cpp`, `src/gt5p_debug_export.cpp`;
+  runtime `libs/spurs/cellSpurs.c`, `libs/video/rsx_d3d12_backend.c`.
+
+## 2026-12-14 - Fixed: replay cameras flat grey or blurred all over
+
+First full race finished (Sunday Cup race 1, two laps, 6th): results, replay,
+prize 1,000 Cr, star, automatic save and back to the menu. The race itself ran for
+about 12 minutes at 80 to 120 FPS. Its replay showed three faults.
+
+**1. Trackside cameras flat grey, only dark details visible**
+
+- **Cause:** GT5P blurs what is out of focus in half-float colour at `0x02200000`,
+  where bright things are far above 1.0. Straight after that it reduces the picture
+  for its light meter in 8-bit colour at the same address. The renderer makes its
+  targets before the frame is drawn, one per address, so the last format won and
+  the blur was cut off at 1.0. The meter then read a dark picture and the game
+  raised its exposure to its limit (60; a normal value is 1 to 5).
+- **Fix:** an address drawn in both formats within a few batches keeps a target for
+  each, and a texture reads the one of its own format. `RSX_RT_FMT_SPLIT=0`: as
+  before.
+- **Failed first attempt:** reads by an address inside the surface still took the
+  8-bit target. The motion blur reads its second step like that, so the world went
+  black behind the cars. The inner lookup now goes by format too.
+
+**2. The same cameras then showed everything out of focus**
+
+- **Cause:** the blur reads the scene's depth at `0x01980000`. GT5P also uses that
+  address for the faces of its reflection cubes. The renderer remembered the first
+  user, a 258x529 cube face, and gave the blur a copy of the shared window-sized
+  depth buffer. The scene (1440x1080) is drawn with a depth buffer of its own, so
+  the copy held nothing of it.
+- **Fix:** such a read gets the own depth buffer of the last large enough target
+  drawn with that address. `RSX_OWN_DEPTH_TEX=0`: as before.
+
+**3. Wrong blur while a caption is on screen**
+
+- **Cause:** text is drawn through stencil masks, kept in a colour target under the
+  depth surface's address. The blur got that target instead of the depth.
+- **Fix:** a texture whose channels select the three depth bytes gets the depth, one
+  that selects the stencil byte gets the mask. `RT_DEPTH_REMAP=0`: as before.
+
+- **Checked:** 24 pictures over the first minute of a replay: 14 grey with the first
+  fix off, none with all three on, and focus and motion blur look right.
+  `scripts/test/surface_format_split.py` covers the first fix. Not compared with
+  a real PS3 or RPCS3.
+- **Diagnostics added:** `RSX_CAP_ALPHA=1` (frame capture also writes each target's
+  alpha as a grey picture).
+- **How to test:** finish a race, or pause and choose Exit, and watch the replay.
+  Every camera must show the track, with the car sharp.
+- **Files:** `scripts/test/surface_format_split.py`; runtime
+  `libs/video/rsx_d3d12_backend.c`.
+
+## 2026-12-14 - Fixed: car body panels missing, black showroom floor, striped glass
+
+Three separate faults, all seen on the Honda Fit in the dealership.
+
+**1. Doors, roof, front wings and a rear wing missing**
+
+- **Symptom:** the black inner shell and the seats showed. First taken for black
+  paint; a list of the frame's triangles showed the panels were never drawn.
+- **Cause:** the SPU job that builds and culls the car meshes (image `b012BAF80`)
+  met float values above the PC's range. On an SPU the largest exponent is an
+  ordinary big number; on the PC it is infinity or NaN, every test against a NaN
+  fails, so all triangles of a group were culled and the job wrote an empty
+  command block. Inferred, not traced: the big value comes from a division by a
+  list of zeros in the job's input. The fix working confirms the range part.
+- **Fix:** the image is in the target's `spu_extended_range_images`.
+  `GT5P_AUDIO_EXTENDED_RANGE=0` turns that off for every image in the list.
+
+**2. Black floor**
+
+- **Cause:** the floor samples the mirrored room, drawn into `0x02200000`. The menu
+  then uses corners of the same surface to blur its panels and clears only such a
+  corner (scissor 391x333). The renderer ignored the scissor for off-screen colour
+  clears and wiped the whole reflection.
+- **Fix:** an off-screen colour clear keeps its scissor. `RSX_CLEAR_SCISSOR=0`: as
+  before.
+
+**3. Windows and lamps flickering with black and white stripes**
+
+- **Cause:** the glass reads the scene behind it (texture unit 10) from the buffer
+  it is drawn into. GT5P uses four buffers and one is at offset 0, kept under
+  another key. The lookup for units 4 to 15 missed that, so in one frame of four
+  the glass showed old guest memory.
+- **Fix:** that lookup translates offset 0 like the one for units 0 to 3.
+
+- **Checked:** 24 pictures over one camera turn: 10 striped before, 0 after.
+  `scripts/test/scissored_clear.py` covers the off-screen rectangle.
+- **Diagnostics added:** `RSX_CAP_GEOM=1` (triangle ranges and extents per draw in
+  the capture manifest), `RSX_CAP_FILE=<path>` (capture once that file exists),
+  `RSX_FP_TINT=all:<lo>-<hi>` (tint a range of shaders).
+- **How to test:** My Home, a dealership, any car. The car must be complete, the
+  floor light with the car mirrored in it, the glass steady while it turns.
+- **Files:** `config/targets.json`, `scripts/test/scissored_clear.py`; runtime
+  `libs/video/rsx_d3d12_backend.c`.
+
+## 2026-12-14 - First lap finished, main menu, first car bought, first real race
+
+- **Reached for the first time**, in one run (`lap4`): the opening lap to
+  "FINISH" and "Nice work!", My Home, the dealerships, the purchase of the first
+  car, two saves, the Sunday Cup menus, and a race with six cars on High Speed
+  Ring at 73 to 89 FPS. The last 18 s of it only: the race was not finished.
+- **The save works:** started again with that save, the game comes up in My Home
+  30 s after launch, with the car and the credits.
+- **Not a bug:** the opening lap starts over when Cross is pressed on. The game
+  asks "Would you like to try again?" and Yes is selected.
+- **Picture:** in the showroom and the delivery scene the floor was black and most
+  of the car (doors, roof) missing: fixed, see the entry above. The delivery
+  scene runs at 9 to 21 FPS (open).
+- **How it was driven:** `PAD_LIVE=<name>` (new, `cellPad.c`) lets a test program
+  drive port 0 over a `PAD_HOLD` script through shared memory. The program
+  follows the driving line in the window's picture. It is not in the repo.
+- **Files:** runtime `libs/input/cellPad.c`.
+
+## 2026-12-14 - Fixed: no save could be loaded, "Load failed due to data being corrupted"
+
+- **Symptom:** starting with a save in place shows that question on the warning
+  screen. "Yes" tries again and fails again.
+- **Cause:** GT5P reads each save file into a 16 MB buffer at `0x6xxxxxxx`, which
+  it pages itself. `cellSaveData.c` gave that buffer to `fread`. Windows fails
+  such a read when a page is absent instead of raising a fault, so the first file
+  (304 bytes) ended in `0x8002B402`. The entry on memory pages below gave
+  ordinary file reads a buffer of our own for this, but missed save data.
+- **Fix:** `vm_paged_fread` and `vm_paged_fwrite` (`vm_paged.h`) copy through our
+  own memory in those areas. Used for save data, `sys_fs_read`/`write` and the
+  file calls in `ppu_fs.cpp`. Elsewhere nothing changes.
+- **Old saves stay damaged:** saves of 5 and 13 December load, but then show
+  "Insufficient free space ... 0x0000000b" twice: SQLite's "database is corrupt",
+  the same both times. 5 of 5 saves written by the current build load without it.
+  So the older builds wrote them damaged; probably the pages that read as zeros,
+  not proven. The game goes on to the name screen and the first drive with
+  either kind. This also closes the `0x0000001a` message of 2026-12-02.
+- **Still asks for the name:** the only save of the opening is made before the
+  name screen, so nothing later is in it yet.
+- **Test:** `scripts/test/savedata_paged.py`, no game. `--before-fix` fails with
+  the game's error number.
+- **Files:** runtime `vm_paged.h`, `cellSaveData.c`, `sys_fs.c`, `ppu_fs.cpp`.
+
+## 2026-12-14 - Fixed: "Loading..." for minutes, our own check locked out memory mapping
+
+- **Symptom:** the loading dots keep moving at 60 FPS but nothing loads, for 35
+  to 170 s, then the game goes on. 4 of 31 boots on a quiet PC, then 1 of 30.
+- **What the stalls show:** in each, a game thread sits in
+  `sys_mmapper_map_memory` or `sys_mmapper_unmap_memory` for the whole time.
+  It holds our mapping lock, and the game's pager (`MpAnk`) waits for that lock,
+  so every thread that touches an absent page waits too. The PC was 13% busy.
+- **Cause:** `wws_addr_ok` (cellSpurs.c) asked `VirtualQuery` whether a job
+  list may be read. `VirtualQuery` also works out how far the region goes. In a
+  heap of about 100 MB that takes 0.4 ms, with the process's memory map locked.
+  The flag checks of 2026-12-13 and of the entry below ask several times a pass,
+  so the kernel thread did little else (100% of a core) and the map was almost
+  never free for `VirtualAlloc` and `VirtualFree`.
+- **Our own regression:** those two checks made it common. Whether the first
+  "Loading..." hangs (`bk2`, `sh3`) had this cause is not known.
+- **Fix:** try to read one byte with ReadProcessMemory instead, 0.4 us.
+  `SPURS_WWS_QUERY=1`: the old way.
+- **Test:** `scripts/test/wws_addr_contention.py`, no game. Mapping 1 MB takes
+  0.01 ms. While another thread runs the old check, one such call waited 6 to 17
+  s, and once over 150 s; with the new one, no difference. `--before-fix` shows it.
+- **Boot loop with the fix:** into the first drive on a quiet PC, 45 of 45 without
+  a stall, 44 of them in 75 s and one in 69 s. At the old rate (5 of 61) that
+  would happen by luck about 1 time in 50. With 8 busy processes: 40 of 40,
+  75 to 81 s.
+- **Files:** runtime `libs/spurs/cellSpurs.c`.
+
+## 2026-12-14 - GT5P's pager took 10 seconds to answer, once
+
+- **Symptom:** one boot of 45 into the first drive (4 busy processes) logged
+  `[pager] fault at 0x63230000 by tid 42 was not recovered in 10000 ms; asking
+  again`. The second question was answered and the boot went on. Not seen again
+  in the next 40 boots.
+- **Read so far:** the pager thread (`MpAnk`, `func_00F54400`) answers every
+  valid question after `func_00A48024`/`func_00A48268` return, and its host
+  priority is above an ordinary program's. So it was either busy inside those
+  for that long, or the wake-up was lost on our side. Not known which.
+  Very likely the entry above: the pager waits for the same lock.
+- **Changed to find out:** `ps3_pager_fault` waits in 100 ms slices. If the page
+  is there without a wake-up it goes on and says so; after 1 s without an answer
+  it logs how many questions are unread in the pager's queue.
+- **Not a symptom after all:** boots that took 96 to 114 s in the same loops.
+  The kept log of one shows it in the drive at the usual time: the test waited
+  for more than 620 pipelines and the scene had exactly 620. The others' logs
+  were not kept. One boot of the quiet loop took 144 s to the name screen; that
+  log was not kept either; probably the entry above, not proven.
+- **Files:** runtime `ppu_loader.cpp`, `sys_event.c`.
+
+## 2026-12-14 - Fixed: boot freeze at the logo, a wait on a flag that is gone
+
+- **Symptom:** the picture freezes for good at the logo with the loading dots.
+  It was the most common of the boot hangs, and far more common on a busy CPU.
+- **Cause:** the one found on 2026-12-13 (below). GPUSyncArray (workload 5)
+  waits on a type-2 flag. The flag is released, but we look at the list later
+  than a PS3 would, and by then the game has put texture data over the flag
+  (`65292429` every time). That never reads as zero. The fix of that day looked
+  every millisecond instead of every 16, which made it rarer, not impossible.
+- **What tells the two apart:** a live type-2 flag is "count, workload, kick
+  size" and names the workload waiting on it. All 136 in the saved logs do
+  (`0001 07 08` for workload 7). Texture data does not.
+- **Fix:** when a list stands at a type-2 wait whose word no longer names its
+  workload, twice in a row, the release has been: the command is pointed at a
+  word that is always zero and the list goes on. Logged as `[wws] ... was
+  reused`. `SPURS_WWS_DEAD_FLAG=0`: off.
+- **Limit:** if the data that replaces the flag happens to name the same
+  workload (1 in 256 for random data), the wait still never ends.
+- **Checked:** with 8 busy processes on 16 threads, 1 of 6 boots froze before
+  the fix. After it 12 of 12 were good, and in 6 of them the line above was
+  logged: each of those would have waited for good, unless that memory had
+  become zero again later. A longer run under the same load: 60 of 60, 24 of them with the line.
+- **Test:** `scripts/test/wws_dead_flag.py` (the production code, no game).
+- **Files:** runtime `libs/spurs/cellSpurs.c`.
+
+## 2026-12-14 - GT5P: rare boot hangs, memory pages that read as zeros for a moment
+
+- **Symptom:** now and then a boot stops for good with the picture still moving
+  (logo and loading dots, 47 to 60 FPS).
+- **Caught one:** the main thread was in an endless loop in `func_005EF3C4`, a
+  search in a tree of names whose first node read as zero. That node is at
+  `0x6FFDFFB0`, in memory the game pages itself.
+- **Cause:** GT5P has its own pager for `0x30000000` and `0x60000000` (256 MB
+  each). It fills or empties a 64 KB block at `0x6FFE0000` and moves the block
+  with unmap and map. On a PS3 that is one step: other threads find the page
+  complete or absent, and an absent page faults and waits for the pager. We
+  copied instead. On the way out the page was cleared and then taken away; on
+  the way in it appeared empty and was then filled. A thread that read it in
+  between got zeros. The same copying could lose a write made meanwhile.
+- **Two more ways to get zeros there:** after the pager had served a fault, our
+  handler committed the page again, so one that had already moved on came back
+  empty. And SPU transfers to an absent page got an empty page without the
+  pager being asked (seen in every boot looked at, at `0x601Axxxx` and up).
+- **Fix:** in those areas a block is now shared memory that is mapped and
+  unmapped in one step (`runtime/memory/vm_paged.h`, Windows placeholders). An
+  SPU or other host thread that touches an absent page waits for the pager like
+  the game's own threads. File reads and writes there go through a buffer,
+  because Windows fails such a call instead of raising a fault.
+- **Switch:** `PS3_VM_PAGED_AREAS=0` goes back to copying. GT5P's default is
+  `30000000,60000000`. It needs Windows 10 1803 or later; older ones copy.
+- **What is shown and what is not:** the stress test below shows that the old
+  code hands out zeros, and the caught hang had a zero where a node must be, in
+  a page being swapped at that moment. It was caught once and not reproduced.
+  Holding the clear-to-gone gap open for 1 ms hung 2 of 4 boots, but their stall
+  dumps show the reused flag of the entry above, so they prove nothing here.
+- **Test:** `scripts/test/paged_block_race.py`, no game needed. `--before-fix`
+  reads millions of zeros in 20000 swaps; with the fix none.
+- **Boot loop:** to the name screen, 100 of 100 good on a quiet PC. With 8 busy
+  processes the sixth boot froze on the flag of the entry above; with that fixed
+  too, 72 of 72. Into the first drive with 4 busy processes, 85 of 85.
+- **The "Loading..." hang:** not seen in these boots, but a long stall at the
+  same place was caught afterwards. See the top entry: another cause.
+- **Failed first version of the fix:** boot 4 of its loop hung. The thread dump
+  (`GT5P_THREADS=2`) printed the 16 bytes behind a register that pointed at
+  `0x6FFE0000` while that page was absent. The read went to the game's pager as
+  a page fault for a page it does not know, and the boot stopped. Dumps now use
+  ReadProcessMemory, which never faults. A host thread that is not an SPU waits
+  up to 50 ms for the page first, and is logged (`touched by a HOST thread`).
+- **Mistakes on the way:** a load generator from an earlier test kept running
+  and made two boots so slow that they were first counted as hangs. One of them
+  was shown to be only slow; the other was stopped before that was settled.
+- **New diagnostics:** `GT5P_WRITEWATCH` also prints the guest call chain;
+  `PS3_THREAD_CREATE_BT=1` prints who starts each guest thread.
+- **Files:** runtime `runtime/memory/vm_paged.h` (new), `runtime/memory/vm.h`,
+  `runtime/ppu/ppu_sysprx.cpp`, `runtime/ppu/ppu_loader.cpp`,
+  `runtime/spu/spu_dma.h`, `libs/filesystem/cellFs.c`,
+  `runtime/syscalls/sys_ppu_thread.c`; `src/main.cpp`, `src/gt5p_present.cpp`.
+- **Tests repaired:** `vertex_write_watch` (needs the new header), `pso_async`
+  (failed on a second run over its own files), `ppu_join_lifetime` (a missing
+  symbol).
+
+## 2026-12-13 - GT5P: boot hang at the logo, a lock taken twice by one thread
+
+- **Symptom:** the logo screen keeps animating but the game never goes on. Seen
+  once in 68 boots, on the third boot after the CPU was loaded on purpose.
+- **Cause:** the opening movie creates four SPU tasks per picture. When a task
+  ends, `spu_taskset_task_exited` starts any task that is enabled, ready and not
+  yet running, while it holds the run lock. Starting a task takes the same lock
+  (`SPURS_TASK_MARK_EARLY`), so the thread waited for itself, and the game's
+  next `cellSpursCreateTask2` waited with it. It needs a task to end in the
+  short gap between a new task being registered and being marked as running.
+- **Evidence:** in the stuck process both threads were spinning on that lock,
+  and the log has `[taskset] start task 1 ... (after task 0 exited)`, which no
+  good run checked has.
+- **Fix:** a new task is registered and marked as running in one step under the
+  lock, so an exit no longer starts it a second time. Tasks an exit does start
+  are collected under the lock and started after it is released.
+- **Second fault in the same place:** creating and ending a task both changed
+  the same words of the "enabled" bits without a common lock. One change could
+  be lost, and a wait for that task would never end. Not seen happening; the
+  same lock now covers both.
+- **No switch:** the old order could only hang.
+- **Test:** `scripts/test/taskset_exit_race.py` runs the production code with
+  synthetic tasks. `--before-fix HEAD` got stuck 3 times out of 3 (after 2751
+  to 32093 rounds); with the fix 3 runs of 60000 rounds pass.
+- **Files:** runtime `runtime/spu/spu_workload.c`, `libs/spurs/cellSpurs.c`.
+
+## 2026-12-13 - GT5P: rare boot hang, a wait on a flag whose memory was reused
+
+> Correction, 2026-12-14: the fix below only made this hang rarer. See
+> "boot freeze at the logo, a wait on a flag that is gone" above.
+
+- **Symptom:** now and then a boot stops for good, at the logo or at
+  "Loading..." after the name screen.
+- **Caught one at the logo** (run 16 of a boot loop). The render thread waits
+  for GPUSyncArray (workload 5), queue 0. That queue stands at its first
+  command, a type-2 wait on the flag at `0x41D74F78`. The flag's memory holds
+  compressed texture data, so it never becomes 0: the game had finished with
+  the flag and reused the memory before our job manager looked again.
+- **Why we look late:** a flag that clears without a kick is only found by the
+  pending poll (`SPURS_WWS_PENDING_POLL_MS=1`). That poll used GetTickCount64,
+  which moves in 15.6 ms steps, so "1 ms" was really up to 16 ms.
+- **Fix:** the SPURS kernel thread looks at the flag itself on every pass
+  (about 1 ms) and runs the list as soon as it is clear. While the flag is set
+  the old slow rate stays. `SPURS_WWS_FLAG_PEEK=0`: as before.
+- **Failed attempt:** polling at a true 1 ms by re-running the list. The lanes
+  were then always busy, the GPU driver's threads got no time, and single
+  frames took 20 to 60 seconds in every boot.
+- **Checked:** of the 46 boots after this fix, 45 were good and one stopped at
+  "Loading...", which has another cause (see the entry above). A later hang at
+  the logo was a different fault again: a deadlock between SPU tasks.
+- **Not proven:** the hangs at "Loading..." (`bk2`, `sh3`) looked different:
+  frames kept coming, and in `bk2` the stuck queue was workload 7's. They may
+  have the same cause, but none was caught with a thread dump.
+- **Diagnostic:** `SPURS_WWS_PENDING_DBG=1` counts these re-runs and names the
+  waits that last over 50 ms.
+- **Tests repaired:** `pso_async` (two helpers had moved out of the extracted
+  block) and `vertex_write_watch` (texture tracking, on by default since, hid
+  the switch it tests). Still failing: `vp_fallback_pso` needs the DXC DLLs
+  (`scripts/test/get_dxc.py`), `spurs_arg` uses addresses of GT5's job manager.
+- **Files:** runtime `libs/spurs/cellSpurs.c`; `scripts/test/pso_async.c`,
+  `scripts/test/vertex_write_watch.py`.
+
+## 2026-12-13 - Fixed: black walls, buildings and road in the distance
+
+- **Symptom:** far walls, far buildings, some fence posts and a patch of the
+  road ahead were black; the same surfaces looked right close up.
+- **Cause:** GT5P loads each track texture in two parts. An SPU job unpacks
+  levels 0 to 2, and the GPU's copy engine (NV0039, on FIFO subchannel 1) moves
+  the levels from 3 up into place. We only ran that engine for GT5, so for GT5P
+  the copies were dropped and those levels stayed zero. GT5 had the same fault
+  (Phase 21, "texture tails").
+- **Fix:** `GCM_SUBCH1_M2MF=1` is now the default for GT5P too. `=0`: as before.
+- **Correction:** an earlier entry here says GT5P sends no NV0039 copies and
+  that this switch changes nothing. That was tested before the drive loaded
+  properly. A drive now sends more than 300.
+- **Ruled out on the way:** exposure and the light meter, the SPU finishing
+  pass, the sky ambient constants, and the 8x8 ambient cube on unit 11.
+- **Wrong turn:** the ambient constants looked like zero because a frame dump
+  (`RSX_CAP`) read the wrong half of the double-buffered constants when the
+  present thread is on. The dump now reads the right half.
+- **Checked:** every level of the textures sampled holds data, and two scripted
+  drives show textured walls, stands and buildings to the horizon. Speed is
+  about the same (74 to 81 game flips per 5 s in the first of them).
+- **Files:** `src/main.cpp`; runtime `rsx_d3d12_backend.c` (the dump).
+
+## 2026-12-13 - GT5P: real shadows and reflections; late-lap black distance
+
+- **Symptom:** late in the opening lap everything past about 60 m turned solid
+  black. There were no tree or fence shadows anywhere.
+- **Cause 1, flat shadow map:** GT5P blurs its shadow map with depth-only passes
+  whose program writes r1.z as depth (SET_SHADER_CONTROL bits 1-3). The export
+  was ignored, so the map was 0.5 everywhere.
+- **Cause 2, map never bound:** materials read the map as X16 (`0x94`) on unit
+  12. That format was rejected, so the unit kept an older "always lit" texture.
+- **Cause 3, reflection cube:** its faces have a one-texel border, so a face is
+  529 rows, not 511. Five of six faces were not found. The smaller levels are
+  made in one pass over all six faces (258x3174), but the target had 720 rows.
+- **Fix:** depth export, X16 reads of depth buffers, bordered cubes, and
+  targets sized to such a sheet that first take in the faces drawn separately.
+  Switches, all `=0` for the old behaviour: `RSX_FP_DEPTH_EXPORT`,
+  `RSX_X16_DEPTH`, `RSX_CUBE_RT_BORDER`, `RSX_RT_SHEET`.
+- **Files:** runtime `rsx_d3d12_backend.c`, `rsx_fp_interp_backend.inc`.
+- **Checked:** captures show a real sun view in the shadow map and six complete
+  faces with all levels. Scripted drives (`sh1`, `sh4`, `sh5`) passed the old
+  fault area without the solid black. The game-free tests were not rerun after
+  this change, and no long drive was done with it.
+- **Open at the time:** far walls, far buildings, some fence posts and the road
+  ahead were still black. Fixed in the entry above.
+- **Rare hang (see the entry of 2026-12-14):** 2 of about 33 boots (`bk2`, `sh3`) stayed at "Loading..."
+  after the name screen. In `bk2` the SPURS lanes polled job queue `0x4008C000`;
+  in `sh3` the log ends just after thread 42 (`0x014E0898`) starts. Restarting
+  gets past it.
+- **Open, older test failures:** `vp_fallback_pso`, `vertex_write_watch`,
+  `pso_async` and `spurs_arg` fail, and failed before this work too.
+  (The middle two: repaired, see the entries above.)
+
+## 2026-12-13 — Fixed: rows of tiny black spectators hanging in trees and sky
+
+- **Symptom:** at the first corner of the opening race, sheets of small dark
+  figures (three rows of about fifteen) floated in front of the trees and in the
+  sky, also in the mirror. Not in every run.
+- **Cause:** the spectators are drawn into a 256x256 sheet at `0x0800AE00` with
+  its mip levels below it. The game then draws three single pixels just past the
+  last level, which made our render target 256x514, up to `0x0808B600`. In most
+  runs a 1024x1024 compressed tree texture is loaded at `0x0808AA00`, inside
+  that range, and a texture inside a target's range was taken from the target.
+  The tree cards showed the spectator sheet.
+- **Fix:** a block-compressed texture is never looked up inside a render target
+  (no draw can produce one). `RSX_RT_WINDOW_BC=1`: as before.
+- **Wrong turn:** painting suspect shaders in solid colours made the sheets
+  vanish for two of three sets, which looked like proof against one shader. The
+  tree texture had simply loaded elsewhere in those runs (their captures have no
+  texture at `0x0808AA00`).
+- **Checked:** one drive with the texture at the bad address again (22 draws):
+  real trees, no figures.
+- **Files:** runtime `rsx_d3d12_backend.c`.
+
+## 2026-12-13 — Faster: render-target copies and readback (about 12 -> 17 game frames/s)
+
+- **The window title's FPS is not the game's frame rate**: it counts batches,
+  about four per game frame. The true rate is the new "N game flips" at the end
+  of each `[present-thread]` line, divided by 5 s.
+- **Cause 1:** GT5P uses the surface at `0x02200000` in two pixel formats every
+  frame, and each change released and created a full-size D3D12 texture. **Fix:**
+  the unused one is kept and swapped back in (`RSX_RT_FORMAT_PARK=0`: off).
+  Replay 9.3 -> 4.2 ms per batch, 58 -> 80 flips per 5 s.
+- **Cause 2:** the pictures read back for the SPUs were converted pixel by pixel
+  in floating point (about 5 ms a frame). **Fix:** whole rows with SSE2 when the
+  target has the guest's own size. The vector division was checked against
+  `(v + 128) / 257` for all 65,536 values (two simpler forms were each wrong for
+  128 values). 80 -> about 85 flips per 5 s.
+- **Where the rest goes** (58-62 ms a frame while driving, Ryzen 7 5700X, RTX
+  3070, before cause 2 was fixed; no thread is CPU-bound, the busiest near 20%):
+  - about 28 ms: replay and GPU wait for the 1024x648 copy of the scene, which
+    is synchronous (about 13 ms of it looking up textures, about 8,000 a frame,
+    10 ms GPU). Two smaller copies add about 3 ms.
+  - about 18 ms: the FIFO waits on labels `0x530`/`0x550`, released at the end of
+    a chain of SPU workloads (wid 7, 0, 2, then 5).
+- **Tried without effect:** `SPURS_SPU_KICK_WAKE=1`, also with
+  `SPURS_LANE_RETRY=0`.
+- **Next ideas, not done:** cheaper repeated texture lookups, one wait for all
+  three copies, the SPU chain above.
+- **Files:** runtime `rsx_d3d12_backend.c`, `cellGcmSys.c`, `timeline.h`
+  (timeline kinds `A` label waits, `Q` scene copy).
+
+## 2026-12-13 — Fixed: GT5P was completely silent
+
+- **Symptom:** no sound at any point. `AUDIO_PEAK=1` showed a peak of 0 in
+  every block and 1,536 of 2,048 invalid samples per block from boot
+  (six of port 0's eight channels). The mixer throws such a block away.
+- **Cause:** the two SPU arithmetic differences found on GT5
+  (`docs/audio.md`): exponent 255 is an ordinary large number on an SPU, not
+  NaN/Inf, and SPU single precision truncates. The fixes are listed per target
+  and GT5P had none. GT5P uses four of GT5 2.11's audio images unchanged
+  (`j9804ABA8`, `jCB9BD024`, `jF523F26F`, `jFDFFAAC1`) and three images of its
+  own (`j2836AF27`, `j459ACBD1`, `jC1E79DAD`).
+- **Fix:** `config/targets.json` lists the three new images in
+  `spu_extended_range_images` (full range check), the four shared ones in the
+  new `spu_extended_zero_images` (only `0 x extended = 0`, much cheaper), and
+  `j9804ABA8`'s five constructor calls in `spu_audio_round_zero_calls`.
+  **`python scripts/spu_native_patch.py` must be run after every SPU lift of
+  GT5P**, with `GT5P_TARGET=BCUS98296`.
+- **Tried first:** the full range check in all seven images. The sound was
+  right, with four gaps of about 40 ms while driving. With the split above, none.
+- **Checked:** boot to about two minutes of driving, with
+  `AUDIO_NONFINITE_SCRUB=0`: 0 invalid-sample reports, 0 `[audio-gap]` lines.
+  In the recording of the first version: music from 15 s, no repeated blocks,
+  no offset, no steps at block edges. **Not checked:** nobody has listened to
+  it; peaks reach 1.0 in some driving passages.
+- **Which of the three new images needs the full check is not known** (not
+  tested one by one).
+- **Files:** `CMakeLists.txt`, `config/targets.json`.
+
+## 2026-12-13 — Fixed: the SPUs' finished picture was never shown, and its glow had a bright edge
+
+- **Symptom:** the 3D picture was too dark and had no glow.
+- **Cause:** GT5P finishes its picture on the SPUs. The GPU copies the scene
+  (1152x648) and the blurred highlights (480x270) to main memory, SPU jobs
+  combine them and store the result into the display buffer in video memory,
+  the FIFO waits on label `0x540`, then the interface is drawn on top. Our
+  display buffer lives in a GPU texture that never saw those stores.
+- **Fix:** the renderer marks video memory the SPUs write. After each label the
+  FIFO waited on, and before a flip, the marked rectangles of a display buffer
+  are copied into its texture, in command order. `RSX_SPU_PIXELS=0`: off.
+  - Only for a display texture of the guest's own size without multisampling.
+    At a higher internal resolution the picture is left as it was (one message
+    says so); the SPU result would be a 1152x648 picture stretched over it.
+- **Second cause, seen once the first was fixed:** a white band on the right and
+  bottom edges. The blur passes read small pictures out of the corner of a
+  1280x720 surface with clamp-to-edge. The host clamps at the edge of the
+  surface, not of the small picture, so the blur pulled in whatever was beside it.
+- **Fix:** such a texture is now clamped at its own last texel
+  (`RSX_TEX_WINDOW_CLAMP=0`: off). Only for windows that start at the surface's
+  corner, and not with the fragment interpreter (GT5's setting).
+- **Files:** runtime `rsx_d3d12_backend.c/.h`, `cellGcmSys.c`, `spu_dma.h`,
+  `spu_channels.c`.
+
+## 2026-12-13 — Fixed: the light meter never got a reading, so exposure stood still
+
+- **Symptom:** brightness at the same corner differed from run to run and did
+  not follow the scene.
+- **How the game does it:** it shrinks the picture to 16x2 pixels, copies them
+  with NV3089 into a three-slot ring in main memory, and averages them. Zero
+  means "no reading".
+- **Three causes, all needed:**
+  1. One game frame reaches the renderer as several batches. The search for
+     "the newest draw into that surface this frame" looked in one batch only
+     and nearly always found nothing.
+  2. The game's 480x270 copy of the same surface was written back over the
+     meter's pixels before the next copy read them.
+  3. The old contents of guest memory were copied to the ring first, and the
+     game read those.
+- **Fix:** recently drawn surfaces are remembered across three batches
+  (`RSX_BLIT_READBACK_CUT=0`: off); the pixels go straight to the copy's
+  destination (`RSX_BLIT_READBACK_DST=0`: off); the stale copy is skipped.
+- **Result:** exposure now moves between 1.5 and about 4.9 and reacts to dark
+  walls. **Not checked:** no comparison with a real PS3 or RPCS3.
+- **Files:** runtime `rsx_d3d12_backend.c/.h`, `cellGcmSys.c`.
+
+## 2026-12-13 — Fixed: no road, no ground, no shadows
+
+- **Cause:** the shadow-map job `0x01227880` divides by zero on purpose. An SPU
+  gets a large finite number; the lifted code got Inf, then NaN, and wrote NaN
+  shadow matrices into fragment constants `c246-c249` and `c254`. Every material
+  that uses them came out black or flat.
+- **Fix:** images listed in `spu_extended_range_images` are compiled with the
+  SPU's own float range (`src/gt5p_spu_audio_math.h`, now with float-to-integer
+  conversion too). `GT5P_AUDIO_EXTENDED_RANGE=0`: off at run time.
+- **Ruled out before that:** missing textures, sub-rectangle render-target
+  binding, texture memory location, NV0039 copies (the entry of 2026-12-05).
+- **Files:** `src/gt5p_spu_audio_math.h`, `CMakeLists.txt`, `config/targets.json`.
+
+## 2026-12-13 — Fixed: the freeze when the first drive starts (and some movie stalls)
+
+- **Cause:** the FIFO walker did not wait at NV406E ACQUIRE (a label wait)
+  unless `GCM_SEMA_ACQUIRE=1`. GT5P uses one to hand each movie frame to its SPU
+  converter. Without the wait the hand-over label was overwritten and the
+  converter, and later the render thread, waited for ever. It is probably also
+  why "only one of two sync reports" was seen on 2026-12-05 (not proven).
+- **Failed attempt:** `GCM_SEMA_ACQUIRE=1` alone. The stuck-FIFO guard skipped
+  ahead after about 8 ms; the converter needs about 140 ms.
+- **Fix:** a label wait counts as waiting, not as stuck; the SPU's write wakes
+  it; it gives up after `GCM_SEMA_TIMEOUT_MS` (10000) with one message. On by
+  default for GT5P (`GCM_SEMA_ACQUIRE=0`: off).
+- **Also needed on the way:**
+  - The repeated-transfer watchdog halted an SPU that was polling a label. It
+    now compares command and size too (`spu-dma-repeat-command.patch`).
+  - `RSX_DISPLAY_SPLIT=1` and `GCM_PREPARE_FLIP_ID=1` are GT5P defaults: each
+    display buffer keeps its own picture, and the prepared flip shows the right one.
+  - The movie frame converter's SPU task was not lifted; a jump table in it was
+    cut short by the lifter's window (`scripts/lift_spu_jobs.py`).
+- **Files:** runtime `cellGcmSys.c`, `rsx_commands.c`, `rsx_d3d12_backend.c`,
+  `spu_dma.h`, `cellSpurs.c`; `src/main.cpp`, `src/gt5p_present.cpp`,
+  `scripts/lift_spu_jobs.py`, `src/gen/spu_workloads_bcus98296.c`.
+- **Not a bug:** `RSX_CAP` often saves a black `backbuffer.bmp` in this game. It
+  captures the batch with the most draws, which is not the one presented. Use a
+  window screenshot for the final picture.
+
+## 2026-12-05 — First drive: flat/black ground and a freeze on the first race frame (investigation, not fixed)
+
+- **Solved later:** see the five "Fixed" entries of 2026-12-13.
+- **User report:** after the name screen the first driving tutorial loads.
+  The ground has no textures and there are other glitches; when the drive
+  starts, everything except the UI goes black and the game freezes.
+- **How I reproduce it:** first-run path with no saves, `PS3_OSK_TEXT`,
+  scripted Cross (`!OskFinished` until the name, then DOWN/CROSS to confirm,
+  then CROSS every 5 s). Frames are captured with `RSX_CAP`, using
+  `RSX_CAP_MIN=700`, `RSX_CAP_RT=43F9000` and `RSX_CAP_AFTER=OskFinished,60000`
+  to land on race frames. The user's save from that run is in
+  `savedata.user_tutorial_20261205/`.
+- **Freeze (reproduced in 2 of 9 runs: `tut5`, `tut11`):**
+  - Guest flips stop for good at about 1,960 presents. The present thread then
+    re-shows the last frame at about 300 fps, so the window stays alive. The
+    last activity is the first track draws (workload 2 starts).
+  - The other runs pause for 11 s at the same load (about 3,100 presents) and
+    recover; `tut1` then drove for minutes.
+  - The stall dump points at GPUSyncArray (wid 5) again. Queue 1's head is 30,
+    but the SPU has only reached 28. Job 28 is a type-5 wait on `0x4010131C`
+    (the end of sync slot `0x40101310`).
+  - The GPU FIFO is empty (`get == put`). The report ring shows slots written
+    in pairs per buffer: `0x40101200`, `0x40101210`, then `0x40101300`, plus a
+    `0x401018x0` series. No GET_REPORT for `0x40101310` was ever submitted.
+  - The render thread (tid 30) is in `func_00B6E4E8` at `lr 0x00B6E52C`. That
+    function flips GPUSyncArray's buffer index (`+0xD4`), then waits in
+    `func_00A6EBD8` for the SPUs to finish what was last queued on that
+    buffer. That batch contains the wait on `0x40101310`, so the render thread
+    waits on a report that it would itself have to emit.
+  - The pending poll (`SPURS_WWS_PENDING_POLL_MS`) can't help here: the flag
+    really is never cleared.
+  - Open question: why does buffer 1's frame emit only one of its two sync
+    reports? Next step: log every GET_REPORT (`GCM_REPORTDBG`) and every call
+    of the render step / `func_00B5C470` with its slot, to see which pass
+    skips its report on that frame.
+- **Ground and sky (two separate looks):**
+  - In the drive (`tut1`, 16 frames), the road, grass and kerbs are one flat
+    grey-white and the cockpit interior is black. Trees, people, fences and
+    sky are textured.
+  - In the auto-drive intro (`tut7`, `tut10`), the road and sky are black and
+    the buildings are lit and textured.
+- **Ground/sky, findings so far:**
+  - Every texture format in the frames is one the renderer supports. The only
+    rejected binds are 16-bit depth and X16 shadow-type buffers (`RSX_TEXREJ`).
+  - With `RSX_CAP_TEXNZ=1` (new diagnostic), every main-view texture with
+    empty memory is a render-target alias or the shadow map. The ground's
+    DXT textures have data. So the black/flat comes from shading or
+    render-target binding, not from missing uploads.
+  - Units 4-15 bind a render target only at its exact start and size (only
+    units 0-3 get scale/offset constants). GT5P's `t10` (258x534 at
+    `0x043FA900`, row 5 of the sky target at `0x043F9000`) and `t14`
+    (256x256 corner of the 1280x720 target at `0x040C0000`) fail that check,
+    so they sample empty memory (confirmed with `RT_TEXDBG_RAW`).
+  - **Failed attempt:** binding them anyway (`RT_UNIT4_ANY=1`, new diagnostic)
+    makes the buildings brighter and more detailed, but the road and sky stay
+    black. Not the main cause; a proper fix (copying the sub-rectangle to its
+    own texture) is still worth doing later.
+  - **Failed attempt:** `TEX_PROBE=1` + `TEX_RESOLVE_AUTO=1` turns the ground
+    and sky into bright green/blue stripes. Wrong memory; not the cause.
+  - **Failed attempt:** `GCM_SUBCH1_M2MF=1` (GT5's texture-move fix) changes
+    nothing; GT5P sends no NV0039 copies. (Wrong, see 2026-12-13: it does once
+    the drive loads.)
+  - **Not finished:** `RSX_FP_TINT` (new diagnostic, paints up to 8 fragment
+    programs in fixed colours) to identify the road's program. The one run
+    with it froze before the drive.
+- **Seen, not followed up:** `[hle] unresolved NID` for `0xE800F586`,
+  `0xB53C54FA`, `0x75370397` (cellOskExtUtility / OSK extras), `0xA5D06BF0`,
+  `0x41F20828`, `0xFAA275A4`, `0x2DDBCC0A`.
+- **Files touched:** runtime `libs/video/rsx_d3d12_backend.c` (diagnostics
+  only, all off by default: `RSX_CAP_TEXNZ`, `RT_UNIT4_ANY`, `RSX_FP_TINT`;
+  not in the patch yet), `docs/LOG.md`.
+
 ## 2026-12-03 — Fixed: the player-name screen never got its on-screen keyboard
 
 - **Symptom (user report):** first run plays through to the "Player Name"
