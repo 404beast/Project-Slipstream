@@ -1,6 +1,6 @@
 """Resolve sampler buckets against the linker map.
-   python scripts/diag/maplook.py build/gt5p.map <log> [top] [tag]
-tag: jc-sample (SPURS_JC_SAMPLE) or ps-sample (GT5P_SAMPLE, the default).
+   python scripts/diag/maplook.py build/gt6.map <log> [top] [tag]
+tag: jc-sample (SPURS_JC_SAMPLE) or ps-sample (GT6_SAMPLE, the default).
 For ps-sample every thread block of the last complete round is printed."""
 import bisect
 import re

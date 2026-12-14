@@ -1,6 +1,6 @@
 # Profile-guided builds (PGO)
 
-A PGO build compiles `gt5.exe` twice. The first build is instrumented: it
+A PGO build compiles `gt6.exe` twice. The first build is instrumented: it
 counts every branch. One run of the game writes those counts to a profile. The
 second build reads the profile and lays out code by how it actually runs:
 
@@ -17,8 +17,8 @@ JonathanDC64/Soulbrandt). The scripts here are written for this build.
 
 ## Commands
 
-Ordinary 01.04 builds now use `scratch/pgo/gt5.profdata` by default when present
-(`GT5P_PGO_AUTO=ON`). Run `scripts\build.cmd -DGT5P_PGO_AUTO=OFF` for an unprofiled
+Ordinary 01.04 builds now use `scratch/pgo/gt6.profdata` by default when present
+(`GT6_PGO_AUTO=ON`). Run `scripts\build.cmd -DGT6_PGO_AUTO=OFF` for an unprofiled
 build; the next ordinary `build.cmd` invocation restores automatic PGO. Checkouts
 without a profile build unprofiled, and other game targets are unchanged. Explicit
 compiler launchers take precedence. The private profile is copied by content hash,
@@ -26,11 +26,11 @@ so changing it rebuilds affected objects. Refresh it after changing compiled sou
 `pgo.py ab` always disables automatic PGO for its baseline.
 
 ```
-.venv\Scripts\python scripts\pgo\pgo.py gen          # build_pgo_gen\gt5.exe, instrumented (2 jobs)
+.venv\Scripts\python scripts\pgo\pgo.py gen          # build_pgo_gen\gt6.exe, instrumented (2 jobs)
 .venv\Scripts\python scripts\pgo\pgo.py play         # High Speed Ring race route; counts -> scratch\pgo\profraw
 .venv\Scripts\python scripts\pgo\pgo.py play --routes hsr,rome,eiger,carlist
-.venv\Scripts\python scripts\pgo\pgo.py merge        # -> scratch\pgo\gt5.profdata
-.venv\Scripts\python scripts\pgo\pgo.py use          # build_pgo_use\gt5.exe, optimised (4 jobs)
+.venv\Scripts\python scripts\pgo\pgo.py merge        # -> scratch\pgo\gt6.profdata
+.venv\Scripts\python scripts\pgo\pgo.py use          # build_pgo_use\gt6.exe, optimised (4 jobs)
 .venv\Scripts\python scripts\pgo\pgo.py ab           # alternating frame tests: build\ vs build_pgo_use\
 .venv\Scripts\python scripts\pgo\pgo.py ab --route carlist --rounds 2
 .venv\Scripts\python scripts\pgo\pgo.py clean-gen    # delete build_pgo_gen\ once merged
@@ -39,7 +39,7 @@ so changing it rebuilds affected objects. Refresh it after changing compiled sou
 `play --routes` trains each selected route per run; all four pass through the menus and
 loading, while the car-list route stays on the car list. A route that does not produce a
 fresh frame sample fails instead of being reported as completed training. Preserve or move
-old `scratch/pgo/profraw` and `gt5.profdata` before training changed sources: `merge` consumes
+old `scratch/pgo/profraw` and `gt6.profdata` before training changed sources: `merge` consumes
 every raw profile in that folder.
 Both `gen` and `use` refresh their CMake options from the normal build on every invocation;
 reusing a profile-directory path cannot retain an older experiment's build options.
@@ -53,8 +53,8 @@ are against the normal non-PGO build of the same sources, not against an older P
 
 | Step | Time here (i5-12400F, 16 GB) | Notes |
 |---|---|---|
-| `gen` | about 20 min at 2 jobs | Configured like `build\` (target, runtime, `GT5P_*` options). The exe is 394 MB. Four jobs risks running out of memory on 16 GB. |
-| `play` | about 3 min | Runs `gt5boot.ps1 -Route race -FrameTest` (boot, menus, car list, loading, 60 s of racing). The instrumented game races at about 17 FPS. 54 MB of counts. |
+| `gen` | about 20 min at 2 jobs | Configured like `build\` (target, runtime, `GT6_*` options). The exe is 394 MB. Four jobs risks running out of memory on 16 GB. |
+| `play` | about 3 min | Runs `gt6boot.ps1 -Route race -FrameTest` (boot, menus, car list, loading, 60 s of racing). The instrumented game races at about 17 FPS. 54 MB of counts. |
 | `merge` | seconds | 59 MB profile. |
 | `use` | about 12 min at 4 jobs | Prints how many functions no longer match the profile (0 when the sources and lift are the ones it was made from). |
 | `ab` | about 25 min for 4 rounds | Rebuilds `build\` first so both sides have the same sources. Each round runs both builds, and the order flips every round. |
@@ -62,8 +62,8 @@ are against the normal non-PGO build of the same sources, not against an older P
 - **Paths**: `build_pgo_*\` are ignored (`build_*/`); the profile lives in
   `scratch\pgo\`. It is made by running the game, so it is derived data like
   the lift and is never committed.
-- **Running it**: `gt5boot.ps1 -Exe <path>` runs any build;
-  `build_pgo_use\gt5.exe` also runs directly like `build\gt5.exe`.
+- **Running it**: `gt6boot.ps1 -Exe <path>` runs any build;
+  `build_pgo_use\gt6.exe` also runs directly like `build\gt6.exe`.
 
 ## How it works
 
@@ -75,7 +75,7 @@ are against the normal non-PGO build of the same sources, not against an older P
 - **IR instrumentation**: `-fprofile-generate` / `-fprofile-use`, with
   `-static-func-full-module-prefix=false` so a profile fits a checkout in
   another folder.
-- **Continuous mode**: `LLVM_PROFILE_FILE=...gt5-%p%c.profraw`, with
+- **Continuous mode**: `LLVM_PROFILE_FILE=...gt6-%p%c.profraw`, with
   `-runtime-counter-relocation` and value profiling off. Counts are written
   while the game runs, so the test script's kill loses nothing.
 - **The instrumented link**: clang's `clang_rt.profile-x86_64.lib` is built
@@ -88,11 +88,11 @@ are against the normal non-PGO build of the same sources, not against an older P
   everything else keeps its counts. Re-run `gen`, `play` and `merge` after a
   re-lift or larger source changes.
 - **Layout and antivirus**: `src/main.cpp` is compiled without the profile
-  and `gt5p` links with `/call-graph-profile-sort:no`, so `main.cpp`'s code
+  and `gt6` links with `/call-graph-profile-sort:no`, so `main.cpp`'s code
   stays at the start of `.text`. With the profile, Bitdefender flagged every
   PGO release 0.1.4-0.1.10; with both changes it is clean at the same FPS
-  ([release-av.md](release-av.md); `GT5P_PGO_PROFILE_MAIN=1`,
-  `-DGT5P_PGO_CG_SORT=ON` restore the old layout).
+  ([release-av.md](release-av.md); `GT6_PGO_PROFILE_MAIN=1`,
+  `-DGT6_PGO_CG_SORT=ON` restore the old layout).
 
 ## Measured (2026-11-12)
 
@@ -142,7 +142,7 @@ the newest entry of [progress-gt5.md](progress-gt5.md).
 ## Releases
 
 `scripts\release\clean_build.py` defaults to the private checkout's
-`scratch/pgo/gt5.profdata` for 01.04 when present. `--profile <profdata>` selects another
+`scratch/pgo/gt6.profdata` for 01.04 when present. `--profile <profdata>` selects another
 profile, and `--no-profile` explicitly opts out. All existing profile-fit checks remain.
 The script builds the player ZIP
 profile-guided. The profile is one more private input, like the ELF: the clean
@@ -155,7 +155,7 @@ Make the profile from the release's sources:
    be the tag's lift with every post-lift step applied. `pgo.py gen` and
    `use` refuse a lift that misses one.
 2. `pgo.py gen`, `play`, `merge` (about 25 minutes).
-3. `clean_build.py --private <checkout> --work <new folder> --profile <checkout>\scratch\pgo\gt5.profdata`.
+3. `clean_build.py --private <checkout> --work <new folder> --profile <checkout>\scratch\pgo\gt6.profdata`.
 
 `clean_build.py` reads clang's per-function warnings from the build log
 (`build.log` in the work folder):
@@ -177,7 +177,7 @@ stands. `spu_region` targets an Eiger loop that does not run there, and the
 promoted copies are off by default. After the two steps were applied, the dev
 lift was byte-identical to the release lift, and the profile was made again.
 The release test then passed (0 lost counts, 435 without a record), and its
-packaged `gt5.exe` ran 55.1 and 55.7 FPS at High Speed Ring against 54.9 for
+packaged `gt6.exe` ran 55.1 and 55.7 FPS at High Speed Ring against 54.9 for
 the earlier PGO build in the same session.
 
 ## Open

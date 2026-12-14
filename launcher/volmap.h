@@ -6,7 +6,7 @@
 // reference implementation of the same format; scripts/test/volmap_fs.py tests
 // both. No keys and no table of contents: files are matched by bytes, and
 // every match is verified in full before a record replaces a file.
-// PT5_VOLMAP=0 keeps full copies.
+// SLIPSTREAM_VOLMAP=0 keeps full copies.
 #pragma once
 #include <cstdint>
 #include <cstring>
@@ -211,9 +211,9 @@ inline std::wstring signature_v1(const fs::path& root) {
 // From the directory listing only (no file is opened): all files, their bytes
 // and the newest write time. Any file the game adds, grows or rewrites changes
 // it; a conversion's records change it too, so it is taken after converting.
-// PT5_VOLMAP_SIG=1: the first signature.
+// SLIPSTREAM_VOLMAP_SIG=1: the first signature.
 inline std::wstring signature(const fs::path& root) {
-    if (env(L"PT5_VOLMAP_SIG") == L"1") return signature_v1(root);
+    if (env(L"SLIPSTREAM_VOLMAP_SIG") == L"1") return signature_v1(root);
     if (!fs::is_directory(root)) return L"none";
     uint64_t files = 0, bytes = 0;
     long long newest = 0;
@@ -226,9 +226,9 @@ inline std::wstring signature(const fs::path& root) {
     return L"v2:" + std::to_wstring(files) + L":" + std::to_wstring(bytes) + L":" + std::to_wstring(newest);
 }
 
-// Only with an engine that serves records (pt5-release.ini volmap=1): an older
+// Only with an engine that serves records (slipstream-release.ini volmap=1): an older
 // engine would read the 256-byte records as the files themselves.
 inline bool enabled() {
-    return env(L"PT5_VOLMAP") != L"0" && profile(install/L"pt5-release.ini", L"game", L"volmap") == L"1";
+    return env(L"SLIPSTREAM_VOLMAP") != L"0" && profile(install/L"slipstream-release.ini", L"game", L"volmap") == L"1";
 }
 }  // namespace volmap

@@ -110,22 +110,22 @@ def main():
         print(f'Extracted {unique} distinct payloads from {records} records into {catalog}', flush=True)
     if not unique: raise SystemExit('No supported SHDS programs found')
     if args.catalog_only: return
-    exe = ROOT / 'build/gt5.exe'
-    if not exe.is_file(): raise SystemExit('Build build/gt5.exe before offline compilation')
-    for name in ('gt5.exe', 'gt5p.exe'):
+    exe = ROOT / 'build/gt6.exe'
+    if not exe.is_file(): raise SystemExit('Build build/gt6.exe before offline compilation')
+    for name in ('gt6.exe', 'gt6.exe'):
         if name.encode() in subprocess.run(['tasklist', '/FI', 'IMAGENAME eq ' + name, '/NH'], capture_output=True).stdout.lower():
             raise SystemExit('Close the running game before offline compilation')
     if args.compiler == 'dxc':
         import get_dxc
         if not all((exe.parent / name).is_file() and get_dxc.sha256((exe.parent / name).read_bytes()) == digest
                    for name, digest in get_dxc.FILES.values() if name.endswith('.dll')):
-            raise SystemExit('Run scripts/get_dxc.py and rebuild to install the pinned compiler/validator pair beside gt5.exe')
+            raise SystemExit('Run scripts/get_dxc.py and rebuild to install the pinned compiler/validator pair beside gt6.exe')
     cache.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    for key in ('PS3_HEADLESS', 'GT5P_NO_PRESENT', 'RSX_LIVE_DRAW'): env.pop(key, None)
-    env.update(GT5P_NO_SETTINGS='1', PS3_VERBOSE='0', FS_HIDE='grim/file/contents', RSX_SHADER_WARMUP='1',
+    for key in ('PS3_HEADLESS', 'GT6_NO_PRESENT', 'RSX_LIVE_DRAW'): env.pop(key, None)
+    env.update(GT6_NO_SETTINGS='1', PS3_VERBOSE='0', FS_HIDE='grim/file/contents', RSX_SHADER_WARMUP='1',
                RSX_SHADER_ASYNC='1', RSX_SHADER_CACHE=str(cache), RSX_SHADER_COMPILER=args.compiler, RSX_SHADER_LIBRARY=str(catalog),
-               RSX_SHADER_LIBRARY_LIMIT=str(args.limit), GT5P_SHADER_PRECOMPILE_ONLY='1')
+               RSX_SHADER_LIBRARY_LIMIT=str(args.limit), GT6_SHADER_PRECOMPILE_ONLY='1')
     env['RSX_SHADER_LIBRARY_PROFILE_LIMIT'] = str(args.profile_limit)
     env['RSX_SHADER_LIBRARY_BROAD'] = '1' if args.all_profile_combinations else '0'
     if args.base_profiles: env['RSX_SHADER_LIBRARY_PROFILES'] = 'base'

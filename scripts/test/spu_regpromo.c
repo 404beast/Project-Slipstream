@@ -7,7 +7,7 @@ volatile int g_spu_chain_back = 1;
 unsigned g_spu_stack_reset_n;
 int g_spu_ls_watch_n;
 void spu_ls_watch_slow(uint32_t a, int b, const uint8_t* p, uint32_t pc, uint32_t lr) { abort(); }
-#include "../../src/gt5p_spu_native.c"
+#include "../../src/gt6_spu_native.c"
 #include "pairs.inc"
 
 typedef void (*fn)(spu_context*);
@@ -34,7 +34,7 @@ static spu_context a, b, keep;
 
 int main(void)
 {
-    _putenv("GT5P_SPU_REGPROMO_CHECK_EVERY=1");
+    _putenv("GT6_SPU_REGPROMO_CHECK_EVERY=1");
     unsigned cases = 0, guarded = 0;
     for (size_t p = 0; p < sizeof pairs / sizeof pairs[0]; p++) {
         for (unsigned t = 0; t < 100; t++) {
@@ -57,7 +57,7 @@ int main(void)
         }
         /* The game's check routine: compares, then leaves the state as it found it. */
         keep = a; keep.ls = keep.ls_store; memcpy(keep.ls, a.ls, SPU_LS_SIZE);
-        gt5p_spu_regpromo_check(&a, pairs[p].oc, pairs[p].rpc, pairs[p].block);
+        gt6_spu_regpromo_check(&a, pairs[p].oc, pairs[p].rpc, pairs[p].block);
         assert(!memcmp(keep.gpr, a.gpr, sizeof a.gpr) && keep.pc == a.pc && keep.int_enable == a.int_enable);
         assert(!memcmp(keep.ls, a.ls, SPU_LS_SIZE));
     }

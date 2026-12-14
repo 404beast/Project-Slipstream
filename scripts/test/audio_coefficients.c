@@ -1,6 +1,6 @@
 /* Synthetic inputs to the private, actual GT5 coefficient constructor.
  * The extracted lifted source is generated into scratch by the Python driver. */
-#include "gt5p_spu_audio_math.h"
+#include "gt6_spu_audio_math.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -9,7 +9,7 @@ unsigned g_spu_stack_reset_n;
 int g_spu_ls_watch_n;
 SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*);
 void spu_indirect_branch(spu_context* ctx) { (void)ctx; abort(); }
-void gt5p_j9804ABA8_spu_func_000004E8(spu_context*);
+void gt6_j9804ABA8_spu_func_000004E8(spu_context*);
 static spu_context ctx;
 
 static void calculate(float hz, double out[5])
@@ -23,7 +23,7 @@ static void calculate(float hz, double out[5])
         ctx.gpr[6]._f32[i]=0.55f;
         ctx.gpr[7]._f32[i]=72.0f;
     }
-    gt5p_j9804ABA8_spu_func_000004E8(&ctx);
+    gt6_j9804ABA8_spu_func_000004E8(&ctx);
     assert(ctx.pc==0x3FFF0 && !g_spu_trampoline_fn);
     for (int i=0;i<5;i++) {
         const unsigned a=0x8000+4*i;
@@ -53,10 +53,10 @@ int main(int argc,char** argv)
     calculate(1.0f,nearest);
     assert(1+nearest[3]+nearest[4]<0); /* captured unstable denominator */
     const unsigned before=_mm_getcsr();
-    const unsigned saved=gt5p_spu_audio_round_enter();
+    const unsigned saved=gt6_spu_audio_round_enter();
     assert((_mm_getcsr()&0x6000u)==(rollback?0:0x6000u));
     calculate(1.0f,scoped);
-    gt5p_spu_audio_round_leave(saved);
+    gt6_spu_audio_round_leave(saved);
     assert(_mm_getcsr()==before);
     if (rollback) assert(!memcmp(nearest,scoped,sizeof nearest));
     else {
@@ -66,10 +66,10 @@ int main(int argc,char** argv)
     for (unsigned mode=0;mode<4;mode++) {
         const unsigned state=(original&~0x6000u)|(mode<<13);
         _mm_setcsr(state);
-        unsigned outer=gt5p_spu_audio_round_enter(),inside=_mm_getcsr();
-        unsigned inner=gt5p_spu_audio_round_enter();
-        gt5p_spu_audio_round_leave(inner); assert(_mm_getcsr()==inside);
-        gt5p_spu_audio_round_leave(outer); assert(_mm_getcsr()==state);
+        unsigned outer=gt6_spu_audio_round_enter(),inside=_mm_getcsr();
+        unsigned inner=gt6_spu_audio_round_enter();
+        gt6_spu_audio_round_leave(inner); assert(_mm_getcsr()==inside);
+        gt6_spu_audio_round_leave(outer); assert(_mm_getcsr()==state);
     }
     _mm_setcsr(original);
     printf("audio coefficients: RNE margin %.12g, scoped %.12g; %s, MXCSR restored\n",

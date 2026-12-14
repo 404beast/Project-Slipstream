@@ -15,7 +15,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--build-only', action='store_true')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5')).resolve()
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream')).resolve()
 (root / 'scratch').mkdir(exist_ok=True)
 folder = Path(tempfile.mkdtemp(prefix='wheel-g27-', dir=root / 'scratch'))
 batch = folder / 'build.cmd'

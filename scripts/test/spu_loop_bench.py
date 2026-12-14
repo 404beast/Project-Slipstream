@@ -2,7 +2,7 @@
 
 Capture states first (game-derived data: keep them in scratch/):
     .venv\\Scripts\\python scripts\\diag\\spu_capture_patch.py b01697100 7DC8
-    (private build) then a run with GT5P_SPU_CAPTURE=scratch\\pv\\loopcap.bin
+    (private build) then a run with GT6_SPU_CAPTURE=scratch\\pv\\loopcap.bin
     .venv\\Scripts\\python scripts\\diag\\spu_capture_patch.py --restore b01697100
 
 Then build the lifted body once per variant (compile definitions, and
@@ -25,7 +25,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--states", default=str(root / "scratch" / "pv" / "loopcap.bin"))
 ap.add_argument("--image", default="b01697100")
 ap.add_argument("--reps", type=int, default=9)
-ap.add_argument("--runtime", default=os.environ.get("PS3RECOMP_DIR", str(root.parent / "ps3recomp-tourline5")))
+ap.add_argument("--runtime", default=os.environ.get("PS3RECOMP_DIR", str(root.parent / "ps3recomp-slipstream")))
 ap.add_argument("--ranges", default="", help="entry:lo:hi,... (hex): an indirect branch out of the range ends that routine's run")
 ap.add_argument("--count", action="store_true", help="count entries of every lifted function (first variant only)")
 ap.add_argument("--chain-ab", action="store_true", help="also require identical captured-state results with indirect chaining off/on (SPU_CHAIN_IB=1 lift)")
@@ -35,12 +35,12 @@ ap.add_argument("--variant", action="append", default=[], help="NAME=-Dflag,... 
 a = ap.parse_args()
 variants = a.variant or ["base="]
 lifted = root / "generated" / "spu_lifted" / a.image / "spu_recomp.c"
-if "gt5p_spu_capture" in lifted.read_text(encoding="latin-1"):
+if "gt6_spu_capture" in lifted.read_text(encoding="latin-1"):
     sys.exit("the lifted file still has the capture hook: run spu_capture_patch.py --restore")
 folder = Path(tempfile.mkdtemp(prefix="spu-loop-bench-", dir=root / "scratch"))
 if a.count:
     src = lifted.read_text(encoding="latin-1")
-    src = re.sub(r"^(void gt5p_%s_spu_func_([0-9A-F]{8})\(spu_context\* ctx\) \{\r?\n)" % a.image,
+    src = re.sub(r"^(void gt6_%s_spu_func_([0-9A-F]{8})\(spu_context\* ctx\) \{\r?\n)" % a.image,
                  lambda m: m.group(1) + "        bench_count(0x%su);\n" % m.group(2), src, flags=re.M)
     lifted = folder / "counted.c"
     lifted.write_text("void bench_count(unsigned);\n" + src, encoding="latin-1")
@@ -93,7 +93,7 @@ for v in variants:
         defs.append("/DBENCH_REGION")
     cmd = ('"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /O2 /Ob2 /MD /std:c17 /W0 -msse4.1 '
            '/D_CRT_SECURE_NO_WARNINGS /DSPU_LS_NO_PROBES '
-           f'/DBENCH_LIFTED="\\"{src_v.as_posix()}\\"" /DBENCH_REGISTER=gt5p_{a.image}_spu_recomp_register '
+           f'/DBENCH_LIFTED="\\"{src_v.as_posix()}\\"" /DBENCH_REGISTER=gt6_{a.image}_spu_recomp_register '
            + ("/DBENCH_COUNT " if a.count else "") + " ".join(defs) + f' /I"{rt}/runtime/spu" /I"{root / "generated" / "spu_lifted" / a.image}" /Fo"{out}/" /Fe"{out}/bench.exe" '
            f'"{root}/scripts/test/spu_loop_bench.c"\n')
     (out / "build.cmd").write_text(VC + cmd, encoding="ascii")
@@ -101,14 +101,14 @@ for v in variants:
     if b.returncode:
         sys.exit(f"{name}: build failed\n{b.stdout[-4000:]}{b.stderr[-2000:]}")
     args = [str(out / "bench.exe"), a.states, str(a.reps)] + ([a.ranges] if a.ranges else [])
-    env = dict(os.environ, GT5P_SPU_CHAIN_IB="0") if a.chain_ab else None
+    env = dict(os.environ, GT6_SPU_CHAIN_IB="0") if a.chain_ab else None
     r = subprocess.run(args, env=env, capture_output=True, text=True, timeout=1800)
     if r.returncode:
         sys.exit(f"{name}: run failed\n{r.stdout}{r.stderr}")
     if a.chain_ab:
         if "_chain_ret" not in src_v.read_text(encoding="utf-8"):
             sys.exit("--chain-ab needs a full SPU_CHAIN_IB=1 lift")
-        on = subprocess.run(args, env=dict(os.environ, GT5P_SPU_CHAIN_IB="1"),
+        on = subprocess.run(args, env=dict(os.environ, GT6_SPU_CHAIN_IB="1"),
                             capture_output=True, text=True, timeout=1800)
         pattern = r"entry ([0-9A-F]+) calls +\d+: +[\d.]+ us  hash ([0-9A-F]{16})"
         before, after = re.findall(pattern, r.stdout), re.findall(pattern, on.stdout)

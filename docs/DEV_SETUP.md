@@ -7,7 +7,7 @@ player setup, see `docs/setup.md`.
 | What | Expected location | Notes |
 | --- | --- | --- |
 | This repo | `<REPOS>\Project-Slipstream` | |
-| ps3recomp runtime | `<REPOS>\ps3recomp-tourline5` | Created by `scripts/setup_runtime.py`; override with `PS3RECOMP_DIR`. |
+| ps3recomp runtime | `<REPOS>\ps3recomp-slipstream` | Created by `scripts/setup_runtime.py`; override with `PS3RECOMP_DIR`. |
 | Disc image | `<GAME>\<image>.iso` | Your own BCUS98296 disc. Never inside the repo. |
 | Extracted disc files | `<GAME>\extracted\` (`PS3_DISC.SFB`, `PS3_GAME\...`) | `7z x <image>.iso -o<GAME>\extracted` |
 | Decrypted executable | `<GAME>\extracted\PS3_GAME\USRDIR\EMAIN.elf` | RPCS3 **Utilities → Decrypt PS3 Binaries** on `EMAIN.SELF`. |

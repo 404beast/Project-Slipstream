@@ -49,7 +49,7 @@ Frames are shown on a 16.7 ms vblank, so 30 fps needs every frame done in under
 The dealership also stalls in about one run in three (Phase 46.3), which
 makes it unplayable and spoils measurements.
 
-What the present thread spends its frame on (`GT5P_SAMPLE`): 23% in D3D12 and
+What the present thread spends its frame on (`GT6_SAMPLE`): 23% in D3D12 and
 driver calls from the frame loop; about 34% CPU vertex conversion
 (`ix_vertex`, `vplan_fetch`, `vplan_build`); 3% hashing fragment programs
 every draw; small debug and checking costs. Each frame starts with
@@ -166,7 +166,7 @@ Gate: `RSX_VTX_SKIP=1` reaches 35 fps or more.
 **5b done (Phase 56):** lane pool, kernel wake, idle-lane pruning, 1 ms
 stagger: title-only 23.4 to 29.3 fps.
 
-**Measured (Phase 55):** 5a (`GT5P_VM_INLINE`) and a pause in the 5c spin
+**Measured (Phase 55):** 5a (`GT6_VM_INLINE`) and a pause in the 5c spin
 change nothing within noise; the ceiling stays about 23 fps. The main thread
 is not saturated (77%); `PDI:1` waits for the SPU workloads. The ceiling is
 the SPU job pipeline's latency, so 5b and the job lists' critical path come
@@ -186,7 +186,7 @@ threads than the four lanes the title uses. The Yakuza port does this for
 its hottest SPU jobs.
 
 **Candidates.** Shares are of the render lanes' busy samples on the Ferrari
-page (`GT5P_SAMPLE=all GT5P_SAMPLE_GRAIN=16`, Phase 62's build). Lifted
+page (`GT6_SAMPLE=all GT6_SAMPLE_GRAIN=16`, Phase 62's build). Lifted
 "functions" are fragments split at branch targets, so the units are address
 ranges of job body `b01376080`, which runs at LS `0x4000`.
 

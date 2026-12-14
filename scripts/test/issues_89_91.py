@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-RUNTIME = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
+RUNTIME = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-slipstream"))
 
 
 def test_89_tex_ww_dense_dirty():
@@ -19,15 +19,15 @@ def test_89_tex_ww_dense_dirty():
 def test_90_rs_dpad_and_speed_hotkeys():
     pad_c = (RUNTIME / "libs/input/cellPad.c").read_text(encoding="utf-8")
     pad_h = (RUNTIME / "libs/input/cellPad.h").read_text(encoding="utf-8")
-    settings_h = (ROOT / "src/gt5p_settings.h").read_text(encoding="utf-8")
-    settings_cpp = (ROOT / "src/gt5p_settings.cpp").read_text(encoding="utf-8")
-    settings_ui = (ROOT / "src/gt5p_settings_ui.cpp").read_text(encoding="utf-8")
+    settings_h = (ROOT / "src/gt6_settings.h").read_text(encoding="utf-8")
+    settings_cpp = (ROOT / "src/gt6_settings.cpp").read_text(encoding="utf-8")
+    settings_ui = (ROOT / "src/gt6_settings_ui.cpp").read_text(encoding="utf-8")
 
     assert "cellPad_set_rs_dpad" in pad_h and "cellPad_set_in_race" in pad_h
     assert "PAD_RS_DPAD" in pad_c
     for sym in ("right_stick_dpad", "speed_hotkey_pad", "speed_hotkey_key"):
         assert sym in settings_h and sym in settings_cpp, f"missing {sym}"
-    for env in ("PAD_RS_DPAD", "GT5P_SPEED_PAD", "GT5P_SPEED_KEY"):
+    for env in ("PAD_RS_DPAD", "GT6_SPEED_PAD", "GT6_SPEED_KEY"):
         assert env in settings_cpp and env in settings_ui, f"missing {env}"
     assert "cellPad_set_in_race(s_in_race);" in settings_ui
     assert "game_speed_poll(GetForegroundWindow() == s_game, down);" in settings_ui
@@ -118,7 +118,7 @@ int main(void) {
 def test_91_launcher_rpcs3_log_dir():
     launcher = (ROOT / "launcher/launcher.cpp").read_text(encoding="utf-8")
     assert launcher.count('fs::create_directories(dir / L"log");') >= 2, "must create rpcs3/log on both cached and fresh unpack"
-    assert "[pt5-launcher] headless RPCS3 exited with code" in launcher, "missing headless exit-code diagnostic"
+    assert "[slipstream-launcher] headless RPCS3 exited with code" in launcher, "missing headless exit-code diagnostic"
     print("[PASS] #91 launcher pre-creates rpcs3/log and logs headless exit code on failure")
 
 

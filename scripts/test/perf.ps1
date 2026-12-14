@@ -32,7 +32,7 @@ function Save-WinShot($p, $name) {
     $bmp.Save($name); $bmp.Dispose()
 }
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-if (-not $Exe) { $Exe = "$root\build\gt5p.exe" }
+if (-not $Exe) { $Exe = "$root\build\gt6.exe" }
 if (-not $Hold) { $Hold = if ($Ferrari) { $FerrariHold } else { $DealerHold } }
 $dir = "$root\scratch\perf\$Tag"; New-Item -ItemType Directory -Force $dir | Out-Null
 
@@ -57,7 +57,7 @@ function Watch-Presents($Proc, $Tail, [double]$Sec) {
 try {
 $results = @(); $stalls = 0; $total = [Diagnostics.Stopwatch]::StartNew()
 for ($i = 1; $i -le $N; $i++) {
-    $set = @{ GT5P_NO_SETTINGS = "1"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0"; PAD_HOLD = $Hold; GT5P_PRESENT_PROF = "1" }
+    $set = @{ GT6_NO_SETTINGS = "1"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0"; PAD_HOLD = $Hold; GT6_PRESENT_PROF = "1" }
     foreach ($v in $Vars) { $k, $val = "$v" -split "=", 2; $set[$k] = $val }
     Remove-Item Env:PS3_HEADLESS -ErrorAction SilentlyContinue
     foreach ($k in $set.Keys) { Set-Item "Env:$k" $set[$k] }
@@ -136,5 +136,5 @@ if ($ok) {
 $results | Export-Csv "$dir\results.csv" -NoTypeInformation
 } finally {
     # Close the game however this script ends (Ctrl+C, a pipeline that stops early).
-    Get-Process gt5p -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process gt6 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }

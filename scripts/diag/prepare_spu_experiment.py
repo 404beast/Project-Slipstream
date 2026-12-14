@@ -14,7 +14,7 @@ def main():
     parser.add_argument('--output',type=Path,default=OUT)
     args=parser.parse_args()
     out=args.output.resolve()
-    source = Path(os.environ.get('PS3RECOMP_DIR', ROOT.parent / 'ps3recomp-tourline5')).resolve()
+    source = Path(os.environ.get('PS3RECOMP_DIR', ROOT.parent / 'ps3recomp-slipstream')).resolve()
     out.mkdir(parents=True, exist_ok=True)
     for name in ('baseline','candidate'):
         if (out/name).exists():
@@ -37,7 +37,7 @@ def main():
         print(dest, flush=True)
     (out / 'runtime-before.patch').write_bytes(subprocess.check_output(
         ['git', '-C', str(source), 'diff', '--binary', 'HEAD']))
-    patch=ROOT/'patches/incremental/gt5-spu-codegen-experiment.patch'
+    patch=ROOT/'patches/incremental/gt6-spu-codegen-experiment.patch'
     apply=['git','apply','--unsafe-paths',f'--directory={(out/"candidate").as_posix()}']
     subprocess.run(apply+['--check',str(patch)],cwd=ROOT,check=True)
     subprocess.run(apply+[str(patch)],cwd=ROOT,check=True)

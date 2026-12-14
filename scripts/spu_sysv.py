@@ -13,15 +13,15 @@ ROOT = Path(__file__).resolve().parent.parent
 DEF = re.compile(r'^(static )?void (\w+)\(spu_context\* ctx\) \{', re.M)
 ABI = '''
 #if defined(_WIN64) && defined(__clang__) && defined(_M_X64) && !defined(SPU_NO_SYSV)
-#define GT5P_CODE_ABI __attribute__((sysv_abi))
+#define GT6_CODE_ABI __attribute__((sysv_abi))
 #else
-#define GT5P_CODE_ABI
+#define GT6_CODE_ABI
 #endif
 '''
 
 
 def transform(source):
-    if 'GT5P_CODE_ABI' in source:
+    if 'GT6_CODE_ABI' in source:
         raise ValueError('source already converted')
     definitions = list(DEF.finditer(source))
     names = {m[2] for m in definitions}
@@ -33,14 +33,14 @@ def transform(source):
     text = calls.sub(lambda m: m[1]+'_sv(ctx)', source)
     # Bodies are TU-local so the FMA build's macro aliases cannot cause duplicate
     # global _sv symbols when portable and native copies link into one game.
-    text = DEF.sub(lambda m: 'static GT5P_CODE_ABI __attribute__((noinline)) void '+m[2]+'_sv(spu_context* ctx) {',text)
-    prototypes = '\n'.join('static GT5P_CODE_ABI __attribute__((noinline)) void '+m[2]+'_sv(spu_context* ctx);' for m in definitions)
+    text = DEF.sub(lambda m: 'static GT6_CODE_ABI __attribute__((noinline)) void '+m[2]+'_sv(spu_context* ctx) {',text)
+    prototypes = '\n'.join('static GT6_CODE_ABI __attribute__((noinline)) void '+m[2]+'_sv(spu_context* ctx);' for m in definitions)
     wrappers = '\n'.join((m[1] or '')+'void '+m[2]+'(spu_context* ctx) { '+m[2]+'_sv(ctx); }' for m in definitions)
     # Original static helper references also need declarations before use.
     original_static = '\n'.join('static void '+m[2]+'(spu_context* ctx);' for m in definitions if m[1])
     first = text.index('\n',text.index('#include "../../runtime/spu/spu_helpers.h"'))
     text = text[:first]+ABI+prototypes+'\n'+original_static+'\n'+text[first:]
-    return text+'\n'+wrappers+'\n#undef GT5P_CODE_ABI\n'
+    return text+'\n'+wrappers+'\n#undef GT6_CODE_ABI\n'
 
 
 def main():

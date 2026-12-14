@@ -56,10 +56,10 @@ the injected total. The loop does not run at High Speed Ring.
 | Change | Switch | Default | Result |
 | --- | --- | --- | --- |
 | No lane start stagger for GT5 | `SPURS_LANE_STAGGER_MS` (GT5 default 0; `=1` old) | on for GT5 | car list +9%; race unchanged |
-| Register promotion of 14 hot body functions | `GT5P_SPU_REGPROMO` (0/1/2 check/3 A/B) | off | **slower** (lane CPU +14%); exact |
+| Register promotion of 14 hot body functions | `GT6_SPU_REGPROMO` (0/1/2 check/3 A/B) | off | **slower** (lane CPU +14%); exact |
 | Indirect returns skip the full drain | `SPU_DRAIN_RET_FAST` | on | no measurable change; exact |
 | Sleeping thread delivers user commands | `PS3_USLEEP_GCM_WAKE=1` | off | no measurable change |
-| FMA copies of workload 0's bodies (Phase 45) | `GT5P_SPU_FMA=1` (all) or a list of body names | off | Eiger: no change |
+| FMA copies of workload 0's bodies (Phase 45) | `GT6_SPU_FMA=1` (all) or a list of body names | off | Eiger: no change |
 | Lane retry cap (Phase 45) | `SPURS_LANE_RETRY_MAX` (400; 0 none) | 400 | Eiger: no change |
 | Kick wakes retrying lanes (Phase 45) | `SPURS_LANE_KICK_WAKE=1` | off | Eiger: no change |
 
@@ -93,15 +93,15 @@ the injected total. The loop does not run at High Speed Ring.
    `longjmp` unwinds every host frame on Windows x64. A non-unwinding jump
    (clang's `__builtin_setjmp`/`__builtin_longjmp`) could save up to ~3% of
    lane time. Count first with `SPU_IRQSTAT=1`.
-4. **Combine** the car-list wins: no stagger + `GT5P_SPU_FMA=b0196FF40` +
+4. **Combine** the car-list wins: no stagger + `GT6_SPU_FMA=b0196FF40` +
    `SPURS_LANE_CPU_WIDS=4` were each ~+8-10% alone at the car list. At
    Eiger the combination was no better than the default (Phase 45); at the
    car list it is not measured yet.
 
 ## How to measure
 
-- One `gt5.exe` at a time; `scratch\go.ps1 -Tag t [-Route race -FrameTest]
-  NAME=VALUE` wraps `scripts\test\gt5boot.ps1` and refuses to start while one
+- One `gt6.exe` at a time; `scratch\go.ps1 -Tag t [-Route race -FrameTest]
+  NAME=VALUE` wraps `scripts\test\gt6boot.ps1` and refuses to start while one
   runs (it is in the ignored scratch folder of the Phase 44 worktree).
 - Car list: steady windows of `[present-thread] 5 s: N frames` after the list
   appears (300 = 60 FPS). Boot-to-boot spread is ~+-3%; use 2+ interleaved runs.

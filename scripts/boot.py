@@ -5,11 +5,11 @@
 
 Extra NAME=VALUE arguments are set in the game's environment, e.g.
 `PS3_HLE_TRACE=200000 PS3_SCTRACE=1` to trace imports and syscalls, or
-`GT5P_MAINSTACK=10` to print where the main thread is.
+`GT6_MAINSTACK=10` to print where the main thread is.
 
 A boot that goes wrong during sound start-up (scripts/bootcheck.py) is not a
 result: it is reported in one line and the boot is run again, up to BOOT_TRIES
-times (default 4). GT5P_MAINSTACK defaults to 5 so there are samples to judge by.
+times (default 4). GT6_MAINSTACK defaults to 5 so there are samples to judge by.
 
 The full log goes to scratch/boot.err and scratch/boot.out. stdout is fully
 buffered by the port and lost when the process is killed, so expect little in
@@ -40,9 +40,9 @@ def nid_names():
 def main():
     args = sys.argv[1:]
     secs = int(args.pop(0)) if args and args[0].isdigit() else 20
-    env = dict(os.environ, PS3_HEADLESS="1", GT5P_NO_SETTINGS="1",
+    env = dict(os.environ, PS3_HEADLESS="1", GT6_NO_SETTINGS="1",
                FS_HIDE="grim/file/contents")   # no boot movie: AGENTS.md, Phase 50
-    env.setdefault("GT5P_MAINSTACK", "5")
+    env.setdefault("GT6_MAINSTACK", "5")
     for a in args:
         k, _, v = a.partition("=")
         env[k] = v

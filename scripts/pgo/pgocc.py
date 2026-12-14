@@ -1,7 +1,7 @@
 """Compiler launcher for profile-guided (PGO) builds; scripts/pgo/pgo.py sets it
 as CMAKE_C_COMPILER_LAUNCHER and CMAKE_CXX_COMPILER_LAUNCHER of build_pgo_gen/
 and build_pgo_use/. Ordinary 01.04 builds also use it when LocalPGO.cmake finds
-a private local profile; GT5P_PGO_AUTO=OFF keeps an unprofiled baseline.
+a private local profile; GT6_PGO_AUTO=OFF keeps an unprofiled baseline.
 
     pgocc.py gen <dir>        <compiler> <args...>   IR instrumentation
     pgocc.py use <profdata>   <compiler> <args...>   optimise from a profile
@@ -48,8 +48,8 @@ def main() -> int:
         return subprocess.call(cmd)
     # main.cpp is compiled without the profile: with it, main() is cold and
     # leaves the start of .text, and Bitdefender's Gen:Variant.Lazy flags what
-    # takes its place (docs/release-av.md). GT5P_PGO_PROFILE_MAIN=1 profiles it.
-    if mode == 'use' and os.environ.get('GT5P_PGO_PROFILE_MAIN') != '1' and any(
+    # takes its place (docs/release-av.md). GT6_PGO_PROFILE_MAIN=1 profiles it.
+    if mode == 'use' and os.environ.get('GT6_PGO_PROFILE_MAIN') != '1' and any(
             a.replace('\\', '/').endswith('/src/main.cpp') for a in cmd):
         return subprocess.call(cmd)
     path = os.path.abspath(arg).replace('\\', '/')

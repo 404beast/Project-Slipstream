@@ -16,8 +16,8 @@ function holding all of them:
     trampoline return, SPU_RET, any other return) the registers the members
     write are stored back to ctx->gpr.
 
-Each member's own function then starts with a switch on GT5P_SPU_REGION
-(src/gt5p_spu_native.c): 0 the original code; 1 a tail call into the region
+Each member's own function then starts with a switch on GT6_SPU_REGION
+(src/gt6_spu_native.c): 0 the original code; 1 a tail call into the region
 at that member; 3 the region while g_spu_exp is set (SPU_EXP_AB=1
 SPURS_LANE_CYC=1 flips it every lane-timing window: A/B within one boot).
 Only with the local-store probes compiled out (SPU_LS_NO_PROBES, the
@@ -48,15 +48,15 @@ GPR_WRITE = re.compile(r"ctx->gpr\[(\d+)\](?:\._\w+\[\d+\])?\s*(?:[-+*/|&^]|<<|>
 LABEL = re.compile(r"\bloc_([0-9A-F]+)\b")
 
 PROLOGUE = [
-    f"extern volatile int g_gt5p_spu_region; {MARK}",
-    f"int gt5p_spu_region_init(void); {MARK}",
+    f"extern volatile int g_gt6_spu_region; {MARK}",
+    f"int gt6_spu_region_init(void); {MARK}",
     f"#ifdef SPU_LS_NO_PROBES {MARK}",
-    f"#define GT5P_RG_MODE() (g_gt5p_spu_region >= 0 ? g_gt5p_spu_region : gt5p_spu_region_init()) {MARK}",
+    f"#define GT6_RG_MODE() (g_gt6_spu_region >= 0 ? g_gt6_spu_region : gt6_spu_region_init()) {MARK}",
     f"#else {MARK}",
-    f"#define GT5P_RG_MODE() 0 {MARK}",
+    f"#define GT6_RG_MODE() 0 {MARK}",
     f"#endif {MARK}",
-    f"#ifndef GT5P_RG_CONV {MARK}",
-    f"#define GT5P_RG_CONV {MARK}",
+    f"#ifndef GT6_RG_CONV {MARK}",
+    f"#define GT6_RG_CONV {MARK}",
     f"static inline u128 RU(__m128i x) {{ u128 r; memcpy(&r, &x, 16); return r; }} {MARK}",
     f"static inline __m128i RX(u128 x) {{ __m128i r; memcpy(&r, &x, 16); return r; }} {MARK}",
     f"#endif {MARK}",
@@ -91,8 +91,8 @@ def region_lines(image, members, bodies, all_regs=True):
         regs = written
     promoted = set(regs)
     spill = " ".join(f"ctx->gpr[{n}] = RU(r{n});" for n in written) + " "
-    tail = re.compile(r"__attribute__\(\(musttail\)\) return (gt5p_%s_spu_func_([0-9A-F]{8}))\(ctx\);" % image)
-    name = f"gt5p_{image}_region_{members[0]:08X}"
+    tail = re.compile(r"__attribute__\(\(musttail\)\) return (gt6_%s_spu_func_([0-9A-F]{8}))\(ctx\);" % image)
+    name = f"gt6_{image}_region_{members[0]:08X}"
     out = [f"static void {name}(spu_context* ctx) {{"]
     out += [f"        __m128i r{n} = RX(ctx->gpr[{n}]);" for n in regs]
     out.append("        switch (ctx->pc & 0x3FFFCu) {")
@@ -141,7 +141,7 @@ def patch_image(image, regions, text, all_regs=True):
         bodies, heads = {}, {}
         try:
             for m in members:
-                head = f"void gt5p_{image}_spu_func_{m:08X}(spu_context* ctx) {{"
+                head = f"void gt6_{image}_spu_func_{m:08X}(spu_context* ctx) {{"
                 s = lines.index(head)
                 e = lines.index("}", s + 1)
                 # A member's register-promotion switch (spu_regpromo.py) or native
@@ -157,7 +157,7 @@ def patch_image(image, regions, text, all_regs=True):
             continue
         blocks[min(heads.values())] = [BEGIN] + fn + [END]
         for m, s in heads.items():
-            redirect[s] = (f"        {{ const int _rgm = GT5P_RG_MODE(); if (_rgm == 1 || (_rgm == 3 && g_spu_exp)) {{ "
+            redirect[s] = (f"        {{ const int _rgm = GT6_RG_MODE(); if (_rgm == 1 || (_rgm == 3 && g_spu_exp)) {{ "
                            f"ctx->pc = 0x{m:X}u; __attribute__((musttail)) return {name}(ctx); }} }} {MARK}")
         report.append(f"region 0x{members[0]:X}: {what}")
     out = []

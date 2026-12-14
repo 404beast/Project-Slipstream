@@ -274,8 +274,8 @@ def emit_outputs(
         if insn and elf is None:
             raise SystemExit(f"{p['title']}: --elf is required to emit instruction patches")
         slug = slugify(p["title"])
-        guard = f"g_gt5_patch_{slug}"
-        env = f"GT5_PATCH_{slug.upper()}"
+        guard = f"g_gt6_patch_{slug}"
+        env = f"GT6_PATCH_{slug.upper()}"
         guards.append((guard, env, p["title"], p["author"]))
         for addr in sorted(insn):
             orig = elf.word(addr)
@@ -300,14 +300,14 @@ def emit_outputs(
     for guard, *_ in guards:
         inc.append(f"int {guard} = 0;")
     inc.append("}")
-    inc.append("static const struct { int* guard; const char* env; const char* title; const char* author; } k_gt5_patches[] = {")
+    inc.append("static const struct { int* guard; const char* env; const char* title; const char* author; } k_gt6_patches[] = {")
     for guard, env, title, author in guards:
         t_esc = title.replace("\\", "\\\\").replace('"', '\\"')
         a_esc = author.replace("\\", "\\\\").replace('"', '\\"')
         inc.append(f'    {{ &{guard}, "{env}", "{t_esc}", "{a_esc}" }},')
     inc.append("    { nullptr, nullptr, nullptr, nullptr }")
     inc.append("};")
-    inc.append("static const struct { int* guard; unsigned addr; unsigned len; const unsigned char* bytes; } k_gt5_patch_data[] = {")
+    inc.append("static const struct { int* guard; unsigned addr; unsigned len; const unsigned char* bytes; } k_gt6_patch_data[] = {")
     for guard, addr, raw in datas:
         lit = "".join(f"\\x{b:02X}" for b in raw)
         inc.append(f'    {{ &{guard}, 0x{addr:08X}u, {len(raw)}u, (const unsigned char*)"{lit}" }},')

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream'))
 folder = Path(tempfile.mkdtemp(prefix='scissored-clear-', dir=root / 'scratch'))
 source = (runtime / 'libs/video/rsx_d3d12_backend.c').read_text()
 start = source.index('static int display_rect_clear(')
@@ -122,7 +122,7 @@ int main(void) {
     memset(&dr,0,sizeof dr); CHECK(replay_rect(&dr,&r)==0);
     s_d3d.off_rt[0].w=s_d3d.off_rt[0].gw=1280; s_d3d.off_rt[0].h=s_d3d.off_rt[0].gh=2048;
     CHECK(replay_rect_on(&dr,&r,0)==0);
-    dr.sc_w=391; dr.sc_h=333;   /* GT5P's blurred menu panel */
+    dr.sc_w=391; dr.sc_h=333;   /* GT6's blurred menu panel */
     CHECK(replay_rect_on(&dr,&r,0)==1 && r.left==0 && r.top==0 && r.right==391 && r.bottom==333);
     s_d3d.off_rt[0].w=2560;
     CHECK(replay_rect_on(&dr,&r,0)==1 && r.right==782 && r.bottom==333);

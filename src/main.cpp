@@ -1,5 +1,5 @@
 /**
- * Gran Turismo 5 Prologue Recompiled — entry point
+ * Gran Turismo 6 Recompiled — entry point
  *
  * Brings up the ps3recomp virtual machine, loads EMAIN.ELF at its own
  * addresses, registers the lifted function table, and calls the guest's
@@ -34,12 +34,12 @@
 #include "sys_mutex.h"        /* g_sys_mutexes: who holds what */
 
 #include "elf_loader.h"
-#include "gt5p_settings.h"
-#include "gt5p_patches.h"
-#include "gt5p_debug_export.h"
-#include "gt5p_glyphs.h"
-#include "gt5p_keymap.h"
-#include "gt5p_dpi.h"
+#include "gt6_settings.h"
+#include "gt6_patches.h"
+#include "gt6_debug_export.h"
+#include "gt6_glyphs.h"
+#include "gt6_keymap.h"
+#include "gt6_dpi.h"
 
 /* The lifter's function table, defined in the generated sources. Declared here
  * rather than including generated/ppu_recomp.h: that header defines its own
@@ -83,37 +83,37 @@ void vm_write8(uint64_t a, uint8_t v);
 void vm_write16(uint64_t a, uint16_t v);
 uint64_t vm_read64(uint64_t a);
 extern const char* g_hle_inflight[64];    /* per-thread: HLE currently executing */
-void gt5p_spu_register_all(void);         /* generated: src/gen/spu_workloads.c */
-void gt5p_audio_select_native(void);      /* CPU-dispatched audio images */
-void gt5p_start_present_thread(void);     /* src/gt5p_present.cpp */
+void gt6_spu_register_all(void);         /* generated: src/gen/spu_workloads.c */
+void gt6_audio_select_native(void);      /* CPU-dispatched audio images */
+void gt6_start_present_thread(void);     /* src/gt6_present.cpp */
 }
 
 /* RSX local memory, as cellGcmGetConfiguration reports it (cellGcmSys.c). */
-#define GT5P_LOCAL_MEM_BASE 0xC0000000u
-#define GT5P_LOCAL_MEM_SIZE 0x10000000u
+#define GT6_LOCAL_MEM_BASE 0xC0000000u
+#define GT6_LOCAL_MEM_SIZE 0x10000000u
 
 /* GCM control/label page. cellGcmSys keeps put/get/ref and the label slots
  * here, and the RSX pump reads them every frame. */
-#define GT5P_GCM_CTRL_SIZE  0x00010000u
+#define GT6_GCM_CTRL_SIZE  0x00010000u
 
 /* argv/envp block handed to the guest _start: 64 KB, zeroed after the ELF
  * is loaded, so it must lie outside the image. Per target (argv_base in
  * config/targets.json): 0x00F00000 sits inside the 01.04 image on code
  * nothing reads, but inside 2.11's it wiped a switch's jump table
  * (0x00F03300), and the switch then jumped into its own table. */
-#ifndef GT5P_ARGV_BASE
-#define GT5P_ARGV_BASE      0x00F00000u
+#ifndef GT6_ARGV_BASE
+#define GT6_ARGV_BASE      0x00F00000u
 #endif
 
 /* Main thread stack. The runtime hands ppu_thread stacks out of its own
  * region at 0xD0000000; main is created by us, so it needs one too. 1 MB
  * matches what lv2 gives a title's primary thread. */
-#define GT5P_MAIN_STACK_BASE 0xCFE00000u
-#define GT5P_MAIN_STACK_SIZE 0x00100000u
+#define GT6_MAIN_STACK_BASE 0xCFE00000u
+#define GT6_MAIN_STACK_SIZE 0x00100000u
 
 static ppu_context g_main_ctx;
 
-extern "C" void gt5p_debug_main(FILE* out)
+extern "C" void gt6_debug_main(FILE* out)
 {
     unsigned tid = (unsigned)g_main_ctx.thread_id;
     fprintf(out, "Main PPU context: tid=%u hle=%s lr=%08llX ctr=%08llX\n",
@@ -122,7 +122,7 @@ extern "C" void gt5p_debug_main(FILE* out)
     for (int r = 0; r < 32; r++) fprintf(out, "r%d=%016llX%s", r,
         (unsigned long long)g_main_ctx.gpr[r], r % 4 == 3 ? "\n" : " ");
     /* The guest back chain from r1, as the thread dump prints it for the
-     * other threads (GT5P_STALL_STACKS): saved LR at back+16. Racy read of a
+     * other threads (GT6_STALL_STACKS): saved LR at back+16. Racy read of a
      * live stack, so bounded and guarded. */
     fprintf(out, "Main callers:");
     __try {
@@ -152,7 +152,7 @@ uint64_t ppu_guest_call(uint32_t opd, uint64_t, uint64_t, uint64_t, uint64_t,
 void spurs_set_synth_job_done(int on);                             /* cellSpurs.c */
 extern "C" void spu_sn_defer_set_default(int ticks);                 /* spu_drain.c */
 }
-static void gt5p_guest_caller(uint32_t opd, uint64_t a0, uint64_t a1, uint64_t a2,
+static void gt6_guest_caller(uint32_t opd, uint64_t a0, uint64_t a1, uint64_t a2,
                               uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6,
                               uint64_t a7)
 {
@@ -190,7 +190,7 @@ static uint32_t enclosing_func(uint32_t addr)
 }
 
 #ifdef _WIN32
-/* GT5P_MAINSTACK=<seconds>: after that long, print the main thread's guest call
+/* GT6_MAINSTACK=<seconds>: after that long, print the main thread's guest call
  * chain. The lifter's fragment model leaves the ABI back-chain LR slots zero,
  * so walking is useless; scanning the stack for words that land inside a lifted
  * function is not, and a lifted function's name IS its guest address.
@@ -198,14 +198,14 @@ static uint32_t enclosing_func(uint32_t addr)
  * The runtime has ppu_dump_guest_stack, but it filters to guest < 0x600000 --
  * this title's code runs to 0xBE0AF4, so every address worth seeing here is
  * outside that window. */
-#define GT5P_CODE_LO 0x00010000u
-#define GT5P_CODE_HI GT5P_CODE_END      /* per build: config/targets.json */
+#define GT6_CODE_LO 0x00010000u
+#define GT6_CODE_HI GT6_CODE_END      /* per build: config/targets.json */
 
 static HANDLE g_main_thread;
 static uintptr_t g_last_rip;
 static void dump_hostmap(void);
 
-/* GT5P_GUARD=<watch>:<arm>: spin until the guest word at <arm> becomes
+/* GT6_GUARD=<watch>:<arm>: spin until the guest word at <arm> becomes
  * non-zero, then write-protect <watch>'s page so the runtime's guard handler
  * reports every writer into it.
  *
@@ -223,7 +223,7 @@ static DWORD WINAPI guard_arm(LPVOID spec)
         if (n >= 3 ? (v == want) : (v != 0)) break;
         Sleep(1);
     }
-    fprintf(stderr, "[GT5P] arming page guard on 0x%08X ([0x%08X]=0x%08X)\n",
+    fprintf(stderr, "[GT6] arming page guard on 0x%08X ([0x%08X]=0x%08X)\n",
             watch, arm, vm_read32(arm));
     dump_hostmap();
     fflush(stderr);
@@ -268,7 +268,7 @@ static uint32_t peek32(uint32_t ea)
     return got == 4 ? _byteswap_ulong(w) : 0;
 }
 
-/* GT5P_THREADS=1: with each main-thread sample, every guest thread the runtime
+/* GT6_THREADS=1: with each main-thread sample, every guest thread the runtime
  * created -- where it is and what it last asked the kernel for -- then every
  * kernel mutex that is held and by whom. A deadlock needs both halves: the
  * waiter names the mutex (r3 of syscall 102), the mutex names its owner, and
@@ -385,10 +385,10 @@ static DWORD WINAPI main_stack_dump(LPVOID secs)
             peek32((uint32_t)g_main_ctx.gpr[9]),
             peek32((uint32_t)g_main_ctx.gpr[26]));
 
-    /* GT5P_PEEK=addr[,addr...]: eight guest words at each address, then eight
+    /* GT6_PEEK=addr[,addr...]: eight guest words at each address, then eight
      * more at whatever the first word points to. addr@offset follows one
      * pointer; addr@@offset follows two before adding offset. */
-    if (const char* peek = getenv("GT5P_PEEK")) {
+    if (const char* peek = getenv("GT6_PEEK")) {
         char buf[512];
         strncpy(buf, peek, sizeof buf - 1); buf[sizeof buf - 1] = 0;
         for (char* tok = strtok(buf, ","); tok; tok = strtok(nullptr, ",")) {
@@ -421,10 +421,10 @@ static DWORD WINAPI main_stack_dump(LPVOID secs)
             }
         }
     }
-    /* GT5P_FIND=value: every aligned guest word equal to value in the image
+    /* GT6_FIND=value: every aligned guest word equal to value in the image
      * and the heaps, as "who points at this" (up to 16 hits). Pages never
      * committed are skipped, so the scan cannot fault them in. */
-    if (const char* fv = getenv("GT5P_FIND")) {
+    if (const char* fv = getenv("GT6_FIND")) {
         uint32_t want = (uint32_t)strtoul(fv, nullptr, 0);
         static const uint32_t ranges[][2] = {
             {0x00010000u, 0x02000000u}, {0x10000000u, 0x70000000u}, {0xD0000000u, 0xD0200000u}};
@@ -444,10 +444,10 @@ static DWORD WINAPI main_stack_dump(LPVOID secs)
             }
         }
     }
-    /* GT5P_PEEK_R31=off[,off...]: 64 bytes at main's r31 + each (signed, hex)
+    /* GT6_PEEK_R31=off[,off...]: 64 bytes at main's r31 + each (signed, hex)
      * offset, as words and as text. For an object on the heap, whose address
      * moves from run to run but which a parked main still points at. */
-    if (const char* pk = getenv("GT5P_PEEK_R31")) {
+    if (const char* pk = getenv("GT6_PEEK_R31")) {
         char buf[256];
         strncpy(buf, pk, sizeof buf - 1); buf[sizeof buf - 1] = 0;
         for (char* tok = strtok(buf, ","); tok; tok = strtok(nullptr, ",")) {
@@ -463,13 +463,13 @@ static DWORD WINAPI main_stack_dump(LPVOID secs)
         }
     }
     fprintf(stderr, "[hostchain]%s\n", hoststack);
-    if (getenv("GT5P_THREADS")) dump_threads_and_mutexes();
+    if (getenv("GT6_THREADS")) dump_threads_and_mutexes();
 
     uint32_t last = 0;
     int shown = 0;
     for (int i = 0; i < 2048 && shown < 10; i++) {
         uint32_t w = vm_read32(sp + (uint32_t)i * 4);
-        if (w < GT5P_CODE_LO || w >= GT5P_CODE_HI || w == last) continue;
+        if (w < GT6_CODE_LO || w >= GT6_CODE_HI || w == last) continue;
         uint32_t f = enclosing_func(w);
         if (!f || w - f == 0 || w - f >= 0x4000) continue;   /* not a return site */
         fprintf(stderr, "   func_%08X+0x%-5X\n", f, w - f);
@@ -491,7 +491,7 @@ static DWORD WINAPI main_stack_dump(LPVOID secs)
  * access to a page nothing had explicitly committed kills the process instead
  * of just working. Commits are logged -- a page the guest touches that nothing
  * allocated is still worth knowing about; this makes it survivable, not
- * invisible. GT5P_NO_FAULT_COMMIT=1 lets the fault stand. */
+ * invisible. GT6_NO_FAULT_COMMIT=1 lets the fault stand. */
 extern "C" int ps3_pager_fault(uint32_t addr, int write);   /* ppu_loader.cpp */
 static LONG CALLBACK fault_commit(EXCEPTION_POINTERS* ep)
 {
@@ -513,17 +513,17 @@ static LONG CALLBACK fault_commit(EXCEPTION_POINTERS* ep)
       } }
     if (!VirtualAlloc(page, 0x10000, MEM_COMMIT, PAGE_READWRITE))
         return EXCEPTION_CONTINUE_SEARCH;
-    static LONG n = 0, limit = -1;   /* GT5P_FAULT_LOG=<n>: log the first n (24) */
-    if (limit < 0) { const char* e = getenv("GT5P_FAULT_LOG"); limit = e ? atol(e) : 24; }
+    static LONG n = 0, limit = -1;   /* GT6_FAULT_LOG=<n>: log the first n (24) */
+    if (limit < 0) { const char* e = getenv("GT6_FAULT_LOG"); limit = e ? atol(e) : 24; }
     if (InterlockedIncrement(&n) <= limit)
-        fprintf(stderr, "[GT5P] faulted in guest page 0x%08X (%s) -- committed (host tid %lu, rip exe+0x%llX)\n",
+        fprintf(stderr, "[GT6] faulted in guest page 0x%08X (%s) -- committed (host tid %lu, rip exe+0x%llX)\n",
                 (uint32_t)((uintptr_t)page - (uintptr_t)vm_base),
                 er->ExceptionInformation[0] == 1 ? "write" : "read", GetCurrentThreadId(),
                 (unsigned long long)((uintptr_t)er->ExceptionAddress - (uintptr_t)GetModuleHandleW(NULL)));
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
-/* GT5P_WRITEWATCH=<hex guest ea>[,<delay ms>]: who writes these 8 guest
+/* GT6_WRITEWATCH=<hex guest ea>[,<delay ms>]: who writes these 8 guest
  * bytes. Lifted PPU stores are inlined, so after the delay (default 2000 ms)
  * the host page holding them is made read-only; every write to that page
  * faults here, is single-stepped with the page writable again, and the page
@@ -601,7 +601,7 @@ static DWORD WINAPI write_watch_arm(void* p)
 }
 static void write_watch_start(void)
 {
-    const char* e = getenv("GT5P_WRITEWATCH");
+    const char* e = getenv("GT6_WRITEWATCH");
     if (!e || !*e) return;
     char* end = nullptr;
     s_ww_ea = (uint32_t)strtoul(e, &end, 16) & ~7u;
@@ -617,7 +617,7 @@ static LONG CALLBACK report_crash(EXCEPTION_POINTERS* ep)
         const char* how = er->ExceptionInformation[0] == 0 ? "read"
                         : er->ExceptionInformation[0] == 1 ? "write" : "execute";
         uintptr_t at = (uintptr_t)er->ExceptionInformation[1];
-        fprintf(stderr, "\n[GT5P] ACCESS VIOLATION: %s at host 0x%llX", how,
+        fprintf(stderr, "\n[GT6] ACCESS VIOLATION: %s at host 0x%llX", how,
                 (unsigned long long)at);
         if (vm_base && at >= (uintptr_t)vm_base && at < (uintptr_t)vm_base + 0x100000000ull)
             fprintf(stderr, " = GUEST 0x%08X", (uint32_t)(at - (uintptr_t)vm_base));
@@ -625,14 +625,14 @@ static LONG CALLBACK report_crash(EXCEPTION_POINTERS* ep)
     } else {
         /* A stack overflow (0xC00000FD) lands here too; say so, and on which
          * host thread, or the report starts at the fault chain unexplained. */
-        fprintf(stderr, "\n[GT5P] EXCEPTION 0x%08lX at exe+0x%llX (thread %lu)\n",
+        fprintf(stderr, "\n[GT6] EXCEPTION 0x%08lX at exe+0x%llX (thread %lu)\n",
                 (unsigned long)er->ExceptionCode,
                 (unsigned long long)((uintptr_t)er->ExceptionAddress - (uintptr_t)GetModuleHandleW(NULL)),
                 GetCurrentThreadId());
     }
     { PWSTR nm = nullptr;
       if (SUCCEEDED(GetThreadDescription(GetCurrentThread(), &nm)) && nm) {
-          fprintf(stderr, "[GT5P]   host thread name: %ls\n", nm);
+          fprintf(stderr, "[GT6]   host thread name: %ls\n", nm);
           LocalFree(nm);
       } }
     /* The registers below are the main thread's, which is not much use when a
@@ -641,7 +641,7 @@ static LONG CALLBACK report_crash(EXCEPTION_POINTERS* ep)
      * main_stack_dump. */
     {
         CONTEXT hc = *ep->ContextRecord;
-        fprintf(stderr, "[GT5P]   fault chain:");
+        fprintf(stderr, "[GT6]   fault chain:");
         for (int f = 0; f < 16 && hc.Rip; f++) {
             uint32_t g = ppu_prof_resolve_host((void*)hc.Rip);
             if (g) fprintf(stderr, " func_%08X", g);
@@ -655,10 +655,10 @@ static LONG CALLBACK report_crash(EXCEPTION_POINTERS* ep)
         fputc('\n', stderr);
         /* The names above are the nearest PPU function, which is wrong for
          * lifted SPU code and the runtime: the raw offsets go through
-         * scripts/diag/maplook.py with build/gt5.map. */
+         * scripts/diag/maplook.py with build/gt6.map. */
         hc = *ep->ContextRecord;
         const uintptr_t base = (uintptr_t)GetModuleHandleW(NULL);
-        fprintf(stderr, "[GT5P]   host chain (exe+):");
+        fprintf(stderr, "[GT6]   host chain (exe+):");
         for (int f = 0; f < 24 && hc.Rip; f++) {
             fprintf(stderr, " %llX", (unsigned long long)(hc.Rip - base));
             DWORD64 imgBase = 0;
@@ -683,11 +683,11 @@ static LONG CALLBACK report_crash(EXCEPTION_POINTERS* ep)
         }
     }
     if (ppu_context* c = fault_ctx) {
-        fprintf(stderr, "[GT5P]   faulting thread regs: tid=%llu cia=%08X lr=%08X ctr=%08X",
+        fprintf(stderr, "[GT6]   faulting thread regs: tid=%llu cia=%08X lr=%08X ctr=%08X",
                 (unsigned long long)c->thread_id, (uint32_t)c->cia,
                 (uint32_t)c->lr, (uint32_t)c->ctr);
         for (int r = 0; r < 32; r++)
-            fprintf(stderr, "%s r%d=%llX", r % 8 == 0 ? "\n[GT5P]    " : "", r,
+            fprintf(stderr, "%s r%d=%llX", r % 8 == 0 ? "\n[GT6]    " : "", r,
                     (unsigned long long)c->gpr[r]);
         fputc('\n', stderr);
         /* The host unwind above stops after 16 frames, which in a runaway
@@ -700,7 +700,7 @@ static LONG CALLBACK report_crash(EXCEPTION_POINTERS* ep)
                 return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
             };
             uint32_t sp = (uint32_t)c->gpr[1], last = 0, run = 0, stride = 0; int shown = 0;
-            fprintf(stderr, "[GT5P]   guest back chain from sp=%08X:", sp);
+            fprintf(stderr, "[GT6]   guest back chain from sp=%08X:", sp);
             for (uint32_t n = 0; n < 8000000u && sp >= 0x10000u && shown < 28; n++) {
                 uint32_t up = rd32((uint64_t)sp + 4);          /* low word of the 64-bit back chain */
                 if (up <= sp || up - sp > 0x100000u) {
@@ -723,9 +723,9 @@ static LONG CALLBACK report_crash(EXCEPTION_POINTERS* ep)
             if (run) fprintf(stderr, " (x%u)", run + 1);
             fprintf(stderr, "; stopped at sp=%08X [sp]=%08X %08X\n", sp, rd32(sp), rd32((uint64_t)sp + 4));
             /* What lies above the last frame followed, raw: 96 words. */
-            fprintf(stderr, "[GT5P]   stack above %08X:", sp);
+            fprintf(stderr, "[GT6]   stack above %08X:", sp);
             for (int k = 0; k < 96; k++) {
-                if (k % 8 == 0) fprintf(stderr, "\n[GT5P]     +%03X:", k * 4);
+                if (k % 8 == 0) fprintf(stderr, "\n[GT6]     +%03X:", k * 4);
                 fprintf(stderr, " %08X", rd32((uint64_t)sp + k * 4));
             }
             fputc('\n', stderr);
@@ -734,7 +734,7 @@ static LONG CALLBACK report_crash(EXCEPTION_POINTERS* ep)
              * are just above it. Word pairs (0, code address) only. */
             { uint32_t o2 = (uint32_t)c->gpr[3] & ~7u;
               if (o2 >= 0x10000u) {
-                  fprintf(stderr, "[GT5P]   code addresses on the stack around r3:");
+                  fprintf(stderr, "[GT6]   code addresses on the stack around r3:");
                   for (uint32_t a = o2 - 0x600u; a < o2 + 0x2000u; a += 8) {
                       uint32_t hi = rd32(a), lo = rd32((uint64_t)a + 4);
                       if (!hi && lo >= 0x00010000u && lo < 0x00E40000u && !(lo & 3u))
@@ -744,14 +744,14 @@ static LONG CALLBACK report_crash(EXCEPTION_POINTERS* ep)
               } }
             uint32_t o = (uint32_t)c->gpr[3];
             if (o >= 0x10000u) {
-                fprintf(stderr, "[GT5P]   [r3=%08X]:", o);
+                fprintf(stderr, "[GT6]   [r3=%08X]:", o);
                 for (int k = 0; k < 12; k++) fprintf(stderr, " %08X", rd32((uint64_t)o + k * 4));
                 fputc('\n', stderr);
             }
         }
     }
     ppu_ww_dump_tail();   /* PPU_WWATCH_TAIL=1: the last writes to the watched address */
-    fprintf(stderr, "[GT5P]   r1(SP)=0x%08X r2(TOC)=0x%08X r3=0x%08X LR=0x%08X CTR=0x%08X\n",
+    fprintf(stderr, "[GT6]   r1(SP)=0x%08X r2(TOC)=0x%08X r3=0x%08X LR=0x%08X CTR=0x%08X\n",
             (uint32_t)g_main_ctx.gpr[1], (uint32_t)g_main_ctx.gpr[2],
             (uint32_t)g_main_ctx.gpr[3], (uint32_t)g_main_ctx.lr,
             (uint32_t)g_main_ctx.ctr);
@@ -767,8 +767,8 @@ static void setup_argv(const char* argv0)
      * content directory from argv[0], so passing none leaves it with no data
      * path at all. /app_home is the prefix ppu_fs.cpp strips before appending
      * the rest to the VFS root. */
-    vm_commit(GT5P_ARGV_BASE, 0x10000u);
-    memset(vm_base + GT5P_ARGV_BASE, 0, 0x10000u);
+    vm_commit(GT6_ARGV_BASE, 0x10000u);
+    memset(vm_base + GT6_ARGV_BASE, 0, 0x10000u);
 
     /* argv is an array of 64-bit pointers, not 32-bit.
      *
@@ -782,9 +782,9 @@ static void setup_argv(const char* argv0)
      * envp immediately after. Writing 32-bit entries here made it read every
      * other slot: argv[0] came out as our argv[1] and the rest as NULL, so the
      * title had never seen a single argument -- including its own path. */
-    uint32_t str_ea = GT5P_ARGV_BASE + 0x100;
+    uint32_t str_ea = GT6_ARGV_BASE + 0x100;
     strcpy((char*)(vm_base + str_ea), argv0);
-    vm_write64(GT5P_ARGV_BASE + 0, str_ea);   /* argv[0] */
+    vm_write64(GT6_ARGV_BASE + 0, str_ea);   /* argv[0] */
 
     /* GT5P is configured by its command line, and it is not optional.
      *
@@ -804,13 +804,13 @@ static void setup_argv(const char* argv0)
      *                              0x00E98368 "gamedata"
      *                              0x00E98378 "hddgame"
      * and the path it builds from there is "/dev_bdvd/PS3_GAME/USRDIR" + "/" +
-     * "PDIPFS", which is exactly what cellFs serves. GT5P_ARGS overrides the
+     * "PDIPFS", which is exactly what cellFs serves. GT6_ARGS overrides the
      * whole list (space-separated) for experimenting with the other two. */
-    const char* extra = getenv("GT5P_ARGS");
+    const char* extra = getenv("GT6_ARGS");
     /* gamedata, not bdvd. All three are accepted, but they select different
      * volume formats: bdvd looks for USRDIR/GT.VOL (the retail disc layout)
      * and gamedata looks for PDIPFS, which is what the PSN package ships. */
-    if (!extra || !*extra) extra = "boot_from=" GT5P_BOOT_FROM;
+    if (!extra || !*extra) extra = "boot_from=" GT6_BOOT_FROM;
 
     char args[512];
     strncpy(args, extra, sizeof args - 1);
@@ -821,22 +821,22 @@ static void setup_argv(const char* argv0)
     for (char* tok = strtok(args, " \t"); tok && argc_out < 30;
          tok = strtok(nullptr, " \t")) {
         strcpy((char*)(vm_base + next_str), tok);
-        vm_write64(GT5P_ARGV_BASE + argc_out * 8, next_str);
+        vm_write64(GT6_ARGV_BASE + argc_out * 8, next_str);
         next_str += (uint32_t)strlen(tok) + 1;
         next_str = (next_str + 15) & ~15u;
         argc_out++;
     }
-    vm_write64(GT5P_ARGV_BASE + argc_out * 8, 0);   /* argv[argc] = NULL */
+    vm_write64(GT6_ARGV_BASE + argc_out * 8, 0);   /* argv[argc] = NULL */
 
-    uint32_t envp_ea = GT5P_ARGV_BASE + 0x600;
+    uint32_t envp_ea = GT6_ARGV_BASE + 0x600;
     vm_write64(envp_ea, 0);                   /* envp[0] = NULL, also 64-bit */
 
     g_main_ctx.gpr[3] = argc_out;
-    g_main_ctx.gpr[4] = GT5P_ARGV_BASE;
+    g_main_ctx.gpr[4] = GT6_ARGV_BASE;
     g_main_ctx.gpr[5] = envp_ea;
-    printf("[GT5P] argv[0] = \"%s\" (argc=%u", argv0, argc_out);
+    printf("[GT6] argv[0] = \"%s\" (argc=%u", argv0, argc_out);
     for (uint32_t i = 1; i < argc_out; i++)
-        printf(", \"%s\"", (const char*)(vm_base + vm_read32(GT5P_ARGV_BASE + i * 4)));
+        printf(", \"%s\"", (const char*)(vm_base + vm_read32(GT6_ARGV_BASE + i * 4)));
     printf(")\n");
 }
 
@@ -848,7 +848,7 @@ static void setup_argv(const char* argv0)
 [[noreturn]] static void finish_process(unsigned code)
 {
     fflush(stdout); fflush(stderr);
-    gt5p_debug_shutdown();
+    gt6_debug_shutdown();
 #ifdef _WIN32
     ExitProcess(code);
 #else
@@ -861,7 +861,7 @@ static void setup_argv(const char* argv0)
 extern "C" void (*rsx_d3d12_on_close)(void);
 static void window_closed(void)
 {
-    printf("[GT5P] window closed; exiting\n");
+    printf("[GT6] window closed; exiting\n");
     finish_process(0);
 }
 
@@ -871,14 +871,14 @@ static void window_closed(void)
  * in build/, say -- the working directory is wherever the exe is, nothing is
  * found, and the port used to exit at once. So when the default executable is
  * not where the working directory says, look for it upwards from the exe's
- * own folder and work from there. GT5P_ROOT names the folder outright.
+ * own folder and work from there. GT6_ROOT names the folder outright.
  * Returns 0 when the game cannot be found. */
 static int locate_project_root(void)
 {
-    const char* forced = getenv("GT5P_ROOT");
+    const char* forced = getenv("GT6_ROOT");
     if (forced && *forced) {
         if (!SetCurrentDirectoryA(forced)) {
-            fprintf(stderr, "[GT5P] ERROR: GT5P_ROOT=\"%s\" is not a folder\n", forced);
+            fprintf(stderr, "[GT6] ERROR: GT6_ROOT=\"%s\" is not a folder\n", forced);
             return 0;
         }
         return 1;
@@ -895,7 +895,7 @@ static int locate_project_root(void)
         snprintf(probe, sizeof probe, "%s\\input\\EMAIN.ELF", dir);
         if (GetFileAttributesA(probe) != INVALID_FILE_ATTRIBUTES) {
             SetCurrentDirectoryA(dir);
-            printf("[GT5P] working from %s\n", dir);
+            printf("[GT6] working from %s\n", dir);
             return 1;
         }
     }
@@ -907,7 +907,7 @@ static int locate_project_root(void)
  * false is skipped. This is one table and one loop rather than a run of
  * getenv/_putenv_s pairs in main: that run, together with the startup code,
  * scored as "Gen:Variant.Lazy" in Bitdefender's static heuristic (VirusTotal,
- * release 0.1.2; byte bisection of gt5.exe). Same variables, same values,
+ * release 0.1.2; byte bisection of gt6.exe). Same variables, same values,
  * same precedence as before.
  *
  * - PS3_PPU_PRIO_SCHED=2: guest threads scheduled by their PS3 priority on two
@@ -929,24 +929,24 @@ static int locate_project_root(void)
  *   and never returned from the restore (measured: step's 2nd call stuck at
  *   0x007FAB44; with lowest it continues).
  * - PS3_USLEEP_SKIP_LR: skip the title's frame-pacer sleep (Phase 106);
- *   GT5P_PACER_PAD=1 keeps it.
- * - PAD_MILESTONE_FILES, RSX_SCOPE_LABELS, GT5P_SCREEN_ROLES,
- *   GT5P_TOP_MENU_WORD: the target's measured screen files, so race pipelines
+ *   GT6_PACER_PAD=1 keeps it.
+ * - PAD_MILESTONE_FILES, RSX_SCOPE_LABELS, GT6_SCREEN_ROLES,
+ *   GT6_TOP_MENU_WORD: the target's measured screen files, so race pipelines
  *   are learned and prepared and the settings page knows the screens
- *   (GT5 Phase 36); GT5P_RACE_SCOPE=0 leaves them unset.
- * - GT5P_LISTBOX_VTABLE / _RANGE: the settings page's race-pause check (Phase 117).
+ *   (GT5 Phase 36); GT6_RACE_SCOPE=0 leaves them unset.
+ * - GT6_LISTBOX_VTABLE / _RANGE: the settings page's race-pause check (Phase 117).
  * - PAD_AUTO_INSTALL: the target's install marker (install_prompt_file). On
  *   a first boot the runtime answers the title's optional data-install prompt
  *   with Yes and closes its "Installation complete" dialog, so every player
  *   gets the install; with records on (PS3_FS_VOLMAP) it stores links to
- *   GT.VOL, not copies. GT5P_AUTO_INSTALL=0 leaves the prompt to the player.
+ *   GT.VOL, not copies. GT6_AUTO_INSTALL=0 leaves the prompt to the player.
  * - SPURS_READY_GATE=1: run a workload only while its ready count is nonzero
  *   (Phase 39).
  * - GT5 only (docs/progress-gt5.md): PS3_LWCOND_REAL (Phase 3),
  *   PS3_USER_MEM_ACCOUNT, PS3_PAGE_FAULT=2, PS3_MMAPPER_LV2_AREA (Phase 9;
  *   PS3_MMAPPER_SHM=1 still corrupts the heap), PS3_TIMER_ONESHOT,
  *   GCM_SUBCH1_M2MF (Phase 21), GCM_PARK_TIMEOUT_MS=3000 (Phase 23).
- * - GT5P also gets GCM_SUBCH1_M2MF: it copies levels 3 and up of every track
+ * - GT6 also gets GCM_SUBCH1_M2MF: it copies levels 3 and up of every track
  *   texture into place with NV0039. Without it they stay zero and everything
  *   past a few dozen metres samples black.
  * - GT6 (BCUS98296) also gets PS3_LWCOND_REAL: like GT5, a worker waits once
@@ -969,18 +969,18 @@ static int locate_project_root(void)
  *   SQLITE_NOTADB, and the boot script reran its startup and created a
  *   second organizer, whose teardown deadlocked (docs/LOG.md, 2026-12-02).
  *   Setting PS3_PAGE_FAULT=2 and PS3_MMAPPER_SHM=0 restores the old mode.
- * - GT5P's two paged areas map blocks in one step: PS3_VM_PAGED_AREAS. Copying
+ * - GT6's two paged areas map blocks in one step: PS3_VM_PAGED_AREAS. Copying
  *   them in showed other threads a page of zeros meanwhile. Set it to 0 to go
  *   back to copying.
- * - GT5P also gets GCM_PARK_TIMEOUT_MS=3000: its FIFO normally waits up to
+ * - GT6 also gets GCM_PARK_TIMEOUT_MS=3000: its FIFO normally waits up to
  *   about 600 ms at a closed gate word during the first drive, and the 500 ms
  *   default skipped past a command list that was still being used.
- * - RSX_DISPLAY_SPLIT=1 and GCM_PREPARE_FLIP_ID=1, GT5P only: it renders into
+ * - RSX_DISPLAY_SPLIT=1 and GCM_PREPARE_FLIP_ID=1, GT6 only: it renders into
  *   four display buffers in turn, breaks off a scene to finish and flip the
  *   buffer before, and flips by the id cellGcmSetPrepareFlip returned. With one
  *   shared image the sky, road and cars of the first drive were black.
- * - GCM_SEMA_ACQUIRE=1, GT5P only: the GPU waits at a label until it has the
- *   wanted value, as hardware does. GT5P's movie converter hands each frame
+ * - GCM_SEMA_ACQUIRE=1, GT6 only: the GPU waits at a label until it has the
+ *   wanted value, as hardware does. GT6's movie converter hands each frame
  *   over through one label; with the wait skipped, a release was lost and the
  *   converter ran one frame behind until the movie ended, then hung.
  * - SPURS_WWS_PENDING_POLL_MS=1, GT6 only: a WWS job list with published
@@ -989,7 +989,7 @@ static int locate_project_root(void)
  *   after the job manager's last check, it has set its own ready count to 0
  *   and nothing kicks it again, so the render thread spins on its progress
  *   for ever (docs/LOG.md, 2026-12-03). =0 turns it off.
- * - RSX_VTXGPU_MB=128, GT5P only: room for a frame's vertices (runtime: 48).
+ * - RSX_VTXGPU_MB=128, GT6 only: room for a frame's vertices (runtime: 48).
  *   The paint shop's garage scene needs 72 MB; what did not fit was left out
  *   (rear rims, windows, lamps).
  * - SPURS_LANE_PIN=2: render lanes on cores of their own (Phase 64).
@@ -1017,29 +1017,29 @@ static int locate_project_root(void)
  * The settings file, loaded earlier, has already set any it covers. */
 static void apply_env_defaults()
 {
-    const bool gt5 = !strcmp(GT5P_TITLE_ID, "BCUS98114");
-    const bool gt6 = !strcmp(GT5P_TITLE_ID, "BCUS98296");
-    const char* pad = getenv("GT5P_PACER_PAD");
+    const bool gt5 = !strcmp(GT6_TITLE_ID, "BCUS98114");
+    const bool gt6 = !strcmp(GT6_TITLE_ID, "BCUS98296");
+    const char* pad = getenv("GT6_PACER_PAD");
     const bool pacer = !(pad && pad[0] == '1');
-    const char* scope = getenv("GT5P_RACE_SCOPE");
+    const char* scope = getenv("GT6_RACE_SCOPE");
     const bool stagger = gt5 && !getenv("SPURS_LANE_STAGGER_US");
-    const bool race_scope = GT5P_SCREEN_FILES[0] && GT5P_SCOPE_LABELS[0] && !(scope && scope[0] == '0');
-    const char* ai = getenv("GT5P_AUTO_INSTALL");
+    const bool race_scope = GT6_SCREEN_FILES[0] && GT6_SCOPE_LABELS[0] && !(scope && scope[0] == '0');
+    const char* ai = getenv("GT6_AUTO_INSTALL");
     const bool auto_install = !(ai && ai[0] == '0');
     const struct { const char* name; const char* value; bool when; } defaults[] = {
         {"PS3_PPU_PRIO_SCHED",   "2",                true},
         {"PS3_PPU_CORES",        "topo-ht",          true},
         {"PS3_PPU_PRIO_LOW",     "lowest",           gt5 || gt6},
         {"PS3_PPU_PRIO_LOW_MAX", "2240",             gt5},
-        {"PS3_USLEEP_SKIP_LR",   GT5P_PACER_LR,      pacer},
-        {"PAD_MILESTONE_FILES",  GT5P_SCREEN_FILES,  race_scope},
-        {"RSX_SCOPE_LABELS",     GT5P_SCOPE_LABELS,  race_scope},
-        {"GT5P_SCREEN_ROLES",    GT5P_SCREEN_ROLES,  race_scope},
-        {"GT5P_TOP_MENU_WORD",   GT5P_TOP_MENU_WORD, race_scope},
-        {"GT5P_OPTIONS_WORD",    GT5P_OPTIONS_WORD,  race_scope},
-        {"GT5P_LISTBOX_VTABLE",  GT5P_LISTBOX_VT,    true},
-        {"GT5P_LISTBOX_RANGE",   GT5P_LISTBOX_RANGE, true},
-        {"PAD_AUTO_INSTALL",     GT5P_INSTALL_PROMPT_FILE, auto_install},
+        {"PS3_USLEEP_SKIP_LR",   GT6_PACER_LR,      pacer},
+        {"PAD_MILESTONE_FILES",  GT6_SCREEN_FILES,  race_scope},
+        {"RSX_SCOPE_LABELS",     GT6_SCOPE_LABELS,  race_scope},
+        {"GT6_SCREEN_ROLES",    GT6_SCREEN_ROLES,  race_scope},
+        {"GT6_TOP_MENU_WORD",   GT6_TOP_MENU_WORD, race_scope},
+        {"GT6_OPTIONS_WORD",    GT6_OPTIONS_WORD,  race_scope},
+        {"GT6_LISTBOX_VTABLE",  GT6_LISTBOX_VT,    true},
+        {"GT6_LISTBOX_RANGE",   GT6_LISTBOX_RANGE, true},
+        {"PAD_AUTO_INSTALL",     GT6_INSTALL_PROMPT_FILE, auto_install},
         {"SPURS_READY_GATE",     "1",                true},
         {"PS3_LWCOND_REAL",      "1",                gt5 || gt6},
         {"PS3_USER_MEM_ACCOUNT", "1",                gt5 || gt6},
@@ -1047,15 +1047,15 @@ static void apply_env_defaults()
         {"PS3_PAGE_FAULT",       "2",                gt5},
         {"PS3_PAGE_FAULT",       "1",                gt6},
         {"PS3_MMAPPER_SHM",      "1",                gt6},
-        {"PS3_VM_PAGED_AREAS",   "30000000,60000000", gt5},
+        {"PS3_VM_PAGED_AREAS",   "30000000,60000000", gt6},
         {"SPURS_WWS_PENDING_POLL_MS", "1",           gt6},
-        {"RSX_VTXGPU_MB",        "128",              gt5},
+        {"RSX_VTXGPU_MB",        "128",              gt6},
         {"PS3_MMAPPER_LV2_AREA", "1",                gt5 || gt6},
-        {"GCM_SUBCH1_M2MF",      "1",                gt5 || gt5},
-        {"GCM_PARK_TIMEOUT_MS",  "3000",             gt5 || gt5},
-        {"RSX_DISPLAY_SPLIT",    "1",                gt5},
-        {"GCM_PREPARE_FLIP_ID",  "1",                gt5},
-        {"GCM_SEMA_ACQUIRE",     "1",                gt5},
+        {"GCM_SUBCH1_M2MF",      "1",                gt5 || gt6},
+        {"GCM_PARK_TIMEOUT_MS",  "3000",             gt5 || gt6},
+        {"RSX_DISPLAY_SPLIT",    "1",                gt6},
+        {"GCM_PREPARE_FLIP_ID",  "1",                gt6},
+        {"GCM_SEMA_ACQUIRE",     "1",                gt6},
         {"SPURS_LANE_PIN",       "2",                true},
         {"SPURS_LANE_STAGGER_MS", "0",               stagger},
         {"SPURS_LANE_PIN_SCOPE", "1",                gt5 && race_scope},
@@ -1084,15 +1084,15 @@ int main(int argc, char* argv[])
     setvbuf(stdout, out_buf, _IOFBF, sizeof out_buf);
     setvbuf(stderr, err_buf, _IOFBF, sizeof err_buf);
 
-    /* gt5p_settings.toml, before anything below reads the environment: the
+    /* gt6_settings.toml, before anything below reads the environment: the
      * settings are handed to the runtime as environment variables that are
-     * not already set (see gt5p_settings.h). */
+     * not already set (see gt6_settings.h). */
     /* The opening movie's screen for "Skip opening movie", before the
      * settings turn that option into PAD_SKIP_MOVIE. */
-    if (GT5P_MOVIE_SCREEN[0] && !getenv("GT5P_MOVIE_SCREEN")) _putenv_s("GT5P_MOVIE_SCREEN", GT5P_MOVIE_SCREEN);
-    gt5p_settings_load();
+    if (GT6_MOVIE_SCREEN[0] && !getenv("GT6_MOVIE_SCREEN")) _putenv_s("GT6_MOVIE_SCREEN", GT6_MOVIE_SCREEN);
+    gt6_settings_load();
     /* Real pixels at any Windows display scale (#97), before any window. */
-    gt5p_dpi::make_process_aware();
+    gt6_dpi::make_process_aware();
 
     /* Quiet for every launch path, including IDE output pipes and the debug
      * export's log pipes. The runtime otherwise treats redirected stderr as
@@ -1104,22 +1104,22 @@ int main(int argc, char* argv[])
     if (argc <= 1 && !locate_project_root()) {
         const char* msg =
             "The game files were not found.\n\n"
-            "Run tourline5.exe to select your storage and game files.\n"
+            "Run slipstream.exe to select your storage and game files.\n"
             "It is beside this engine in a source build, or one folder above\n"
             "the runtime folder in a player package.\n\n"
             "Developer launches can still use the project layout: a folder holding\n"
             "input\\EMAIN.ELF (the decrypted executable) and input\\pkg\\\n"
             "(PARAM.SFO and USRDIR). It looks in the current folder and in the\n"
-            "folders above the exe. Set GT5P_ROOT to that folder to name it.";
-        fprintf(stderr, "[GT5P] ERROR: %s\n", msg);
-        if (by_hand) MessageBoxA(NULL, msg, "Project Tourline 5", MB_OK | MB_ICONERROR);
+            "folders above the exe. Set GT6_ROOT to that folder to name it.";
+        fprintf(stderr, "[GT6] ERROR: %s\n", msg);
+        if (by_hand) MessageBoxA(NULL, msg, "Project Slipstream", MB_OK | MB_ICONERROR);
         return EXIT_FAILURE;
     }
 
     rsx_d3d12_on_close = window_closed;
-    gt5p_debug_init();
-    gt5p_keymap_init();   /* the keyboard's bindings ([keyboard], PAD_KEYMAP) */
-    gt5p_glyphs_init();   /* button prompts for the device in use (GT5P_GLYPHS=0: off) */
+    gt6_debug_init();
+    gt6_keymap_init();   /* the keyboard's bindings ([keyboard], PAD_KEYMAP) */
+    gt6_glyphs_init();   /* button prompts for the device in use (GT6_GLYPHS=0: off) */
 
     apply_env_defaults();
 
@@ -1131,9 +1131,9 @@ int main(int argc, char* argv[])
      * idle for them because they may not move: runs of 100 to 300 ms frames with the renderer waiting for
      * commands (Phase 237). One class up, every game thread except the idle band is above an ordinary
      * program's threads and the order among the game's own threads is unchanged.
-     * GT5P_PRIORITY_CLASS=normal for the old class, =high for one more. Not for offline preparation. */
-    { const char* cls = getenv("GT5P_PRIORITY_CLASS");
-      const char* offline = getenv("GT5P_SHADER_PRECOMPILE_ONLY");
+     * GT6_PRIORITY_CLASS=normal for the old class, =high for one more. Not for offline preparation. */
+    { const char* cls = getenv("GT6_PRIORITY_CLASS");
+      const char* offline = getenv("GT6_SHADER_PRECOMPILE_ONLY");
       const DWORD want = cls && !_stricmp(cls, "normal") ? 0
                        : cls && !_stricmp(cls, "high")   ? HIGH_PRIORITY_CLASS
                        : ABOVE_NORMAL_PRIORITY_CLASS;
@@ -1144,18 +1144,18 @@ int main(int argc, char* argv[])
      * on Windows, and the runtime paces the SPU job poll, the present thread
      * and guest usleep with short sleeps: the agreement screen ran at 12.8
      * frames a second, exactly five such sleeps a frame (docs/progress.md,
-     * Phase 27). GT5P_TIMER_RES=0 leaves the system default, to compare. */
+     * Phase 27). GT6_TIMER_RES=0 leaves the system default, to compare. */
     {
-        const char* tr = getenv("GT5P_TIMER_RES");
+        const char* tr = getenv("GT6_TIMER_RES");
         if (!tr || tr[0] != '0') timeBeginPeriod(1);
     }
 
     /* A run that is killed, as the test scripts stop one, loses whatever is
      * still in those buffers: up to 64 KB, which hid everything the title
      * logged after choosing a manufacturer (Phase 41). Flush both every
-     * GT5P_FLUSH_MS (default 1000; 0 turns it off). */
+     * GT6_FLUSH_MS (default 1000; 0 turns it off). */
     {
-        const char* fe = getenv("GT5P_FLUSH_MS");
+        const char* fe = getenv("GT6_FLUSH_MS");
         static DWORD flush_ms = fe ? (DWORD)strtoul(fe, nullptr, 10) : 1000;
         if (flush_ms)
             CreateThread(nullptr, 0, [](LPVOID) -> DWORD {
@@ -1163,36 +1163,36 @@ int main(int argc, char* argv[])
             }, nullptr, 0, nullptr);
     }
 
-    /* GT5P_HEAP_LOG=<seconds>: the process heap's summary on stderr that often
+    /* GT6_HEAP_LOG=<seconds>: the process heap's summary on stderr that often
      * (off unless set; the walk locks the heap for tens of ms). */
-    if (const char* hl = getenv("GT5P_HEAP_LOG")) {
+    if (const char* hl = getenv("GT6_HEAP_LOG")) {
         static DWORD heap_s = (DWORD)strtoul(hl, nullptr, 10);
         if (heap_s)
             CreateThread(nullptr, 0, [](LPVOID) -> DWORD {
-                for (;;) { Sleep(heap_s * 1000u); fprintf(stderr, "[heap] "); gt5p_heap_summary(stderr); }
+                for (;;) { Sleep(heap_s * 1000u); fprintf(stderr, "[heap] "); gt6_heap_summary(stderr); }
             }, nullptr, 0, nullptr);
     }
 
-    printf("=== Gran Turismo 5 Prologue Recompiled ===\n");
+    printf("=== Gran Turismo 6 Recompiled ===\n");
     printf("Built with ps3recomp | %llu lifted functions\n\n",
            (unsigned long long)function_table_count);
 
 #ifdef _WIN32
     ps3_install_guest_ptr_trap();
-    if (!getenv("GT5P_NO_FAULT_COMMIT"))
+    if (!getenv("GT6_NO_FAULT_COMMIT"))
         AddVectoredExceptionHandler(1, fault_commit);
     write_watch_start();   /* after fault_commit, so it runs first */
     SetUnhandledExceptionFilter(report_crash);
-    /* GT5P_CRASH_TEST=<ms>: after that delay a host thread raises a write
+    /* GT6_CRASH_TEST=<ms>: after that delay a host thread raises a write
      * access violation at a host address outside guest memory (a real write
      * to a low address could be taken by the guest-pointer trap), to try the
      * crash path end to end: report_crash, then the launcher's crash report.
      * Off unless set. */
-    if (const char* ct = getenv("GT5P_CRASH_TEST")) {
+    if (const char* ct = getenv("GT6_CRASH_TEST")) {
         static DWORD delay_ms = (DWORD)strtoul(ct, nullptr, 10);
         CreateThread(nullptr, 0, [](LPVOID) -> DWORD {
             Sleep(delay_ms);
-            fprintf(stderr, "[GT5P] GT5P_CRASH_TEST: crashing on purpose\n");
+            fprintf(stderr, "[GT6] GT6_CRASH_TEST: crashing on purpose\n");
             const ULONG_PTR info[2] = {1, (ULONG_PTR)0xDEAD0000DEAD0000ull};
             RaiseException(EXCEPTION_ACCESS_VIOLATION, EXCEPTION_NONCONTINUABLE, 2, info);
             return 0;
@@ -1203,20 +1203,20 @@ int main(int argc, char* argv[])
     /* Move the HLE-visible GCM window (labels, control register, and the 16 KB
      * of offset tables) off this title's heap. The selected base is in
      * config/targets.json; it must be set before any guest code. */
-    ppu_hle_inject_base = GT5P_GCM_CTRL_BASE;
+    ppu_hle_inject_base = GT6_GCM_CTRL_BASE;
 
     if (int32_t rc = vm_init()) {
-        fprintf(stderr, "[GT5P] ERROR: VM init failed (0x%08X)\n", (unsigned)rc);
+        fprintf(stderr, "[GT6] ERROR: VM init failed (0x%08X)\n", (unsigned)rc);
         return EXIT_FAILURE;
     }
-    printf("[GT5P] VM initialised (base=%p)\n", (void*)vm_base);
+    printf("[GT6] VM initialised (base=%p)\n", (void*)vm_base);
 
     vm_commit(0, 0x10000);                                   /* null-page guard  */
-    vm_commit(GT5P_GCM_CTRL_BASE, GT5P_GCM_CTRL_SIZE);
-    memset(vm_base + GT5P_GCM_CTRL_BASE, 0, GT5P_GCM_CTRL_SIZE);
-    vm_commit(GT5P_LOCAL_MEM_BASE, GT5P_LOCAL_MEM_SIZE);     /* RSX local memory */
-    printf("[GT5P] GCM control page + %u MB RSX local memory committed\n",
-           GT5P_LOCAL_MEM_SIZE / (1024 * 1024));
+    vm_commit(GT6_GCM_CTRL_BASE, GT6_GCM_CTRL_SIZE);
+    memset(vm_base + GT6_GCM_CTRL_BASE, 0, GT6_GCM_CTRL_SIZE);
+    vm_commit(GT6_LOCAL_MEM_BASE, GT6_LOCAL_MEM_SIZE);     /* RSX local memory */
+    printf("[GT6] GCM control page + %u MB RSX local memory committed\n",
+           GT6_LOCAL_MEM_SIZE / (1024 * 1024));
 
     /* NPUA80075 is an HDD title (PARAM.SFO CATEGORY=HG), so the disc, hdd-game
      * and app_home roots all have to land on the extracted package. */
@@ -1225,16 +1225,16 @@ int main(int argc, char* argv[])
         if (!vfs || !*vfs) vfs = ".";
         cellfs_set_root_path(vfs);
 
-        /* GT5P_GAME_DIR: the folder holding PARAM.SFO and USRDIR, relative to
+        /* GT6_GAME_DIR: the folder holding PARAM.SFO and USRDIR, relative to
          * the root and with a trailing slash. */
         static char game_dir[512], pdipfs_dir[600];
-        const char* gd = getenv("GT5P_GAME_DIR");
+        const char* gd = getenv("GT6_GAME_DIR");
         snprintf(game_dir, sizeof game_dir, "%s", gd && *gd ? gd : "input/pkg/");
         snprintf(pdipfs_dir, sizeof pdipfs_dir, "%sUSRDIR/PDIPFS/", game_dir);
 
         cellfs_add_path_mapping("/dev_bdvd/PS3_GAME/",          game_dir);
-#ifdef GT5P_HDD_TITLE
-        cellfs_add_path_mapping("/dev_hdd0/game/" GT5P_TITLE_ID "/", game_dir);
+#ifdef GT6_HDD_TITLE
+        cellfs_add_path_mapping("/dev_hdd0/game/" GT6_TITLE_ID "/", game_dir);
 #endif
         cellfs_add_path_mapping("/app_home/",                   game_dir);
         cellfs_add_path_mapping("/dev_hdd0/",                   "gamedata/dev_hdd0/");
@@ -1243,7 +1243,7 @@ int main(int argc, char* argv[])
          * working directory is its own USRDIR. Nothing here has a cwd, so map
          * the prefix explicitly. */
         cellfs_add_path_mapping("PDIPFS/",                      pdipfs_dir);
-        printf("[GT5P] cellFs root=\"%s\" (%s game dir -> %s)\n", vfs, GT5P_TITLE_ID, game_dir);
+        printf("[GT6] cellFs root=\"%s\" (%s game dir -> %s)\n", vfs, GT6_TITLE_ID, game_dir);
 
         /* Give cellGame the real ids. Without this the HLE answers every
          * cellGame/cellDiscGame query with its built-in fallback, and this
@@ -1252,7 +1252,7 @@ int main(int argc, char* argv[])
          * from it (/dev_hdd0/game/<id>/...). */
         {
             char sfo[512];
-            /* The player launcher supplies an absolute GT5P_GAME_DIR while
+            /* The player launcher supplies an absolute GT6_GAME_DIR while
              * PS3_VFS_ROOT points at writable user data on another drive.
              * Match cellFs's absolute-mapping handling for this direct read. */
             const bool absolute_game_dir = game_dir[0] == '/' || game_dir[0] == '\\' ||
@@ -1267,48 +1267,48 @@ int main(int argc, char* argv[])
     /* video.resolution = "1080p": tell the game the display is 1080p. The
      * runtime reports 720p unless told otherwise, and the game renders at what
      * it is told; it supported 1080p on the console. The present window
-     * follows (gt5p_present.cpp). */
-    if (gt5p_settings().resolution >= 1080) {
+     * follows (gt6_present.cpp). */
+    if (gt6_settings().resolution >= 1080) {
         cellVideoOut_set_resolution(1 /* CELL_VIDEO_OUT_RESOLUTION_1080 */);
-        printf("[GT5P] reporting a 1920x1080 display\n");
+        printf("[GT6] reporting a 1920x1080 display\n");
     }
     /* 1440p and 2160p (4K): the game is told 1080p and lays out and frames
      * everything as it would there; the backend renders its full-screen
      * surfaces that many rows tall (RSX_RENDER_HEIGHT), so the picture is the
      * same, natively sharper. The window is 2560x1440 / 3440x1440 ultrawide,
-     * or 3840x2160 / 5120x2160. GT5P_RENDER_NATIVE=0: render at 1080p and let
+     * or 3840x2160 / 5120x2160. GT6_RENDER_NATIVE=0: render at 1080p and let
      * the output pass scale it up instead. */
-    const int res = gt5p_settings().resolution;
+    const int res = gt6_settings().resolution;
     const bool res1440 = res == 1440, res_hi = res > 1080;
     if (res_hi && !getenv("RSX_OUTPUT_SIZE")) {
-        const char* uw = getenv("GT5P_ULTRAWIDE");
+        const char* uw = getenv("GT6_ULTRAWIDE");
         const bool w = uw && uw[0] && uw[0] != '0';
         _putenv_s("RSX_OUTPUT_SIZE", res1440 ? (w ? "3440x1440" : "2560x1440") : (w ? "5120x2160" : "3840x2160"));
     }
-    { const char* nat = getenv("GT5P_RENDER_NATIVE");
+    { const char* nat = getenv("GT6_RENDER_NATIVE");
       if (res_hi && !(nat && nat[0] == '0') && !getenv("RSX_RENDER_HEIGHT"))
           _putenv_s("RSX_RENDER_HEIGHT", res1440 ? "1440" : "2160"); }
     /* GT5 at 1080p draws its race into a 1280x1080 surface and stretches it
      * to 1920: soft, stair-stepped edges. With the scaling paths on at 1080
      * rows (no extra rows) the backend draws that surface 1920 wide
      * (RSX_RACE_FULLWIDTH; =0 keeps 1280). docs/progress-gt5.md, Phase 27. */
-    if (!strcmp(GT5P_TITLE_ID, "BCUS98114") && res == 1080 && !getenv("RSX_RENDER_HEIGHT"))
+    if (!strcmp(GT6_TITLE_ID, "BCUS98114") && res == 1080 && !getenv("RSX_RENDER_HEIGHT"))
         _putenv_s("RSX_RENDER_HEIGHT", "1080");
 
     lv2_register_all_syscalls(&g_lv2_syscalls);
 
     const char* elf_path = argc > 1 ? argv[1] : "input/EMAIN.ELF";
-    printf("[GT5P] Loading ELF: %s\n", elf_path);
+    printf("[GT6] Loading ELF: %s\n", elf_path);
     ElfLoadResult elf = load_elf_into_vm(elf_path);
     if (!elf.success) {
-        fprintf(stderr, "[GT5P] ERROR: failed to load %s\n", elf_path);
+        fprintf(stderr, "[GT6] ERROR: failed to load %s\n", elf_path);
         vm_shutdown();
         return EXIT_FAILURE;
     }
-    /* GT5P_POKE_BOOT=addr=value[,...]: write guest words (hex, as the guest
+    /* GT6_POKE_BOOT=addr=value[,...]: write guest words (hex, as the guest
      * reads them) into the loaded image before it runs. A diagnostic, for
      * data the title reads once at start (Phase 121's aspect table). */
-    if (const char* e = getenv("GT5P_POKE_BOOT")) {
+    if (const char* e = getenv("GT6_POKE_BOOT")) {
         for (const char* p = e; p && *p;) {
             char* q = nullptr;
             const uint32_t a = (uint32_t)strtoul(p, &q, 16);
@@ -1316,28 +1316,28 @@ int main(int argc, char* argv[])
                 const uint32_t v = (uint32_t)strtoul(q + 1, &q, 16);
                 const uint32_t be = _byteswap_ulong(v);
                 memcpy(vm_base + a, &be, 4);
-                printf("[GT5P] poke 0x%08X = 0x%08X\n", a, v);
+                printf("[GT6] poke 0x%08X = 0x%08X\n", a, v);
             }
             p = q ? strchr(q, ',') : nullptr; if (p) p++;
         }
     }
 
-    /* GT5P_ULTRAWIDE=1: a 21:9 picture. The title takes its aspect ratios once,
+    /* GT6_ULTRAWIDE=1: a 21:9 picture. The title takes its aspect ratios once,
      * at boot, from two constants (docs/plan-ultrawide.md): aspect_16_9_float
      * for its cameras and the race HUD (64/27 there: a 21:9 projection, the
      * same vertical field of view), ui_aspect_16_9_float for the menus' 2D
      * layout (centred at 16:9 proportions). A third,
      * scene_camera_aspect_16_9_float, is the scene cameras' (the main menu's
      * background, the dealer, the pit), set through func_005E8020;
-     * GT5P_ULTRAWIDE_CAM=0 leaves it. The window is made 21:9 too
-     * (RSX_ULTRAWIDE, read by the backend). GT5P_ULTRAWIDE_UI=0 leaves the
+     * GT6_ULTRAWIDE_CAM=0 leaves it. The window is made 21:9 too
+     * (RSX_ULTRAWIDE, read by the backend). GT6_ULTRAWIDE_UI=0 leaves the
      * menus' constant alone (stretched menus). */
-    { const char* uw = getenv("GT5P_ULTRAWIDE");
-      if (uw && uw[0] && uw[0] != '0' && GT5P_ASPECT_ADDR[0]) {
-          const char* ui = getenv("GT5P_ULTRAWIDE_UI");
-          const char* cam = getenv("GT5P_ULTRAWIDE_CAM");
-          const char* addrs[3] = { GT5P_ASPECT_ADDR, (ui && ui[0] == '0') ? "" : GT5P_UI_ASPECT_ADDR,
-                                   (cam && cam[0] == '0') ? "" : GT5P_CAM_ASPECT_ADDR };
+    { const char* uw = getenv("GT6_ULTRAWIDE");
+      if (uw && uw[0] && uw[0] != '0' && GT6_ASPECT_ADDR[0]) {
+          const char* ui = getenv("GT6_ULTRAWIDE_UI");
+          const char* cam = getenv("GT6_ULTRAWIDE_CAM");
+          const char* addrs[3] = { GT6_ASPECT_ADDR, (ui && ui[0] == '0') ? "" : GT6_UI_ASPECT_ADDR,
+                                   (cam && cam[0] == '0') ? "" : GT6_CAM_ASPECT_ADDR };
           /* Each may list several addresses ("0x...,0x..."): 2.11 keeps two
            * copies of the menus' and the scene cameras' constants. */
           for (const char* as : addrs) {
@@ -1351,11 +1351,11 @@ int main(int argc, char* argv[])
                   /* 64/27 (2560x1080, 5120x2160), or 43/18 for 3440x1440. */
                   const uint32_t be = _byteswap_ulong(res1440 ? 0x4018E38Eu : 0x4017B426u);
                   memcpy(vm_base + a, &be, 4);
-                  printf("[GT5P] ultrawide: 21:9 aspect at 0x%08X\n", a);
-              } else fprintf(stderr, "[GT5P] ultrawide: 0x%08X is not 16/9 (%08X); not patched\n", a, _byteswap_ulong(cur));
+                  printf("[GT6] ultrawide: 21:9 aspect at 0x%08X\n", a);
+              } else fprintf(stderr, "[GT6] ultrawide: 0x%08X is not 16/9 (%08X); not patched\n", a, _byteswap_ulong(cur));
             }
           }
-          /* Rendered natively 21:9 (RSX_ULTRAWIDE=2) unless GT5P_ULTRAWIDE=
+          /* Rendered natively 21:9 (RSX_ULTRAWIDE=2) unless GT6_ULTRAWIDE=
            * anamorphic (=1: the swap chain stretches a 16:9 frame). */
           if (!getenv("RSX_ULTRAWIDE")) _putenv_s("RSX_ULTRAWIDE", (uw[0] == 'a' || uw[0] == 'A') ? "1" : "2");
           if (res1440 && !getenv("RSX_ULTRAWIDE_ASPECT")) _putenv_s("RSX_ULTRAWIDE_ASPECT", "2.3888889");
@@ -1363,38 +1363,38 @@ int main(int argc, char* argv[])
            * menus' centred layout. */
           if (ui && ui[0] == '0' && !getenv("RSX_ULTRAWIDE_EDGES")) _putenv_s("RSX_ULTRAWIDE_EDGES", "0");
       } }
-    gt5p_patches_apply_boot();
+    gt6_patches_apply_boot();
 
     ppu_hle_register_all();
     ppu_sysprx_register();
     printf("[HLE] ps3recomp NID registry: %u handlers\n", ps3_hle_count());
 
     ppu_recomp_register();
-    extern void gt5p_controls_install();
-    gt5p_controls_install();
+    extern void gt6_controls_install();
+    gt6_controls_install();
     ppu_install_thread_trampoline();
-    if (!getenv("GT5P_NO_GUEST_CALLER")) g_ps3_guest_caller = gt5p_guest_caller;
+    if (!getenv("GT6_NO_GUEST_CALLER")) g_ps3_guest_caller = gt6_guest_caller;
     /* Whether the runtime invents a completion event for each SPURS job. This
      * build's jobs send their own (config/targets.json). GT5's stand-ins
      * reached its SPU printf queue and sound query queue on every sound pass,
-     * and the music stopped after a second: GT5P_SPURS_SYNTH_DONE=1|0
+     * and the music stopped after a second: GT6_SPURS_SYNTH_DONE=1|0
      * overrides the build's setting. */
-    { const char* e = getenv("GT5P_SPURS_SYNTH_DONE");
-      spurs_set_synth_job_done(e ? (e[0] != '0') : GT5P_SPURS_SYNTH_DONE); }
+    { const char* e = getenv("GT6_SPURS_SYNTH_DONE");
+      spurs_set_synth_job_done(e ? (e[0] != '0') : GT6_SPURS_SYNTH_DONE); }
     /* Ticks a DMA-list stall-and-notify interrupt is held off
      * (config/targets.json spu_sn_defer; SPU_SN_DEFER=<n> overrides). */
-    spu_sn_defer_set_default(GT5P_SPU_SN_DEFER);
-#if GT5P_ENABLE_SPU
-    gt5p_spu_register_all();   /* after the ELF load: fingerprints the loaded image */
+    spu_sn_defer_set_default(GT6_SPU_SN_DEFER);
+#if GT6_ENABLE_SPU
+    gt6_spu_register_all();   /* after the ELF load: fingerprints the loaded image */
 #else
-    fprintf(stderr, "[GT5P] SPU images not built (GT5P_ENABLE_SPU=OFF): no SPU workloads registered\n");
+    fprintf(stderr, "[GT6] SPU images not built (GT6_ENABLE_SPU=OFF): no SPU workloads registered\n");
 #endif
-    gt5p_audio_select_native(); /* before any SPU job or lookup cache can run */
+    gt6_audio_select_native(); /* before any SPU job or lookup cache can run */
 
     uint32_t entry_addr = (uint32_t)elf.func_addr;
     auto entry_func = dispatch_lookup(entry_addr);
     if (!entry_func) {
-        fprintf(stderr, "[GT5P] ERROR: entry 0x%08X is not in the lifted function "
+        fprintf(stderr, "[GT6] ERROR: entry 0x%08X is not in the lifted function "
                         "table.\n", entry_addr);
         vm_shutdown();
         return EXIT_FAILURE;
@@ -1412,17 +1412,17 @@ int main(int argc, char* argv[])
      * kernel objects cannot tell from "nobody": sys_mutex uses owner 0 as its
      * free marker, and sys_ppu_thread_get_id reports a sentinel. The first
      * thread the title creates also took slot 0 and id 1 -- main's by rights.
-     * GT5P_NO_MAIN_ID=1 restores the old behaviour for comparison. */
-    if (!getenv("GT5P_NO_MAIN_ID")) {
+     * GT6_NO_MAIN_ID=1 restores the old behaviour for comparison. */
+    if (!getenv("GT6_NO_MAIN_ID")) {
         g_main_ctx.thread_id = ppu_thread_register_main();
         /* 1001 is the primary priority in this executable's process
          * parameters (RPCS3 logs it at load). The title compares the
          * priorities of the threads it creates against it. */
         ppu_thread_set_main_priority(1001);
-        /* GT5P_PRIO_HANDOFF=1: make a thread that creates a higher-priority
+        /* GT6_PRIO_HANDOFF=1: make a thread that creates a higher-priority
          * one wait until it first blocks, as lv2 would. An experiment, off by
          * default: measured, it did not remove the boot's bad runs. */
-        ppu_thread_set_prio_handoff(getenv("GT5P_PRIO_HANDOFF") ? 1 : 0);
+        ppu_thread_set_prio_handoff(getenv("GT6_PRIO_HANDOFF") ? 1 : 0);
     }
 
     /* Give the main thread an actual stack.
@@ -1440,8 +1440,8 @@ int main(int argc, char* argv[])
      * [obj+0x64] == 4 on main immediately after its constructor and 0 on the
      * worker, which is what stalls the sixth load. */
     {
-        const uint32_t stack_size = GT5P_MAIN_STACK_SIZE;
-        const uint32_t stack_base = GT5P_MAIN_STACK_BASE;
+        const uint32_t stack_size = GT6_MAIN_STACK_SIZE;
+        const uint32_t stack_base = GT6_MAIN_STACK_BASE;
         vm_commit(stack_base, stack_size);
         memset(vm_base + stack_base, 0, stack_size);
         /* 16-byte aligned, with room for the caller's frame header, and a NULL
@@ -1449,7 +1449,7 @@ int main(int argc, char* argv[])
         uint32_t sp = (stack_base + stack_size - 0x200) & ~0xFu;
         vm_write64(sp, 0);
         g_main_ctx.gpr[1] = sp;
-        printf("[GT5P] main stack 0x%08X..0x%08X, SP=0x%08X\n",
+        printf("[GT6] main stack 0x%08X..0x%08X, SP=0x%08X\n",
                stack_base, stack_base + stack_size, sp);
     }
     /* argv[0] is not cosmetic here: the filesystem setup strcmps it against
@@ -1461,9 +1461,9 @@ int main(int argc, char* argv[])
                    : "/dev_bdvd/PS3_GAME/USRDIR/EMAIN.SELF");
 
 #ifdef _WIN32
-    if (getenv("GT5P_HOSTMAP")) dump_hostmap();
+    if (getenv("GT6_HOSTMAP")) dump_hostmap();
 
-    if (const char* secs = getenv("GT5P_MAINSTACK")) {
+    if (const char* secs = getenv("GT6_MAINSTACK")) {
         DuplicateHandle(GetCurrentProcess(), GetCurrentThread(),
                         GetCurrentProcess(), &g_main_thread,
                         THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, 0);
@@ -1473,20 +1473,20 @@ int main(int argc, char* argv[])
 #endif
 
 #ifdef _WIN32
-    if (char* g = getenv("GT5P_GUARD"))
+    if (char* g = getenv("GT6_GUARD"))
         CreateThread(nullptr, 0, guard_arm, g, 0, nullptr);
 #endif
 
-    gt5p_start_present_thread();
+    gt6_start_present_thread();
 
-    if (const char* only = getenv("GT5P_SHADER_PRECOMPILE_ONLY"); only && !strcmp(only, "1")) {
+    if (const char* only = getenv("GT6_SHADER_PRECOMPILE_ONLY"); only && !strcmp(only, "1")) {
         printf("[shader-library] offline preparation returned; guest entry was not executed\n");
-        const char* flush = getenv("GT5P_OFFLINE_FLUSH");
+        const char* flush = getenv("GT6_OFFLINE_FLUSH");
         if (!(flush && !strcmp(flush, "0"))) { fflush(stderr); fflush(stdout); }
         return 0;
     }
 
-    printf("[GT5P] Executing 0x%08X (TOC 0x%08X)...\n\n",
+    printf("[GT6] Executing 0x%08X (TOC 0x%08X)...\n\n",
            entry_addr, (uint32_t)elf.toc);
     fflush(stdout);
 
@@ -1498,11 +1498,11 @@ int main(int argc, char* argv[])
         trampoline(&g_main_ctx);
     }
 
-    printf("\n[GT5P] Guest returned. r3=0x%llX\n",
+    printf("\n[GT6] Guest returned. r3=0x%llX\n",
            (unsigned long long)g_main_ctx.gpr[3]);
     fprintf(stderr, "[guest-exit] entry returned: title=%s r3=0x%llX lr=0x%08X sp=0x%08X; "
                     "ending process with guest memory still mapped\n",
-            GT5P_TITLE_ID, (unsigned long long)g_main_ctx.gpr[3],
+            GT6_TITLE_ID, (unsigned long long)g_main_ctx.gpr[3],
             (unsigned)g_main_ctx.lr, (unsigned)g_main_ctx.gpr[1]);
     finish_process(EXIT_SUCCESS);
 }

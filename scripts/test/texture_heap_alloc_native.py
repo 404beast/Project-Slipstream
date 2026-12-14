@@ -6,7 +6,7 @@ allocate/free sequences against an independent byte-map reference: no overlap, a
 free bytes conserved, full coalescing after everything is freed. Half the frees go through the deferred
 list (as tex_res_release does); such a range must stay unavailable until the batch-start flush.
 Usage: texture_heap_alloc_native.py [--runtime <tree with the GT5 patch applied>]
-(default: PS3RECOMP_DIR, else ../ps3recomp-tourline5)
+(default: PS3RECOMP_DIR, else ../ps3recomp-slipstream)
 """
 import argparse
 import os
@@ -19,7 +19,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     root = Path(__file__).resolve().parents[2]
     ap.add_argument('--runtime', type=Path,
-                    default=Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5')))
+                    default=Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream')))
     a = ap.parse_args()
     src = (a.runtime / 'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
     begin = src.index('typedef struct { u64 off, size; } TexFree;')

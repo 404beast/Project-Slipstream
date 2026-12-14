@@ -37,7 +37,7 @@ def stopped(body):
     out = []
     for line in body:
         line = rp.stopify(line)
-        line = re.sub(r'\bgt5p_\w+_spu_func_([0-9A-F]{8})\(ctx\)',
+        line = re.sub(r'\bgt6_\w+_spu_func_([0-9A-F]{8})\(ctx\)',
                       lambda m:'fake_call(ctx,0x'+m[1]+'u)',line)
         out.append(line)
     return out
@@ -163,7 +163,7 @@ def main():
     vc=r'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat'
     flags='-mfma' if args.fma else ''
     if args.image in target.TARGET.get('audio_extended_zero_images',[]):
-        flags+=f' /FI"{ROOT}/src/gt5p_spu_audio_math.h"'
+        flags+=f' /FI"{ROOT}/src/gt6_spu_audio_math.h"'
     (out/'build.cmd').write_text('@echo off\nset "PATH=C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer;%PATH%"\n'+f'call "{vc}" >nul\n'+
        f'"C:/Program Files/LLVM/bin/clang-cl.exe" /nologo /O2 /MD /D_CRT_SECURE_NO_WARNINGS /DSPU_LS_NO_PROBES -msse4.1 {flags} /I"{base}/candidate/runtime/spu" /Fo"{out}/test.obj" /Fe"{out}/test.exe" "{out}/test.c"\n')
     subprocess.run(['cmd','/c',str(out/'build.cmd')],check=True)

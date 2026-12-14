@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream'))
 source = (runtime / 'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
 folder = Path(tempfile.mkdtemp(prefix='rt-self-read-', dir=root / 'scratch'))
 start = source.index('                    /* Exact aliases also reach this path')

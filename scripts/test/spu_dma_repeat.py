@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get("PS3RECOMP_DIR", root.parent / "ps3recomp-tourline5")).resolve()
+runtime = Path(os.environ.get("PS3RECOMP_DIR", root.parent / "ps3recomp-slipstream")).resolve()
 (root / "scratch").mkdir(exist_ok=True)
 source = (runtime / "runtime/spu/spu_dma.h").read_text(encoding="utf-8")
 start = source.index("    { static _Thread_local uint32_t s_last_ea")

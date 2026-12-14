@@ -106,7 +106,7 @@ compatibility patch were retained byte-for-byte. The single-change copy is
 ## Live measurement still required
 
 Only begin when the other thread's game measurements have finished. Do not
-launch a second `gt5.exe` or stop a process owned by another test.
+launch a second `gt6.exe` or stop a process owned by another test.
 
 1. Build with this runtime and run mode 2 through the car list, HSR racing,
    Eiger, and repeated menu/race transitions. Require zero real verification
@@ -124,14 +124,14 @@ launch a second `gt5.exe` or stop a process owned by another test.
    guest stores could cost more than the comparisons saved. No percentage
    speedup is predicted from the other repository's results.
 
-The existing `scripts/test/gt5boot.ps1 -Route race -FrameTest -Cpu` supplies
+The existing `scripts/test/gt6boot.ps1 -Route race -FrameTest -Cpu` supplies
 the route and timing window. Use distinct tags, and do not combine this A/B
 with Claude's SPU/scheduler changes. Texture integration remains a separate
 experiment after vertex tracking has live evidence.
 
 ## Live result (2026-11-12)
 
-Built against this runtime with the release 0.1.2 lift, `gt5boot.ps1 -Route
+Built against this runtime with the release 0.1.2 lift, `gt6boot.ps1 -Route
 race -FrameTest -Settle 60 RSX_VTXSTAT=1`, alternating 0/1/1/0:
 
 - Walk 8.18 / 10.27 / 9.84 / 8.70 ms a frame; FPS 53.5 / 48.8 / 51.3 / 51.0.

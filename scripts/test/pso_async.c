@@ -129,8 +129,8 @@ int main(int argc,char** argv){
     _putenv_s("RSX_RACE_PREWARM_THREADS","1");_putenv_s("RSX_RACE_PREWARM_PACK","0");
     _putenv_s("RSX_SHADER_WARMUP_BACKGROUND","0");CHECK(!pso_startup_background());
     _putenv_s("RSX_SHADER_WARMUP_BACKGROUND","1");CHECK(pso_startup_background());
-    _putenv_s("GT5P_SHADER_PRECOMPILE_ONLY","1");CHECK(!pso_startup_background());
-    _putenv_s("GT5P_SHADER_PRECOMPILE_ONLY","");
+    _putenv_s("GT6_SHADER_PRECOMPILE_ONLY","1");CHECK(!pso_startup_background());
+    _putenv_s("GT6_SHADER_PRECOMPILE_ONLY","");
     CHECK(argc==2);snprintf(folder,sizeof folder,"%s",argv[1]);caller=GetCurrentThreadId();
     IDXGIFactory4* factory=NULL;IDXGIAdapter* adapter=NULL;
     CHECK(SUCCEEDED(CreateDXGIFactory1(&IID_IDXGIFactory4,(void**)&factory)));

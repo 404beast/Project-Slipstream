@@ -3,7 +3,7 @@
 #   scripts\get_ffmpeg.ps1
 # They go to third_party\ffmpeg\ (gitignored): include\ for the build, bin\
 # for avcodec, avutil and swresample, which the build copies beside
-# build\gt5p.exe. Re-run CMake (scripts\build.cmd) afterwards so it sees the
+# build\gt6.exe. Re-run CMake (scripts\build.cmd) afterwards so it sees the
 # headers. Without them the port still runs, and movies play black and silent.
 #
 # A pinned LGPL build from BtbN/FFmpeg-Builds (month-end builds are kept);

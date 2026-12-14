@@ -28,6 +28,9 @@ MAX_BINARY_BYTES = 64_000      # no binary file belongs here at all, bar a small
 # the text limit; other binary files retain the smaller limit.
 BRAND_ICONS = {
     "assets/banner.png",
+    "assets/branding/slipstream-logo.png",
+    "assets/branding/slipstream.ico",
+    # Their names before 2026-12-13; --history still meets them.
     "assets/branding/pt5-logo.png",
     "assets/branding/pt5.ico",
 }

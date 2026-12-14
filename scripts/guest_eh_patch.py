@@ -3,10 +3,10 @@
 
 The lifted libgcc unwinder cannot branch into a landing pad in another lifted
 function (__builtin_eh_return is lifted as a return), so every guest throw
-ends in terminate. src/gt5p_guest_eh.cpp does the search itself and delivers
+ends in terminate. src/gt6_guest_eh.cpp does the search itself and delivers
 to "catch sites" this script prepares (`guest_eh` in config/targets.json):
 
-  - `raise_func` (_Unwind_RaiseException) gets a call to gt5p_eh_raise at its
+  - `raise_func` (_Unwind_RaiseException) gets a call to gt6_eh_raise at its
     entry, with the address and size of the game's .eh_frame and the
     __si_class_type_info vtable that typeinfo objects point at;
   - for each site, the try region's call (`call`, in function `func`) is
@@ -16,7 +16,7 @@ to "catch sites" this script prepares (`guest_eh` in config/targets.json):
 
 GT5 2.11's site is the script engine's native-call wrapper (0x009DA95C): its
 catch(HObject) is where script errors (HException) go on a console (#55-#58,
-#64). GT5P_GUEST_EH=0 at run time delivers nothing.
+#64). GT6_GUEST_EH=0 at run time delivers nothing.
 
 Required post-lift step for targets with `guest_eh`; run after every re-lift.
 generated/ is not in the repo.
@@ -34,11 +34,11 @@ from spin_patch import find_function
 MARK = "/* guest_eh_patch */"
 MARK_END = "/* guest_eh_patch end */"
 DECL = ("#include <setjmp.h>\n"
-        "struct gt5p_eh_site; "
-        'extern "C" gt5p_eh_site* gt5p_eh_arm(ppu_context*, uint32_t); '
-        'extern "C" jmp_buf* gt5p_eh_host(gt5p_eh_site*); '
-        'extern "C" void gt5p_eh_disarm(gt5p_eh_site*); '
-        'extern "C" void gt5p_eh_raise(ppu_context*, uint32_t, uint32_t, uint32_t); ' + MARK + "\n")
+        "struct gt6_eh_site; "
+        'extern "C" gt6_eh_site* gt6_eh_arm(ppu_context*, uint32_t); '
+        'extern "C" jmp_buf* gt6_eh_host(gt6_eh_site*); '
+        'extern "C" void gt6_eh_disarm(gt6_eh_site*); '
+        'extern "C" void gt6_eh_raise(ppu_context*, uint32_t, uint32_t, uint32_t); ' + MARK + "\n")
 
 
 def hexaddr(s):
@@ -63,7 +63,7 @@ def drop_decl(text):
 
 
 def raise_call(cfg):
-    return ("        gt5p_eh_raise(ctx, 0x%08Xu, 0x%Xu, 0x%08Xu); %s\n"
+    return ("        gt6_eh_raise(ctx, 0x%08Xu, 0x%Xu, 0x%08Xu); %s\n"
             % (hexaddr(cfg["eh_frame"]), hexaddr(cfg["eh_frame_size"]),
                hexaddr(cfg["si_typeinfo_vtable"]), MARK))
 
@@ -98,10 +98,10 @@ def patch_site(body, site):
             raise SystemExit(f"site 0x{func:08X}: line after '{site['pad_after']}' is '{nxt.strip()}', "
                              f"expected '{site['pad_check']}'")
         rest = rest[:k] + f"{label}: {MARK}\n" + rest[k:]
-    wrapped = (f"{ind}{{ gt5p_eh_site* _eh = gt5p_eh_arm(ctx, 0x{func:08X}u); {MARK}\n"
-               f"{ind}  if (setjmp(*gt5p_eh_host(_eh)) != 0) goto {label};\n"
+    wrapped = (f"{ind}{{ gt6_eh_site* _eh = gt6_eh_arm(ctx, 0x{func:08X}u); {MARK}\n"
+               f"{ind}  if (setjmp(*gt6_eh_host(_eh)) != 0) goto {label};\n"
                f"{ind}  {line}\n"
-               f"{ind}  gt5p_eh_disarm(_eh); }}\n")
+               f"{ind}  gt6_eh_disarm(_eh); }}\n")
     return body[:m.start()] + wrapped + rest
 
 
@@ -112,8 +112,8 @@ def unpatch_site(body, site):
                       "", body, flags=re.S)
     else:
         body = body.replace("loc_%08X: %s\n" % (pad, MARK), "")
-    m = re.search(r"^( *)\{ gt5p_eh_site\* _eh = gt5p_eh_arm\(ctx, 0x%08Xu\); [^\n]*\n"
-                  r" *if \(setjmp[^\n]*\n *([^\n]*)\n *gt5p_eh_disarm\(_eh\); \}\n" % func, body, re.M)
+    m = re.search(r"^( *)\{ gt6_eh_site\* _eh = gt6_eh_arm\(ctx, 0x%08Xu\); [^\n]*\n"
+                  r" *if \(setjmp[^\n]*\n *([^\n]*)\n *gt6_eh_disarm\(_eh\); \}\n" % func, body, re.M)
     if m:
         body = body[:m.start()] + m.group(1) + m.group(2) + "\n" + body[m.end():]
     return body

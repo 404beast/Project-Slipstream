@@ -1,6 +1,6 @@
 # Game textures that hold PlayStation button art (BCUS98158 and
 # BCUS98114-v104; hashes are content hashes, so one list serves both), for
-# src/gt5p_glyphs.cpp. One texture per line:
+# src/gt6_glyphs.cpp. One texture per line:
 #   <hash> <w>x<h> <button>@<x>,<y>,<w>,<h> ...
 # <hash> is the backend's FNV-1a 64 of the texture's bytes, as
 # RSX_TEX_REPL_DUMP=<dir> names its dumps. Each cell holds one button; its

@@ -3,9 +3,9 @@
 // settings and PC details (user and PC names removed, no game files), plus a
 // pre-filled GitHub issue they submit themselves. Nothing is sent by this code.
 //
-// PT5_CRASH_REPORT=0: no report; the old "exited with code N" message.
-// PT5_CRASH_FREEZE_MS: shortest stall counted as a freeze (default 10000).
-// PT5_CRASH_REPORT_URL: the new-issue page (default PT5_ISSUES_URL).
+// SLIPSTREAM_CRASH_REPORT=0: no report; the old "exited with code N" message.
+// SLIPSTREAM_CRASH_FREEZE_MS: shortest stall counted as a freeze (default 10000).
+// SLIPSTREAM_CRASH_REPORT_URL: the new-issue page (default SLIPSTREAM_ISSUES_URL).
 #pragma once
 #include <windows.h>
 #include <shlobj.h>
@@ -20,18 +20,18 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include "../src/pt5_zip.h"
-#include "../src/pt5_restart.h"
+#include "../src/slipstream_zip.h"
+#include "../src/slipstream_restart.h"
 #pragma comment(lib, "advapi32.lib")   // GetUserNameW
 
-#ifndef PT5_VERSION
-#define PT5_VERSION "dev"
+#ifndef SLIPSTREAM_VERSION
+#define SLIPSTREAM_VERSION "dev"
 #endif
-#ifndef PT5_REVISION
-#define PT5_REVISION "unknown"
+#ifndef SLIPSTREAM_REVISION
+#define SLIPSTREAM_REVISION "unknown"
 #endif
-#ifndef PT5_ISSUES_URL
-#define PT5_ISSUES_URL "https://github.com/mathewdouglas/Project-Tourline-5/issues/new"
+#ifndef SLIPSTREAM_ISSUES_URL
+#define SLIPSTREAM_ISSUES_URL "https://github.com/404beast/Project-Slipstream/issues/new"
 #endif
 
 namespace crash_report {
@@ -104,7 +104,7 @@ inline const char* exception_name(unsigned long code) {
 inline bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
 
 inline unsigned long long freeze_threshold() {
-    char b[32]; DWORD n = GetEnvironmentVariableA("PT5_CRASH_FREEZE_MS", b, sizeof b);
+    char b[32]; DWORD n = GetEnvironmentVariableA("SLIPSTREAM_CRASH_FREEZE_MS", b, sizeof b);
     return n && n < sizeof b ? strtoull(b, nullptr, 10) : 10000ull;
 }
 
@@ -117,7 +117,7 @@ inline Analysis analyze(unsigned long code, const std::string& err) {
         const auto& l = ls[i];
         if (starts(l, "[milestone]")) a.milestone = l;
         if (renderer_at < 0 && (starts(l, "[renderer-fatal] operation=") || starts(l, "[D3D12] DEVICE REMOVED"))) renderer_at = i;
-        if (crash_at < 0 && (starts(l, "[GT5P] ACCESS VIOLATION") || starts(l, "[GT5P] EXCEPTION 0x"))) crash_at = i;
+        if (crash_at < 0 && (starts(l, "[GT6] ACCESS VIOLATION") || starts(l, "[GT6] EXCEPTION 0x"))) crash_at = i;
         if (starts(l, "[stall] no present for ")) {
             const unsigned long long ms = strtoull(l.c_str() + 23, nullptr, 10);
             if (stall_at < 0 || ms >= a.longest_stall_ms) stall_at = i;
@@ -132,8 +132,8 @@ inline Analysis analyze(unsigned long code, const std::string& err) {
         a.what = std::string("crashed (") + (name ? std::string(name) + ", " : std::string()) + hex + ")";
         if (crash_at >= 0)
             for (int i = crash_at; i < (int)ls.size() && a.detail.size() < 24; i++)
-                if (starts(ls[i], "[GT5P]")) a.detail.push_back(ls[i]);
-    } else if (renderer_at >= 0 || code == pt5_restart::renderer_error) {
+                if (starts(ls[i], "[GT6]")) a.detail.push_back(ls[i]);
+    } else if (renderer_at >= 0 || code == slipstream_restart::renderer_error) {
         a.kind = Kind::renderer;
         a.what = "stopped rendering (graphics device or command failure)";
         if (renderer_at >= 0) {
@@ -157,7 +157,7 @@ inline Analysis analyze(unsigned long code, const std::string& err) {
         a.kind = Kind::error;
         a.what = "exited with code " + std::to_string(code) + (code == 3 ? " (abort)" : "") + " (" + hex + ")";
         // A game script error the port could not hand to the game's own
-        // handler (src/gt5p_script_error.cpp): name it, it is the cause.
+        // handler (src/gt6_script_error.cpp): name it, it is the cause.
         for (int i = (int)ls.size() - 1; i >= 0; i--)
             if (starts(ls[i], "[script-error] ")) {
                 const auto colon = ls[i].find(": ");
@@ -302,7 +302,7 @@ inline std::string system_info() {
 }
 
 // ---- The game being played ----
-// Version, game copy check (disc_check.h, GT5P_DISC_CHECK) and active mods by
+// Version, game copy check (disc_check.h, GT6_DISC_CHECK) and active mods by
 // folder name (PS3_FS_OVERLAY), all set by the launcher before the start.
 inline std::string game_info() {
     auto get = [](const wchar_t* key) {
@@ -311,7 +311,7 @@ inline std::string game_info() {
         return n && n < b.size() ? std::wstring(b.data(), n) : std::wstring{};
     };
     std::string s;
-    const auto version = get(L"GT5P_GAME_VERSION"), copy = get(L"GT5P_DISC_CHECK"), overlay = get(L"PS3_FS_OVERLAY");
+    const auto version = get(L"GT6_GAME_VERSION"), copy = get(L"GT6_DISC_CHECK"), overlay = get(L"PS3_FS_OVERLAY");
     if (!version.empty()) s += "Game version: " + narrow(version, CP_UTF8) + "\n";
     s += "Game copy: " + (copy.empty() ? std::string("not checked") : narrow(copy, CP_UTF8)) + "\n";
     std::string mods;
@@ -336,7 +336,7 @@ inline std::string summary(const Analysis& a, const std::string& sys, const std:
     s += "**What happened:** the game " + a.what + ".\n\n";
     s += "**What were you doing?** (please describe: mode, track, car, what you pressed)\n\n\n";
     s += "**Where:** " + (a.milestone.empty() ? std::string("unknown") : a.milestone) + "\n\n";
-    s += "**Version:** Project Tourline 5 " PT5_VERSION " (" PT5_REVISION ")\n\n";
+    s += "**Version:** Project Slipstream " SLIPSTREAM_VERSION " (" SLIPSTREAM_REVISION ")\n\n";
     if (!game.empty()) s += "**Game:**\n```\n" + game + "```\n\n";
     s += "**PC:**\n```\n" + sys + "```\n\n";
     if (!a.detail.empty() && budget) {
@@ -362,8 +362,8 @@ inline std::string url_encode(const std::string& s) {
 }
 
 inline std::string issue_url(const Analysis& a, const std::string& body) {
-    char b[1024]; DWORD n = GetEnvironmentVariableA("PT5_CRASH_REPORT_URL", b, sizeof b);
-    std::string base = n && n < sizeof b ? std::string(b, n) : std::string(PT5_ISSUES_URL);
+    char b[1024]; DWORD n = GetEnvironmentVariableA("SLIPSTREAM_CRASH_REPORT_URL", b, sizeof b);
+    std::string base = n && n < sizeof b ? std::string(b, n) : std::string(SLIPSTREAM_ISSUES_URL);
     std::string title = std::string(kind_title(a.kind)) + ": " + a.what;
     return base + "?title=" + url_encode(title) + "&body=" + url_encode(body);
 }
@@ -395,26 +395,26 @@ inline Report write(const fs::path& data, const Analysis& a, const fs::path& gam
         r.url = issue_url(shown, r.body);
         if (r.url.size() <= 7000) break;
     }
-    std::vector<pt5_zip::Entry> e;
+    std::vector<slipstream_zip::Entry> e;
     e.push_back({"README.txt",
-        "Project Tourline 5 problem report. It holds the game's logs from the run that\r\n"
+        "Project Slipstream problem report. It holds the game's logs from the run that\r\n"
         "failed, your settings and basic PC details. Your Windows user name, profile\r\n"
         "folder and PC name were replaced before it was written; no game files, saves\r\n"
         "or screenshots are included. Open the files to check before sharing.\r\n"});
     e.push_back({"summary.md", r.body});
-    e.push_back({"system.txt", sys + game + "Exit code: "+ std::to_string(a.code) + "\nLauncher: " PT5_VERSION " (" PT5_REVISION ")\n"});
+    e.push_back({"system.txt", sys + game + "Exit code: "+ std::to_string(a.code) + "\nLauncher: " SLIPSTREAM_VERSION " (" SLIPSTREAM_REVISION ")\n"});
     for (const char* name : {"play.err", "play.out", "launcher-start.txt"}) {
         const fs::path p = data / L"logs" / name;
         if (fs::is_regular_file(p)) e.push_back({name, sc.apply(as_utf8(bounded(read_file(p))))});
     }
-    for (const wchar_t* name : {L"gt5p_settings.toml", L"setup.ini"}) {
+    for (const wchar_t* name : {L"gt6_settings.toml", L"setup.ini"}) {
         const fs::path p = (name == std::wstring(L"setup.ini") && !game_root.empty() ? game_root : data) / name;
         if (fs::is_regular_file(p)) e.push_back({narrow(name, CP_UTF8), sc.apply(as_utf8(read_file(p, 256 * 1024)))});
     }
     const fs::path tmp = r.zip.wstring() + L".part";
     FILE* f = _wfopen(tmp.c_str(), L"wb");
     if (!f) throw std::runtime_error("could not create the report file");
-    bool ok = pt5_zip::write(f, e);
+    bool ok = slipstream_zip::write(f, e);
     if (fclose(f)) ok = false;
     if (!ok) { std::error_code ec; fs::remove(tmp, ec); throw std::runtime_error("could not write the report file"); }
     fs::rename(tmp, r.zip);
@@ -422,7 +422,7 @@ inline Report write(const fs::path& data, const Analysis& a, const fs::path& gam
 }
 
 inline bool enabled() {
-    wchar_t b[8]; DWORD n = GetEnvironmentVariableW(L"PT5_CRASH_REPORT", b, 8);
+    wchar_t b[8]; DWORD n = GetEnvironmentVariableW(L"SLIPSTREAM_CRASH_REPORT", b, 8);
     return !(n && b[0] == L'0');
 }
 

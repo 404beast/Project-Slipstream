@@ -35,8 +35,8 @@ storage. The copy is staged and verified file by file; anything already in
 2.11's save folders moves to `backups/save-211-*` first; the 01.04 save is
 only read. The answer is kept in `targets/BCUS98114-v211/save-copy.ini`.
 Silent runs never ask (the question waits for the next interactive launch).
-`PT5_SAVE_COPY=0` never offers; `=1` copies without asking. Later copies:
-`tourline5.exe --copy-104-save` ("Copy 01.04 save to 2.11.cmd"), which asks
+`SLIPSTREAM_SAVE_COPY=0` never offers; `=1` copies without asking. Later copies:
+`slipstream.exe --copy-104-save` ("Copy 01.04 save to 2.11.cmd"), which asks
 before replacing an existing 2.11 save. Checked live: 2.11 loads an 01.04 save,
 writes its own backup save, and its menus and Arcade work. A 2.11 save is not
 copied back to 01.04: once 2.11 writes it, 01.04 may not read it.
@@ -48,7 +48,7 @@ original storage layout; no migration is required:
 | --- | --- |
 | `input/`, `gamedata/`, `shadercache/` | Existing 01.04 executable, data, saves and caches |
 | `targets/BCUS98114-v211/input/`, `gamedata/`, `shadercache/` | 2.11 executable, data, saves and caches |
-| `gt5p_settings.toml`, `logs/`, `selection.ini` | Shared PC preferences, launcher logs and active-version selection |
+| `gt6_settings.toml`, `logs/`, `selection.ini` | Shared PC preferences, launcher logs and active-version selection |
 | `tools-v211/` | Isolated package-installation tool and resumable staging; removed after success |
 
 Both engines read the same selected disc in place. The existing virtual
@@ -68,7 +68,7 @@ or included.
 
 Package setup uses its own pinned RPCS3 under `tools-v211`, installs the
 disc's base package, then applies all 21 packages in order through RPCS3's
-headless installer. One Tourline 5 progress window covers the chain; RPCS3
+headless installer. One Project Slipstream progress window covers the chain; RPCS3
 opens no installer windows. Cancellation stops only setup's owned process.
 Completion requires the measured cumulative file count and total bytes plus
 the expected installed APP_VER. No game is booted in RPCS3.
@@ -89,9 +89,9 @@ is upgraded. Failed imports retain the previous playable setup; replacement
 game data/executables use the existing verified staging and backup mechanism.
 The game's own first-boot install runs in the port after preparation.
 
-`PT5_RPCS3_ARCHIVE` supports the pinned tool archive locally. With
-`PT5_RPCS3_DOWNLOAD=0`, import an existing 2.11 installation instead of using
-package setup. `PT5_KEEP_RPCS3=1` retains staging for diagnosis.
+`SLIPSTREAM_RPCS3_ARCHIVE` supports the pinned tool archive locally. With
+`SLIPSTREAM_RPCS3_DOWNLOAD=0`, import an existing 2.11 installation instead of using
+package setup. `SLIPSTREAM_KEEP_RPCS3=1` retains staging for diagnosis.
 
 ## Mods
 
@@ -102,11 +102,11 @@ launcher (`launcher/mods.h`) and read by the runtime over the installed data
 go to the install). The installed data is never changed.
 
 - **Player flow.** F1 > Game > Mods closes the game (exit code
-  `pt5_restart::mods_manage`) and opens the launcher's mod manager: install a
+  `slipstream_restart::mods_manage`) and opens the launcher's mod manager: install a
   mod from a ZIP or remove one, then the game starts again. F1 > Game > Mod
   lists Off, each mod and each mod with one of its add-ons
-  (`GT5P_MOD_CHOICES`, `GT5P_MOD_ACTIVE`); Restart hands the choice back
-  (`pt5_restart::mod_select | index`). Both appear only when the launcher
+  (`GT6_MOD_CHOICES`, `GT6_MOD_ACTIVE`); Restart hands the choice back
+  (`slipstream_restart::mod_select | index`). Both appear only when the launcher
   started the game.
 - **Install.** Windows' `tar.exe` unpacks the ZIP into a staging folder. Only
   `PDIPFS` trees are kept: the top-level one (or one inside a single wrapping
@@ -121,10 +121,10 @@ go to the install). The installed data is never changed.
   storage is the storage root for 01.04 and `targets/BCUS98114-v211` for 2.11.
 - **Saves.** Turning a mod on from Off first copies the version's
   `BCUS98114-GAME`/`-BKUP` to `backups/save-before-mod-<time>`.
-- **Command line.** `tourline5.exe --mods` (the manager),
+- **Command line.** `slipstream.exe --mods` (the manager),
   `--install-mod <zip>` (installs and selects it), `--remove-mod <id>`; each
   takes `--target=`.
-- **Switches.** `PT5_MODS=0` turns mod support off (nothing loaded, no F1
+- **Switches.** `SLIPSTREAM_MODS=0` turns mod support off (nothing loaded, no F1
   row). A `PS3_FS_OVERLAY` set before the launcher starts wins over the
   selection.
 - **Known limit.** Master Mod replaces the files four of 2.11's screen markers
@@ -138,10 +138,10 @@ go to the install). The installed data is never changed.
 Native setup accepts:
 
 ```text
-tourline5.exe --recomplauncher-prepare --game DISC --updates=PKG_FOLDER
-tourline5.exe --configure --target=02.11 --game DISC --game-data INSTALL --elf ELF
-tourline5.exe --target=02.11 --check
-tourline5.exe --target=01.04
+slipstream.exe --recomplauncher-prepare --game DISC --updates=PKG_FOLDER
+slipstream.exe --configure --target=02.11 --game DISC --game-data INSTALL --elf ELF
+slipstream.exe --target=02.11 --check
+slipstream.exe --target=01.04
 ```
 
 RecompLauncher passes the optional package folder as one argument:
@@ -150,7 +150,7 @@ Its preparation timeout is four hours. Native setup owns all content
 validation and refuses conflicting package/import inputs.
 
 Both CMake targets build the launcher. Source staging records each engine's
-hash in a target-named section of `pt5-release.ini`. Player packaging accepts
+hash in a target-named section of `slipstream-release.ini`. Player packaging accepts
 `--build-211 BUILD --elf-211 ELF` alongside the ordinary 01.04 inputs to
 produce one ZIP containing both engines; both builds must be Release and
 their shared runtime DLLs must match. No ELF enters the package.

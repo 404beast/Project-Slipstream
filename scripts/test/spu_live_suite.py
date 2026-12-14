@@ -1,7 +1,7 @@
 """Run a declared sequence of private SPU comparisons, aborting failed cases.
 
 Plan JSON: [{"tag":...,"case":"HSR","variant":"helpers","settle":60},...].
-Games remain sequential and are owned by spu_live.ps1/gt5boot.ps1. Never
+Games remain sequential and are owned by spu_live.ps1/gt6boot.ps1. Never
 launches a compiler. Each run records its private executable's SHA256.
 """
 import argparse
@@ -24,7 +24,7 @@ def main():
         if (folder/f'{tag}.json').exists():
             raise SystemExit(f'Run tag already exists: {tag}')
         command=['powershell','-NoProfile','-ExecutionPolicy','Bypass','-File',str(ROOT/'scripts/test/spu_live.ps1'),
-                 '-Case',run.get('case','HSR'),'-Tag',tag,'-Exe',f"scratch/spu-codegen/{run['variant']}/player/gt5.exe",
+                 '-Case',run.get('case','HSR'),'-Tag',tag,'-Exe',f"scratch/spu-codegen/{run['variant']}/player/gt6.exe",
                  '-Settle',str(run.get('settle',60)),'-SampleDelay',str(run.get('delay',20))]
         print('START',tag,run['variant'],run.get('case','HSR'),flush=True)
         with (folder/f'{tag}.runner.log').open('w') as f:

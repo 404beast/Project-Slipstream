@@ -342,7 +342,7 @@ index 0000000..8c8ee2d
 +}
 +
 +/* Each live fiber with its registers and guest back chain. Racy reads of
-+ * live contexts, for stall snapshots only (gt5p_debug_snapshot). */
++ * live contexts, for stall snapshots only (gt6_debug_snapshot). */
 +void cellfiber_sched_debug_dump(FILE* out)
 +{
 +    static const char* kState[] = { "free", "ready", "running", "wait_flag", "wait_signal", "wait_join", "exited" };

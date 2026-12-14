@@ -1,7 +1,7 @@
 # Ultrawide (2560x1080, 21:9)
 
 Plan: 2026-10-22. Step 1 is done (Phase 121). Step 2 stage A, anamorphic,
-is done (Phase 122): run it with `GT5P_ULTRAWIDE=1 GT5P_RESOLUTION=1080p`.
+is done (Phase 122): run it with `GT6_ULTRAWIDE=1 GT6_RESOLUTION=1080p`.
 
 The PS3 has no 21:9 output mode, and the game is told 1920x1080 at 16:9.
 The port keeps telling it that. It widens the picture in the renderer and
@@ -64,8 +64,8 @@ offset, so wider surfaces would overlap their neighbours.
 
 - `RSX_CAP_VPC=<target>` with `RSX_CAP_VPFULL=1`: the main camera's
   constants in a capture manifest.
-- `GT5P_POKE=<milestone>+<ms>:addr=value[,!addr=value]`: write guest words at
+- `GT6_POKE=<milestone>+<ms>:addr=value[,!addr=value]`: write guest words at
   run time.
-- `GT5P_POKE_BOOT=addr=value[,...]`: write them into the loaded image
+- `GT6_POKE_BOOT=addr=value[,...]`: write them into the loaded image
   before the game starts.
-- `GT5P_WATCH`, `GT5P_MEMSNAP` and `PPU_WWATCH`, as before.
+- `GT6_WATCH`, `GT6_MEMSNAP` and `PPU_WWATCH`, as before.

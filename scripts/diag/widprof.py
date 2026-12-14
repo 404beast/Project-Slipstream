@@ -1,4 +1,4 @@
-"""Sum GT5P_SAMPLE_WID tables (tid=w<n>) over all rounds, by function and by SPU image.
+"""Sum GT6_SAMPLE_WID tables (tid=w<n>) over all rounds, by function and by SPU image.
    widprof.py <map> <log> <wid> [top]"""
 import bisect, re, sys, collections
 syms = []
@@ -19,7 +19,7 @@ for line in open(sys.argv[2], errors="replace"):
     i = bisect.bisect_right(addrs, rva) - 1
     name = syms[i][1] if i >= 0 else "?"
     fn[name] += n; total += n
-    mm = re.match(r"(gt5p_(?:audio_)?[jb][0-9A-F]+)_spu_func", name)
+    mm = re.match(r"(gt6_(?:audio_)?[jb][0-9A-F]+)_spu_func", name)
     img[mm.group(1) if mm else "(runtime/other)"] += n
 print("total", total)
 for k, v in img.most_common(12): print("  %5.1f%% %s" % (100 * v / total, k))

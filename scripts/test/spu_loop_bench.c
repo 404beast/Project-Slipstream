@@ -1,5 +1,5 @@
 /* Driver for scripts/test/spu_loop_bench.py: replay captured SPU states
- * (scripts/diag/spu_capture_patch.py, GT5P_SPU_CAPTURE) through one lifted
+ * (scripts/diag/spu_capture_patch.py, GT6_SPU_CAPTURE) through one lifted
  * function of one job body, built standalone with this build's helpers.
  * Prints, per state, the median time of one call and a hash of the final
  * registers and local store, so builds with different helpers can be timed
@@ -57,8 +57,8 @@ void spu_stop(spu_context* ctx) { (void)ctx; unreached("spu_stop"); }
  * the game builds them. main() sets the regions and register promotion off
  * unless this variant is built to test them. */
 volatile int g_spu_exp;
-#include "../../src/gt5p_spu_native.c"
-#include "../../src/gt5p_native_cull.c"
+#include "../../src/gt6_spu_native.c"
+#include "../../src/gt6_native_cull.c"
 #ifdef BENCH_COUNT
 static unsigned s_cnt[0x40000 / 4];
 void bench_count(unsigned a) { s_cnt[(a & 0x3FFFF) / 4]++; }
@@ -81,14 +81,14 @@ int main(int argc, char** argv)
 {
     if (argc < 3) { fprintf(stderr, "usage: bench <states> <repeats>\n"); return 2; }
 #ifdef BENCH_REGION
-    _putenv("GT5P_SPU_REGION=1");
+    _putenv("GT6_SPU_REGION=1");
 #else
-    _putenv("GT5P_SPU_REGION=0");
+    _putenv("GT6_SPU_REGION=0");
 #endif
 #if defined(BENCH_RP) && (!defined(BENCH_RP_MODE) || BENCH_RP_MODE)
-    _putenv("GT5P_SPU_REGPROMO=1");
+    _putenv("GT6_SPU_REGPROMO=1");
 #else
-    _putenv("GT5P_SPU_REGPROMO=0");
+    _putenv("GT6_SPU_REGPROMO=0");
 #endif
     BENCH_REGISTER();
     FILE* f = fopen(argv[1], "rb");

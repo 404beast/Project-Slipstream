@@ -14,7 +14,7 @@ not checked out here), the generated code (needs a lift), and most of the
 ## The big picture
 
 ```
- your disc / RPCS3 install                       this repo                         ../ps3recomp-tourline5
+ your disc / RPCS3 install                       this repo                         ../ps3recomp-slipstream
  ─────────────────────────                       ─────────                         ──────────────────────
  EBOOT.BIN ──(RPCS3 decrypt)──► input/EMAIN.ELF                                    pinned ps3recomp 5244db9
                                      │                                             + patches/ps3recomp-5244db9-local.patch
@@ -28,11 +28,11 @@ not checked out here), the generated code (needs a lift), and most of the
         ps3recomp tools/gen_hle_nids.py         ──►  src/gen/ppu_hle_nids.cpp (tracked)   │
                                      │                                                    │
                                      ▼                                                    ▼
-                  CMake + clang-cl + Ninja:  src/*.cpp + generated/ + runtime sources ──► build/gt5.exe
-                                                     launcher/launcher.cpp            ──► build/tourline5.exe
+                  CMake + clang-cl + Ninja:  src/*.cpp + generated/ + runtime sources ──► build/gt6.exe
+                                                     launcher/launcher.cpp            ──► build/slipstream.exe
 ```
 
-At run time `gt5.exe` loads `input/EMAIN.ELF` into a guest memory image, runs
+At run time `gt6.exe` loads `input/EMAIN.ELF` into a guest memory image, runs
 the lifted PPU functions natively, services syscalls/HLE imports from the
 ps3recomp runtime, runs SPU work as lifted SPU code, and translates RSX command
 buffers to Direct3D 12. Game data is read through a VFS:
@@ -44,7 +44,7 @@ buffers to Direct3D 12. Game data is read through a VFS:
 | Part | Where | Notes |
 | --- | --- | --- |
 | Port (this repo) | here | Title-specific glue, patches, launcher, scripts, config. |
-| Runtime + lifters | `../ps3recomp-tourline5` (sibling folder, *not* a submodule) | `sp00nznet/ps3recomp` at commit `5244db92…` plus a 4.4 MB local patch. Pin in `config/ps3recomp.json`; prepared by `scripts/setup_runtime.py`. Override with `PS3RECOMP_DIR`. |
+| Runtime + lifters | `../ps3recomp-slipstream` (sibling folder, *not* a submodule) | `sp00nznet/ps3recomp` at commit `5244db92…` plus a 4.4 MB local patch. Pin in `config/ps3recomp.json`; prepared by `scripts/setup_runtime.py`. Override with `PS3RECOMP_DIR`. |
 
 `CMakeLists.txt` does `add_subdirectory(${PS3RECOMP_DIR})` and compiles
 `runtime/ppu/ppu_loader.cpp`, `ppu_hle.cpp`, `ppu_sysprx.cpp`, `ppu_fs.cpp`
@@ -60,29 +60,29 @@ same work split into named pieces (DLSS, DMA fast paths, etc.).
 
 | Path | What it is |
 | --- | --- |
-| `CMakeLists.txt` | Single build. Reads `config/targets.json` for `GT5P_TARGET`, globs `generated/ppu_recomp_*.cpp` (fails if none), globs `generated/spu_lifted/*/spu_recomp.c`, builds `gt5p` (output name from target, e.g. `gt5.exe`), `pt5_launcher` (`tourline5.exe`) for GT5 targets, optional `pt5_upscale_dlss.dll`. Copies DXC/SDL2/FFmpeg DLLs from `third_party/` if present. Version string lives here. |
-| `cmake/LocalPGO.cmake` | `GT5P_PGO_AUTO` (ON): uses a local merged PGO profile for 01.04 if one exists; otherwise a normal build. |
+| `CMakeLists.txt` | Single build. Reads `config/targets.json` for `GT6_TARGET`, globs `generated/ppu_recomp_*.cpp` (fails if none), globs `generated/spu_lifted/*/spu_recomp.c`, builds `gt6` (output name from target, e.g. `gt6.exe`), `slipstream_launcher` (`slipstream.exe`) for GT5 targets, optional `slipstream_upscale_dlss.dll`. Copies DXC/SDL2/FFmpeg DLLs from `third_party/` if present. Version string lives here. |
+| `cmake/LocalPGO.cmake` | `GT6_PGO_AUTO` (ON): uses a local merged PGO profile for 01.04 if one exists; otherwise a normal build. |
 | `config/targets.json` | **Per-build constants**, keyed by target: `NPUA80075`, `BCUS98158` (GT5P), `BCUS98114`, `BCUS98114-v104`, `BCUS98114-v211` (GT5). Code end, seeds file, setjmp/longjmp addresses, spin-wait ranges, SPU job bodies, native hook sites, UI/aspect patch addresses, etc. Every guest address the port depends on should be here. |
 | `config/extra_seeds_*.json` | Function-start seeds for `find_functions.py`, per target. |
-| `config/patches_*.json` | Per-target game patches applied at run time *(unverified: read by `src/gt5p_patches.cpp`)*. |
+| `config/patches_*.json` | Per-target game patches applied at run time *(unverified: read by `src/gt6_patches.cpp`)*. |
 | `config/ps3recomp.json` | Runtime pin (repo, commit, patch file, folder name). |
-| `config/pt5-player.json` | Launcher pins: RPCS3 download URL/SHA, expected ELF hashes. |
+| `config/slipstream-player.json` | Launcher pins: RPCS3 download URL/SHA, expected ELF hashes. |
 | `config/gt5-disc.json`, `gt5-updates.json` | Disc file manifest source and update metadata. |
 | `config/gt5p.toml` | Legacy GT5P module/import config. |
 | `src/main.cpp` | Engine entry: sets up guest, env-var defaults per title, boots. |
 | `src/gen/ppu_hle_nids.cpp` | Generated, tracked: NID → runtime handler table. |
 | `src/gen/spu_workloads_<target>.c` | Tracked SPU registry: fingerprints of captured SPU job images → lifted entry points. |
-| `src/gt5p_present.cpp` | Present/frame pacing, window glue. |
-| `src/gt5p_settings*.cpp`, `gt5p_controls.cpp`, `gt5p_keymap.cpp`, `gt5p_glyphs.cpp` | F1 settings UI, `gt5p_settings.toml`, input mapping, wheel support, button glyphs. |
-| `src/gt5p_spu_native.c`, `gt5p_native_*.c`, `gt5p_audio_native.cpp` | Hand-written native replacements for hot lifted SPU code (audio mixer/EQ, culling, Eiger). Each has an env switch to turn it off. |
-| `src/gt5p_longjmp.cpp`, `gt5p_guest_eh.cpp`, `gt5p_script_error.cpp`, `gt5p_spin.cpp`, `gt5p_uifix.cpp` | Runtime halves of the post-lift patches (setjmp/longjmp, guest C++ exceptions, script error logging, spin-wait yield, UI masks). |
-| `src/gt5p_patches.cpp` | Game behaviour patches. |
-| `src/gt5p_allocwatch.cpp`, `gt5p_bbcount.cpp`, `gt5p_profview.cpp`, `gt5p_debug_export.cpp` | Instrumentation, F3 profiler, F8 debug export. |
-| `src/pt5_upscale_dlss.cpp` | Optional DLSS plug-in (needs NVIDIA SDK, not included). |
-| `launcher/` | `tourline5.exe`: storage selection, disc check, RPCS3-driven install/decrypt, start status, crash reports, `.cmd` shortcuts for players. |
+| `src/gt6_present.cpp` | Present/frame pacing, window glue. |
+| `src/gt6_settings*.cpp`, `gt6_controls.cpp`, `gt6_keymap.cpp`, `gt6_glyphs.cpp` | F1 settings UI, `gt6_settings.toml`, input mapping, wheel support, button glyphs. |
+| `src/gt6_spu_native.c`, `gt6_native_*.c`, `gt6_audio_native.cpp` | Hand-written native replacements for hot lifted SPU code (audio mixer/EQ, culling, Eiger). Each has an env switch to turn it off. |
+| `src/gt6_longjmp.cpp`, `gt6_guest_eh.cpp`, `gt6_script_error.cpp`, `gt6_spin.cpp`, `gt6_uifix.cpp` | Runtime halves of the post-lift patches (setjmp/longjmp, guest C++ exceptions, script error logging, spin-wait yield, UI masks). |
+| `src/gt6_patches.cpp` | Game behaviour patches. |
+| `src/gt6_allocwatch.cpp`, `gt6_bbcount.cpp`, `gt6_profview.cpp`, `gt6_debug_export.cpp` | Instrumentation, F3 profiler, F8 debug export. |
+| `src/slipstream_upscale_dlss.cpp` | Optional DLSS plug-in (needs NVIDIA SDK, not included). |
+| `launcher/` | `slipstream.exe`: storage selection, disc check, RPCS3-driven install/decrypt, start status, crash reports, `.cmd` shortcuts for players. |
 | `scripts/` | Lift pipeline, post-lift patches, static-analysis helpers (`dis.py`, `xref.py`, …), `build.cmd`, `setup_runtime.py`, `check_no_game_files.py`. |
 | `scripts/release/clean_build.py` | **The authoritative end-to-end lift + build sequence** (clone, runtime, lift, every post-lift patch, build, package). |
-| `scripts/test/` | Unit tests (`.py`/`.c` pairs) and game-driving `.ps1` scripts (`gt5boot.ps1`, `race.ps1`, `perf.ps1`, …). |
+| `scripts/test/` | Unit tests (`.py`/`.c` pairs) and game-driving `.ps1` scripts (`gt6boot.ps1`, `race.ps1`, `perf.ps1`, …). |
 | `scripts/diag/`, `scripts/pgo/`, `scripts/ghidra/` | Log readers/instrumenters, PGO tooling, Ghidra helpers. |
 | `patches/` | ps3recomp local patch (see above). |
 | `external/tomlplusplus` | Vendored TOML library. |
@@ -119,10 +119,10 @@ Order matters; each step's input is the previous step's output.
 11. `spin_patch.py`, `ui_mask_patch.py`, `script_error_patch.py`,
     `guest_eh_patch.py`, `spu_native_patch.py`, `spu_regpromo.py`,
     `spu_region.py` (in that order).
-    For GT5P, `spu_native_patch.py` writes the sound fix's rounding scopes: skip
+    For GT6, `spu_native_patch.py` writes the sound fix's rounding scopes: skip
     it after an SPU lift and the sound is wrong.
 12. `ps3recomp/tools/gen_hle_nids.py --all --out src/gen/ppu_hle_nids.cpp`
-13. `scripts\build.cmd -DGT5P_TARGET=BCUS98114-v104`
+13. `scripts\build.cmd -DGT6_TARGET=BCUS98114-v104`
 
 Note: the README's "Building from source" block lists steps 5–9 and 12–13 but
 omits steps 10–11 for the PPU side; `clean_build.py` and `AGENTS.md` both say
@@ -145,7 +145,7 @@ the first capture run.)*
 
 - **PPU:** lifted functions are C++ functions over a guest register context;
   guest memory accesses are inlined byte-swapped loads/stores
-  (`GT5P_VM_INLINE`, runtime switch `VM_INLINE=0`). Guest threads map to host
+  (`GT6_VM_INLINE`, runtime switch `VM_INLINE=0`). Guest threads map to host
   threads.
 - **HLE:** imports resolve by NID through `src/gen/ppu_hle_nids.cpp` to
   ps3recomp library handlers. Missing ones log at boot.
@@ -159,7 +159,7 @@ the first capture run.)*
   replacements for the hot audio images.
 - **Input:** keyboard, XInput, SDL2 (optional DLL), DirectInput wheels
   presented to the game as a Logitech G27.
-- **Behaviour switches:** many fixes have env-var off-switches (`GT5P_*`,
+- **Behaviour switches:** many fixes have env-var off-switches (`GT6_*`,
   `PS3_*`, `SPU_*`, `RSX_*`). Defaults per title are set in `src/main.cpp`
   and `config/targets.json`.
 

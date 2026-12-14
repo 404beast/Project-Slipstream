@@ -79,7 +79,7 @@ static void with_progress(const wchar_t* title, const wchar_t* content, CopyStat
         std::thread worker(work);
         TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
         td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_CALLBACK_TIMER | TDF_SHOW_PROGRESS_BAR | TDF_ALLOW_DIALOG_CANCELLATION);
-        td.pszWindowTitle = L"Project Tourline 5"; td.pszMainInstruction = title;
+        td.pszWindowTitle = L"Project Slipstream"; td.pszMainInstruction = title;
         td.pszContent = content;
         td.dwCommonButtons = TDCBF_CANCEL_BUTTON; td.pfCallback = copy_dialog; td.lpCallbackData = reinterpret_cast<LONG_PTR>(&state); brand(td);
         const HRESULT shown = TaskDialogIndirect(&td, nullptr, nullptr, nullptr);
@@ -184,7 +184,7 @@ static void relocate(const fs::path& chosen, const fs::path& home) {
     fs::create_directories(destination);
     Handle lock(CreateFileW((destination/L"launcher.lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, 0, nullptr));
     if (lock.h == INVALID_HANDLE_VALUE) fail(L"The new storage is not writable or is already in use.");
-    copy_verified(source, destination, L"Copying Project Tourline 5 storage", true);
+    copy_verified(source, destination, L"Copying Project Slipstream storage", true);
     atomic_ini(home/L"storage.ini", {{L"directory", destination}});
     data = destination; // Preserve old storage as a recovery copy.
 }

@@ -5,7 +5,7 @@ About one BCUS98158 boot in six does (docs/progress.md, Phase 18). Such a run
 says nothing about whatever is being measured, so boot.py and soak.py throw it
 away and boot again rather than report it as a result.
 
-A run is judged from its [mainstack] samples, which need GT5P_MAINSTACK set.
+A run is judged from its [mainstack] samples, which need GT6_MAINSTACK set.
 `lr` is the main thread's last call site:
 
   * some call sites are only ever reached in a bad run;

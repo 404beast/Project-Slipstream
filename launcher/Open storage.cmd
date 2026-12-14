@@ -1,2 +1,2 @@
 @echo off
-"%~dp0tourline5.exe" --open-data
+"%~dp0slipstream.exe" --open-data

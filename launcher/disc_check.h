@@ -7,7 +7,7 @@
 // refresh); later starts cost a directory listing.
 // A truncated or damaged extraction otherwise passes setup (which reads only
 // PARAM.SFO and GT.VOL's presence) and fails later as freezes or crashes.
-// PT5_DISC_CHECK=0 turns every check off. PT5_DISC_MANIFEST=<file> replaces
+// SLIPSTREAM_DISC_CHECK=0 turns every check off. SLIPSTREAM_DISC_MANIFEST=<file> replaces
 // the built-in list with "<bytes> <sha256> <path>" lines (tests only).
 #pragma once
 #include "disc_files.h"
@@ -24,14 +24,14 @@ struct Result {
 using Progress = std::function<void(const std::wstring& file, double fraction)>;
 
 inline bool enabled() {
-    wchar_t b[8]; const DWORD n = GetEnvironmentVariableW(L"PT5_DISC_CHECK", b, 8);
+    wchar_t b[8]; const DWORD n = GetEnvironmentVariableW(L"SLIPSTREAM_DISC_CHECK", b, 8);
     return !(n && n < 8 && b[0] == L'0');
 }
 
 inline std::vector<Entry> reference() {
     std::vector<Entry> out;
     std::vector<wchar_t> b(32768);
-    const DWORD n = GetEnvironmentVariableW(L"PT5_DISC_MANIFEST", b.data(), static_cast<DWORD>(b.size()));
+    const DWORD n = GetEnvironmentVariableW(L"SLIPSTREAM_DISC_MANIFEST", b.data(), static_cast<DWORD>(b.size()));
     if (!n || n >= b.size()) {
         for (const auto& d : disc_files) out.push_back({d.path, d.bytes, d.sha256, d.sample});
         return out;

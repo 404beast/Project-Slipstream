@@ -11,7 +11,7 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   the game bakes textures in one frame, and draws of such a one-time surface wait
   for their shaders (`RSX_PSO_WAIT_ONESHOT`, 2.2 and 2.9 s in one frame). On the second
   visit to the same track the shaders come from the disk cache and no 5 s window
-  lost a frame. `GT5P_STALL_DUMP` writes a `[stall]` report for it all the same.
+  lost a frame. `GT6_STALL_DUMP` writes a `[stall]` report for it all the same.
 - Tried against that pause: more shader workers (`RSX_PSO_DEMAND_THREADS=10`, the runtime
   takes 8) with an empty shader cache. No gain (148 frames in the slow 5 s window, 174
   with the default of 3), so the default stays.
@@ -28,7 +28,7 @@ Both seen in the London replay (trackside cameras, close-ups of the car).
   times a faint red ghost was left.
 - **Cause:** a draw that reads the surface it draws to gets a snapshot of it.
   `RSX_SELF_EPOCH` let such draws share one snapshot as long as the game had not
-  invalidated its texture cache. GT5P draws car glass over the scene behind it
+  invalidated its texture cache. GT6 draws car glass over the scene behind it
   (snapshot), then the car, then one draw that puts the scene back with its blur. When
   no invalidate fell in between, that last draw read the glass's snapshot, from
   before the car was drawn.
@@ -58,7 +58,7 @@ Both seen in the London replay (trackside cameras, close-ups of the car).
   under load.
 - **Not compared** with a PS3 or RPCS3.
 - **Files:** runtime `rsx_d3d12_backend.c`, `rsx_commands.c/.h`;
-  `src/gt5p_debug_export.cpp`.
+  `src/gt6_debug_export.cpp`.
 
 ## 2026-12-14 - Fixed: headlights lit nothing
 
@@ -85,7 +85,7 @@ Both seen in the London replay (trackside cameras, close-ups of the car).
 - **New diagnostic:** `RSX_CAP_FP=1` writes every fragment program of a captured frame and
   the constants of each draw. `FP_DUMP_DIR` misses programs loaded from the disk cache.
   Captures also keep small half-float targets unclipped (`.f16`).
-- **Files:** runtime `libs/video/rsx_d3d12_backend.c`; `src/gt5p_debug_export.cpp`.
+- **Files:** runtime `libs/video/rsx_d3d12_backend.c`; `src/gt6_debug_export.cpp`.
 
 ## 2026-12-14 - Fixed: red blot in the bottom right corner (Drift Trial, Brands Hatch)
 
@@ -270,7 +270,7 @@ rate there 5 -> 28 FPS; the car is complete.
 - **Fix:** a batch with far apart indices copies only the vertices it uses, packed
   (`RSX_VTXGPU_COMPACT=0` off). Indexed quads take the same path as triangles
   (`RSX_QUADS_INDEXED=0` off) and their batches join into one draw. Room for 8
-  instead of 4 million indices, `RSX_VTXGPU_MB=128` for GT5P, and a line in the log
+  instead of 4 million indices, `RSX_VTXGPU_MB=128` for GT6, and a line in the log
   when a frame still does not fit (vertices or draws).
 - **Result:** wheel shop 84 + 119 MB -> 1 + 24 MB, 2,851 -> 796 draws, 19 -> 28 FPS.
   Paint shop's garage scene, which did not even fit 128 + 160 MB: 1 + 72 MB, 883
@@ -301,7 +301,7 @@ rate there 5 -> 28 FPS; the car is complete.
   menu was taken for a silhouette the game intends.
 - **How to test:** My Home, Custom Parts, Wheels. The car must show all four rims and
   L1/R1 must turn it without long waits.
-- **Files:** `src/gt5p_spu_audio_math.h`, `src/main.cpp`, `src/gt5p_debug_export.cpp`;
+- **Files:** `src/gt6_spu_audio_math.h`, `src/main.cpp`, `src/gt6_debug_export.cpp`;
   runtime `libs/spurs/cellSpurs.c`, `libs/video/rsx_d3d12_backend.c`.
 
 ## 2026-12-14 - Fixed: replay cameras flat grey or blurred all over
@@ -312,7 +312,7 @@ about 12 minutes at 80 to 120 FPS. Its replay showed three faults.
 
 **1. Trackside cameras flat grey, only dark details visible**
 
-- **Cause:** GT5P blurs what is out of focus in half-float colour at `0x02200000`,
+- **Cause:** GT6 blurs what is out of focus in half-float colour at `0x02200000`,
   where bright things are far above 1.0. Straight after that it reduces the picture
   for its light meter in 8-bit colour at the same address. The renderer makes its
   targets before the frame is drawn, one per address, so the last format won and
@@ -327,7 +327,7 @@ about 12 minutes at 80 to 120 FPS. Its replay showed three faults.
 
 **2. The same cameras then showed everything out of focus**
 
-- **Cause:** the blur reads the scene's depth at `0x01980000`. GT5P also uses that
+- **Cause:** the blur reads the scene's depth at `0x01980000`. GT6 also uses that
   address for the faces of its reflection cubes. The renderer remembered the first
   user, a 258x529 cube face, and gave the blur a copy of the shared window-sized
   depth buffer. The scene (1440x1080) is drawn with a depth buffer of its own, so
@@ -368,7 +368,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
   command block. Inferred, not traced: the big value comes from a division by a
   list of zeros in the job's input. The fix working confirms the range part.
 - **Fix:** the image is in the target's `spu_extended_range_images`.
-  `GT5P_AUDIO_EXTENDED_RANGE=0` turns that off for every image in the list.
+  `GT6_AUDIO_EXTENDED_RANGE=0` turns that off for every image in the list.
 
 **2. Black floor**
 
@@ -382,7 +382,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
 **3. Windows and lamps flickering with black and white stripes**
 
 - **Cause:** the glass reads the scene behind it (texture unit 10) from the buffer
-  it is drawn into. GT5P uses four buffers and one is at offset 0, kept under
+  it is drawn into. GT6 uses four buffers and one is at offset 0, kept under
   another key. The lookup for units 4 to 15 missed that, so in one frame of four
   the glass showed old guest memory.
 - **Fix:** that lookup translates offset 0 like the one for units 0 to 3.
@@ -419,7 +419,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
 
 - **Symptom:** starting with a save in place shows that question on the warning
   screen. "Yes" tries again and fails again.
-- **Cause:** GT5P reads each save file into a 16 MB buffer at `0x6xxxxxxx`, which
+- **Cause:** GT6 reads each save file into a 16 MB buffer at `0x6xxxxxxx`, which
   it pages itself. `cellSaveData.c` gave that buffer to `fread`. Windows fails
   such a read when a page is absent instead of raising a fault, so the first file
   (304 bytes) ended in `0x8002B402`. The entry on memory pages below gave
@@ -466,7 +466,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
   75 to 81 s.
 - **Files:** runtime `libs/spurs/cellSpurs.c`.
 
-## 2026-12-14 - GT5P's pager took 10 seconds to answer, once
+## 2026-12-14 - GT6's pager took 10 seconds to answer, once
 
 - **Symptom:** one boot of 45 into the first drive (4 busy processes) logged
   `[pager] fault at 0x63230000 by tid 42 was not recovered in 10000 ms; asking
@@ -512,14 +512,14 @@ Three separate faults, all seen on the Honda Fit in the dealership.
 - **Test:** `scripts/test/wws_dead_flag.py` (the production code, no game).
 - **Files:** runtime `libs/spurs/cellSpurs.c`.
 
-## 2026-12-14 - GT5P: rare boot hangs, memory pages that read as zeros for a moment
+## 2026-12-14 - GT6: rare boot hangs, memory pages that read as zeros for a moment
 
 - **Symptom:** now and then a boot stops for good with the picture still moving
   (logo and loading dots, 47 to 60 FPS).
 - **Caught one:** the main thread was in an endless loop in `func_005EF3C4`, a
   search in a tree of names whose first node read as zero. That node is at
   `0x6FFDFFB0`, in memory the game pages itself.
-- **Cause:** GT5P has its own pager for `0x30000000` and `0x60000000` (256 MB
+- **Cause:** GT6 has its own pager for `0x30000000` and `0x60000000` (256 MB
   each). It fills or empties a 64 KB block at `0x6FFE0000` and moves the block
   with unmap and map. On a PS3 that is one step: other threads find the page
   complete or absent, and an absent page faults and waits for the pager. We
@@ -535,7 +535,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
   SPU or other host thread that touches an absent page waits for the pager like
   the game's own threads. File reads and writes there go through a buffer,
   because Windows fails such a call instead of raising a fault.
-- **Switch:** `PS3_VM_PAGED_AREAS=0` goes back to copying. GT5P's default is
+- **Switch:** `PS3_VM_PAGED_AREAS=0` goes back to copying. GT6's default is
   `30000000,60000000`. It needs Windows 10 1803 or later; older ones copy.
 - **What is shown and what is not:** the stress test below shows that the old
   code hands out zeros, and the caught hang had a zero where a node must be, in
@@ -550,7 +550,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
 - **The "Loading..." hang:** not seen in these boots, but a long stall at the
   same place was caught afterwards. See the top entry: another cause.
 - **Failed first version of the fix:** boot 4 of its loop hung. The thread dump
-  (`GT5P_THREADS=2`) printed the 16 bytes behind a register that pointed at
+  (`GT6_THREADS=2`) printed the 16 bytes behind a register that pointed at
   `0x6FFE0000` while that page was absent. The read went to the game's pager as
   a page fault for a page it does not know, and the boot stopped. Dumps now use
   ReadProcessMemory, which never faults. A host thread that is not an SPU waits
@@ -558,17 +558,17 @@ Three separate faults, all seen on the Honda Fit in the dealership.
 - **Mistakes on the way:** a load generator from an earlier test kept running
   and made two boots so slow that they were first counted as hangs. One of them
   was shown to be only slow; the other was stopped before that was settled.
-- **New diagnostics:** `GT5P_WRITEWATCH` also prints the guest call chain;
+- **New diagnostics:** `GT6_WRITEWATCH` also prints the guest call chain;
   `PS3_THREAD_CREATE_BT=1` prints who starts each guest thread.
 - **Files:** runtime `runtime/memory/vm_paged.h` (new), `runtime/memory/vm.h`,
   `runtime/ppu/ppu_sysprx.cpp`, `runtime/ppu/ppu_loader.cpp`,
   `runtime/spu/spu_dma.h`, `libs/filesystem/cellFs.c`,
-  `runtime/syscalls/sys_ppu_thread.c`; `src/main.cpp`, `src/gt5p_present.cpp`.
+  `runtime/syscalls/sys_ppu_thread.c`; `src/main.cpp`, `src/gt6_present.cpp`.
 - **Tests repaired:** `vertex_write_watch` (needs the new header), `pso_async`
   (failed on a second run over its own files), `ppu_join_lifetime` (a missing
   symbol).
 
-## 2026-12-13 - GT5P: boot hang at the logo, a lock taken twice by one thread
+## 2026-12-13 - GT6: boot hang at the logo, a lock taken twice by one thread
 
 - **Symptom:** the logo screen keeps animating but the game never goes on. Seen
   once in 68 boots, on the third boot after the CPU was loaded on purpose.
@@ -594,7 +594,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
   to 32093 rounds); with the fix 3 runs of 60000 rounds pass.
 - **Files:** runtime `runtime/spu/spu_workload.c`, `libs/spurs/cellSpurs.c`.
 
-## 2026-12-13 - GT5P: rare boot hang, a wait on a flag whose memory was reused
+## 2026-12-13 - GT6: rare boot hang, a wait on a flag whose memory was reused
 
 > Correction, 2026-12-14: the fix below only made this hang rarer. See
 > "boot freeze at the logo, a wait on a flag that is gone" above.
@@ -634,13 +634,13 @@ Three separate faults, all seen on the Honda Fit in the dealership.
 
 - **Symptom:** far walls, far buildings, some fence posts and a patch of the
   road ahead were black; the same surfaces looked right close up.
-- **Cause:** GT5P loads each track texture in two parts. An SPU job unpacks
+- **Cause:** GT6 loads each track texture in two parts. An SPU job unpacks
   levels 0 to 2, and the GPU's copy engine (NV0039, on FIFO subchannel 1) moves
-  the levels from 3 up into place. We only ran that engine for GT5, so for GT5P
+  the levels from 3 up into place. We only ran that engine for GT5, so for GT6
   the copies were dropped and those levels stayed zero. GT5 had the same fault
   (Phase 21, "texture tails").
-- **Fix:** `GCM_SUBCH1_M2MF=1` is now the default for GT5P too. `=0`: as before.
-- **Correction:** an earlier entry here says GT5P sends no NV0039 copies and
+- **Fix:** `GCM_SUBCH1_M2MF=1` is now the default for GT6 too. `=0`: as before.
+- **Correction:** an earlier entry here says GT6 sends no NV0039 copies and
   that this switch changes nothing. That was tested before the drive loaded
   properly. A drive now sends more than 300.
 - **Ruled out on the way:** exposure and the light meter, the SPU finishing
@@ -653,11 +653,11 @@ Three separate faults, all seen on the Honda Fit in the dealership.
   about the same (74 to 81 game flips per 5 s in the first of them).
 - **Files:** `src/main.cpp`; runtime `rsx_d3d12_backend.c` (the dump).
 
-## 2026-12-13 - GT5P: real shadows and reflections; late-lap black distance
+## 2026-12-13 - GT6: real shadows and reflections; late-lap black distance
 
 - **Symptom:** late in the opening lap everything past about 60 m turned solid
   black. There were no tree or fence shadows anywhere.
-- **Cause 1, flat shadow map:** GT5P blurs its shadow map with depth-only passes
+- **Cause 1, flat shadow map:** GT6 blurs its shadow map with depth-only passes
   whose program writes r1.z as depth (SET_SHADER_CONTROL bits 1-3). The export
   was ignored, so the map was 0.5 everywhere.
 - **Cause 2, map never bound:** materials read the map as X16 (`0x94`) on unit
@@ -710,7 +710,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
 - **The window title's FPS is not the game's frame rate**: it counts batches,
   about four per game frame. The true rate is the new "N game flips" at the end
   of each `[present-thread]` line, divided by 5 s.
-- **Cause 1:** GT5P uses the surface at `0x02200000` in two pixel formats every
+- **Cause 1:** GT6 uses the surface at `0x02200000` in two pixel formats every
   frame, and each change released and created a full-size D3D12 texture. **Fix:**
   the unused one is kept and swapped back in (`RSX_RT_FORMAT_PARK=0`: off).
   Replay 9.3 -> 4.2 ms per batch, 58 -> 80 flips per 5 s.
@@ -733,7 +733,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
 - **Files:** runtime `rsx_d3d12_backend.c`, `cellGcmSys.c`, `timeline.h`
   (timeline kinds `A` label waits, `Q` scene copy).
 
-## 2026-12-13 — Fixed: GT5P was completely silent
+## 2026-12-13 — Fixed: GT6 was completely silent
 
 - **Symptom:** no sound at any point. `AUDIO_PEAK=1` showed a peak of 0 in
   every block and 1,536 of 2,048 invalid samples per block from boot
@@ -741,7 +741,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
 - **Cause:** the two SPU arithmetic differences found on GT5
   (`docs/audio.md`): exponent 255 is an ordinary large number on an SPU, not
   NaN/Inf, and SPU single precision truncates. The fixes are listed per target
-  and GT5P had none. GT5P uses four of GT5 2.11's audio images unchanged
+  and GT6 had none. GT6 uses four of GT5 2.11's audio images unchanged
   (`j9804ABA8`, `jCB9BD024`, `jF523F26F`, `jFDFFAAC1`) and three images of its
   own (`j2836AF27`, `j459ACBD1`, `jC1E79DAD`).
 - **Fix:** `config/targets.json` lists the three new images in
@@ -749,7 +749,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
   new `spu_extended_zero_images` (only `0 x extended = 0`, much cheaper), and
   `j9804ABA8`'s five constructor calls in `spu_audio_round_zero_calls`.
   **`python scripts/spu_native_patch.py` must be run after every SPU lift of
-  GT5P**, with `GT5P_TARGET=BCUS98296`.
+  GT6**, with `GT6_TARGET=BCUS98296`.
 - **Tried first:** the full range check in all seven images. The sound was
   right, with four gaps of about 40 ms while driving. With the split above, none.
 - **Checked:** boot to about two minutes of driving, with
@@ -764,7 +764,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
 ## 2026-12-13 — Fixed: the SPUs' finished picture was never shown, and its glow had a bright edge
 
 - **Symptom:** the 3D picture was too dark and had no glow.
-- **Cause:** GT5P finishes its picture on the SPUs. The GPU copies the scene
+- **Cause:** GT6 finishes its picture on the SPUs. The GPU copies the scene
   (1152x648) and the blurred highlights (480x270) to main memory, SPU jobs
   combine them and store the result into the display buffer in video memory,
   the FIFO waits on label `0x540`, then the interface is drawn on top. Our
@@ -814,16 +814,16 @@ Three separate faults, all seen on the Honda Fit in the dealership.
   shadow matrices into fragment constants `c246-c249` and `c254`. Every material
   that uses them came out black or flat.
 - **Fix:** images listed in `spu_extended_range_images` are compiled with the
-  SPU's own float range (`src/gt5p_spu_audio_math.h`, now with float-to-integer
-  conversion too). `GT5P_AUDIO_EXTENDED_RANGE=0`: off at run time.
+  SPU's own float range (`src/gt6_spu_audio_math.h`, now with float-to-integer
+  conversion too). `GT6_AUDIO_EXTENDED_RANGE=0`: off at run time.
 - **Ruled out before that:** missing textures, sub-rectangle render-target
   binding, texture memory location, NV0039 copies (the entry of 2026-12-05).
-- **Files:** `src/gt5p_spu_audio_math.h`, `CMakeLists.txt`, `config/targets.json`.
+- **Files:** `src/gt6_spu_audio_math.h`, `CMakeLists.txt`, `config/targets.json`.
 
 ## 2026-12-13 — Fixed: the freeze when the first drive starts (and some movie stalls)
 
 - **Cause:** the FIFO walker did not wait at NV406E ACQUIRE (a label wait)
-  unless `GCM_SEMA_ACQUIRE=1`. GT5P uses one to hand each movie frame to its SPU
+  unless `GCM_SEMA_ACQUIRE=1`. GT6 uses one to hand each movie frame to its SPU
   converter. Without the wait the hand-over label was overwritten and the
   converter, and later the render thread, waited for ever. It is probably also
   why "only one of two sync reports" was seen on 2026-12-05 (not proven).
@@ -831,20 +831,73 @@ Three separate faults, all seen on the Honda Fit in the dealership.
   ahead after about 8 ms; the converter needs about 140 ms.
 - **Fix:** a label wait counts as waiting, not as stuck; the SPU's write wakes
   it; it gives up after `GCM_SEMA_TIMEOUT_MS` (10000) with one message. On by
-  default for GT5P (`GCM_SEMA_ACQUIRE=0`: off).
+  default for GT6 (`GCM_SEMA_ACQUIRE=0`: off).
 - **Also needed on the way:**
   - The repeated-transfer watchdog halted an SPU that was polling a label. It
     now compares command and size too (`spu-dma-repeat-command.patch`).
-  - `RSX_DISPLAY_SPLIT=1` and `GCM_PREPARE_FLIP_ID=1` are GT5P defaults: each
+  - `RSX_DISPLAY_SPLIT=1` and `GCM_PREPARE_FLIP_ID=1` are GT6 defaults: each
     display buffer keeps its own picture, and the prepared flip shows the right one.
   - The movie frame converter's SPU task was not lifted; a jump table in it was
     cut short by the lifter's window (`scripts/lift_spu_jobs.py`).
 - **Files:** runtime `cellGcmSys.c`, `rsx_commands.c`, `rsx_d3d12_backend.c`,
-  `spu_dma.h`, `cellSpurs.c`; `src/main.cpp`, `src/gt5p_present.cpp`,
+  `spu_dma.h`, `cellSpurs.c`; `src/main.cpp`, `src/gt6_present.cpp`,
   `scripts/lift_spu_jobs.py`, `src/gen/spu_workloads_bcus98296.c`.
 - **Not a bug:** `RSX_CAP` often saves a black `backbuffer.bmp` in this game. It
   captures the batch with the most draws, which is not the one presented. Use a
   window screenshot for the final picture.
+
+## 2026-12-13 — Renamed the inherited Tourline / PT5 / GT5P names
+
+- **Why:** user request. The code still carried upstream's project and game
+  names. No behaviour is meant to change except the defaults listed below.
+- **Mapping** (older entries below and the dated notes in `docs/progress*.md`
+  and `CHANGELOG.md` keep the old names; translate with this table):
+
+  | Old | New |
+  | --- | --- |
+  | `GT5P_*`, `GT5_*` switches, macros, CMake options | `GT6_*` |
+  | `gt5p_*`, `gt5_*` symbols and files (`src/gt5p_present.cpp`) | `gt6_*` (`src/gt6_present.cpp`) |
+  | log tag `[GT5P]` | `[GT6]` |
+  | `gt5p_settings.toml` | `gt6_settings.toml` |
+  | `gt5.exe`, `gt5p.exe`, `gt5_211.exe` | `gt6.exe`, `gt6_211.exe` |
+  | `scripts/test/gt5boot.ps1`, `gt5_reset.py`, `gt5_sweep.ps1`, `audio_gt5.*` | `gt6boot.ps1`, `gt6_reset.py`, `gt6_sweep.ps1`, `audio_gt6.*` |
+  | `PT5_*`, `pt5_*`, `pt5-*`, `pt5.ico` | `SLIPSTREAM_*`, `slipstream_*`, `slipstream-*`, `slipstream.ico` |
+  | `tourline5.exe`, `%LOCALAPPDATA%\ProjectTourline5` | `slipstream.exe`, `%LOCALAPPDATA%\ProjectSlipstream` |
+  | `../ps3recomp-tourline5` | `../ps3recomp-slipstream` |
+
+- **Defaults changed:** with no `input/target` and no `GT6_TARGET`, the scripts
+  and CMake now pick BCUS98296 (was the Prologue PSN build). Crash reports,
+  the RecompLauncher manifest and the release scripts point at this repository
+  instead of upstream's.
+- **Trap fixed on the way:** the runtime's fast-lookup tag compared
+  `strncmp(name, "GT5P_ULTRAWIDE", 14)`; the new name is one character shorter,
+  so the length is now 13. Left at 14 it would have stopped matching
+  `GT6_ULTRAWIDE_*`.
+- **Kept on purpose:**
+  - Credits and licences (Tourline 5, Tourline Prologue, `gt5-recomp`).
+  - "GT5" in comments and docs that state something measured on GT5, GT5 title
+    IDs, update packages, save names (`GT5.0`) and the `gt5` test in
+    `src/main.cpp`, which selects defaults for GT5's title ID.
+  - The launcher's and `packaging/START-HERE.txt`'s GT5 wording: they check
+    GT5's disc, updates and hashes, so "GT6" there would be false until GT6
+    support is written.
+  - On-disk format ids (`GT5PDXBD`/`GT5PDXBI`, `GT5FPLK1`, `gt5p-pso-v1`,
+    `fp-lookup-gt5-v1-*`, `GT5PACK1`, `PT5VMAP1`): new ids would orphan existing
+    shader caches and packs.
+- **Still to do:** `assets/branding/slipstream-logo.png` and `slipstream.ico`
+  are still upstream's "PT5" artwork under a new name.
+- **Upstream merges** will now conflict on most files; apply the same mapping
+  to an upstream change before merging it.
+- **Files touched:** about 270 tracked files, 8 in the runtime (main patch
+  regenerated), and the local `generated/` tree.
+- **Verified:** full build from an empty build folder links `gt6.exe`; the
+  regenerated patch applies to a clean `5244db9`; the game-file check passes
+  (tracked, history, staged). Game-free tests: 46 of the 74 run pass; the 28
+  others fail for reasons older than the rename (no GT5 lifted code here,
+  missing arguments or DXC download, stale test stubs), checked against a
+  pre-rename copy of the tree. `dma_fastpaths.py` needs a stub for
+  `SPU_LINE_HIST`. Not run: the game itself, the launcher build (GT5 targets
+  only), and the four tests that start the game or delete its data.
 
 ## 2026-12-05 — First drive: flat/black ground and a freeze on the first race frame (investigation, not fixed)
 
@@ -895,7 +948,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
     DXT textures have data. So the black/flat comes from shading or
     render-target binding, not from missing uploads.
   - Units 4-15 bind a render target only at its exact start and size (only
-    units 0-3 get scale/offset constants). GT5P's `t10` (258x534 at
+    units 0-3 get scale/offset constants). GT6's `t10` (258x534 at
     `0x043FA900`, row 5 of the sky target at `0x043F9000`) and `t14`
     (256x256 corner of the 1280x720 target at `0x040C0000`) fail that check,
     so they sample empty memory (confirmed with `RT_TEXDBG_RAW`).
@@ -906,7 +959,7 @@ Three separate faults, all seen on the Honda Fit in the dealership.
   - **Failed attempt:** `TEX_PROBE=1` + `TEX_RESOLVE_AUTO=1` turns the ground
     and sky into bright green/blue stripes. Wrong memory; not the cause.
   - **Failed attempt:** `GCM_SUBCH1_M2MF=1` (GT5's texture-move fix) changes
-    nothing; GT5P sends no NV0039 copies. (Wrong, see 2026-12-13: it does once
+    nothing; GT6 sends no NV0039 copies. (Wrong, see 2026-12-13: it does once
     the drive loads.)
   - **Not finished:** `RSX_FP_TINT` (new diagnostic, paints up to 8 fragment
     programs in fixed colours) to identify the road's program. The one run

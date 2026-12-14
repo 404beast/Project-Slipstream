@@ -9476,7 +9476,7 @@ index 49e13905..3f759a9a 100644
  /* Internal: feed a key event from the host input system */
  void cellKb_keyEvent(u32 port, u16 keycode, int pressed);
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index f2b4c119..bdfea6b7 100644
+index f2b4c119..fe09d00c 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -4,7 +4,8 @@
@@ -9541,7 +9541,7 @@ index f2b4c119..bdfea6b7 100644
 +volatile int g_pad_input_blocked;
 +volatile u32 g_pad_menu_buttons;
 +/* Buttons the port's own overlay presses for the title, on port 0, even while
-+ * the title's input is blocked (gt5p_settings_ui.cpp: Start to pause a race
++ * the title's input is blocked (gt6_settings_ui.cpp: Start to pause a race
 + * before the settings page opens). */
 +volatile u32 g_pad_inject_buttons;
 +/* Title-owned mapping bridge: plain guest-memory work on the polling thread. */
@@ -9900,7 +9900,7 @@ index f2b4c119..bdfea6b7 100644
 +            if (hook) g_pad_milestone_hook(m);
 +        }
 +        /* The settings page (race pause, Options hint) follows labels the
-+         * same way; it tells them from base names by GT5P_SCREEN_ROLES. */
++         * same way; it tells them from base names by GT6_SCREEN_ROLES. */
 +        if (m && m != b && g_pad_screen_hook) {
 +            static int hook = -1;
 +            if (hook < 0) { const char* e = getenv("PAD_LABEL_HOOK"); hook = !(e && *e == '0'); }
@@ -10951,7 +10951,7 @@ index f2b4c119..bdfea6b7 100644
 + *     does only once the dialog is closed;
 + *   4 done.
 + * An installed boot finds the marker and nothing is pressed. GT5P sets it
-+ * from config/targets.json (install_prompt_file); GT5P_AUTO_INSTALL=0 off. */
++ * from config/targets.json (install_prompt_file); GT6_AUTO_INSTALL=0 off. */
 +static volatile long s_ai_phase;
 +static volatile unsigned long long s_ai_at;
 +static int pad_ai_name(char* out, size_t n)
@@ -12906,7 +12906,7 @@ index ea160aa4..789557de 100644
  s32 sceNpManagerGetNpId(SceNpId* npId);
 diff --git a/libs/spurs/cellFiberPpuSched.c b/libs/spurs/cellFiberPpuSched.c
 new file mode 100644
-index 00000000..5dcabf08
+index 00000000..683de07d
 --- /dev/null
 +++ b/libs/spurs/cellFiberPpuSched.c
 @@ -0,0 +1,519 @@
@@ -13368,7 +13368,7 @@ index 00000000..5dcabf08
 +}
 +
 +/* Each live fiber with its registers and guest back chain. Racy reads of
-+ * live contexts, for stall snapshots only (gt5p_debug_snapshot). */
++ * live contexts, for stall snapshots only (gt6_debug_snapshot). */
 +void cellfiber_sched_debug_dump(FILE* out)
 +{
 +    static const char* kState[] = { "free", "ready", "running", "wait_flag", "wait_signal", "wait_join", "exited" };
@@ -13430,7 +13430,7 @@ index 00000000..5dcabf08
 +void cellfiber_sched_debug_dump(FILE* out) { (void)out; }
 +#endif
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
-index 688ff041..de598c21 100644
+index 688ff041..c4c8bcaa 100644
 --- a/libs/spurs/cellSpurs.c
 +++ b/libs/spurs/cellSpurs.c
 @@ -10,8 +10,11 @@
@@ -14367,7 +14367,7 @@ index 688ff041..de598c21 100644
 +}
 +static volatile LONG s_lane_inflight_n;   /* lanes sent back in with a job in flight */
 +/* Which workload each lane thread is running (wid + 1, 0 idle), by thread id
-+ * mod 4096: GT5P_SAMPLE_WID profiles one workload's SPU code. */
++ * mod 4096: GT6_SAMPLE_WID profiles one workload's SPU code. */
 +volatile signed char g_spurs_tid_wid[4096];
 +static void spurs_lane_run_body(struct spurs_pm_worker_arg* a);
 +static void spurs_lane_run(struct spurs_pm_worker_arg* a)
@@ -14983,7 +14983,7 @@ index 688ff041..de598c21 100644
 +                  static int ab = -1; if (ab < 0) ab = getenv("SPU_FAST_AB") ? 1 : 0;
 +                  extern volatile int g_spu_exp;
 +                  static int xab = -1; if (xab < 0) xab = getenv("SPU_EXP_AB") ? 1 : 0;
-+                  { FILETIME ft; GetSystemTimePreciseAsFileTime(&ft);   /* wall clock, to match GT5P_FRAME_LOG */
++                  { FILETIME ft; GetSystemTimePreciseAsFileTime(&ft);   /* wall clock, to match GT6_FRAME_LOG */
 +                    const unsigned long long t100 = ((unsigned long long)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
 +                    fprintf(stderr, "[lane-cyc] t=%.0f fast=%d pin=%d exp=%d", (double)(t100 - 116444736000000000ull) / 10000.0,
 +                            g_spu_fast, g_lane_pin, g_spu_exp); }
@@ -15084,7 +15084,7 @@ index 688ff041..de598c21 100644
 +    ReleaseSRWLockExclusive(&g->join_lock);
 +    return 1;
 +}
-+/* For a stall report (gt5p_present.cpp): every workload's host-side group
++/* For a stall report (gt6_present.cpp): every workload's host-side group
 + * state and the guest's contention and ready bytes, and the kernel event log. */
 +void cellSpurs_debug_dump_to(FILE* out)
 +{
@@ -19621,7 +19621,7 @@ index f6e4e31f..473d86e4 100644
      vm_write32(user - 12, 0);                            /* poison: catch double free */
      slot_lock();
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index cdb04646..09685de9 100644
+index cdb04646..2c11e9e7 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
 @@ -14,6 +14,7 @@
@@ -20289,7 +20289,7 @@ index cdb04646..09685de9 100644
          SetEvent(s_gcm_kick_ev);       /* dry: ask the present thread to walk */
  }
  
-+/* For a stall report (gt5p_present.cpp): where the walker is. */
++/* For a stall report (gt6_present.cpp): where the walker is. */
 +static int gcm_debug_read32(u32 ea, u32* out)
 +{
 +    u8 bytes[4];
@@ -21046,7 +21046,7 @@ index cdb04646..09685de9 100644
 +            (!stuck_park && (gw == (0x20000000u | s_fifo_getoff) || gcm_nop_loop(s_fifo_getoff, gw)) &&
 +             !in_put_ring) ||
 +            /* A label wait (GCM_SEMA_ACQUIRE) has its own timeout. Counting it
-+             * here dropped the frame after 8 passes: GT5P's movie converter
++             * here dropped the frame after 8 passes: GT6's movie converter
 +             * takes ~140 ms to clear the label its frame waits on, and the
 +             * reports its job queue needs were in the dropped part. */
 +            s_sema_wait_io == s_fifo_getoff;
@@ -22385,7 +22385,7 @@ index 4a791bb1..0dd860f1 100644
      /* Texture */
      void (*bind_texture)(void* userdata, u32 unit, const rsx_texture_state* tex);
 diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
-index 68929ed2..04b1708a 100644
+index 68929ed2..2a9ca3c6 100644
 --- a/libs/video/rsx_d3d12_backend.c
 +++ b/libs/video/rsx_d3d12_backend.c
 @@ -16,8 +16,13 @@
@@ -22523,7 +22523,7 @@ index 68929ed2..04b1708a 100644
 +#define FP_CB_CONSTS       256
 +#define VP_FPCB_BASE      ((((4 + 1 + FP_CB_CONSTS) * 16) + 255) & ~255)
 +/* [dlss] RSX_AA=dlaa|dlss_q|dlss_b|dlss_p|dlss_u|dlss_c (or RSX_DLAA=1).
-+ * Off by default; runtime-loaded pt5_upscale_dlss.dll with automatic fallback.
++ * Off by default; runtime-loaded slipstream_upscale_dlss.dll with automatic fallback.
 + * Can be changed live from F1 > VIDEO via rsx_d3d12_set_dlss_mode(). */
 +static volatile int s_dlss_disabled = 0;
 +static volatile int s_dlss_init_failed = 0;
@@ -22552,16 +22552,16 @@ index 68929ed2..04b1708a 100644
 +    if (m < 0) {
 +        const char* e = getenv("RSX_AA");
 +        if (e && e[0]) {
-+            if (!_stricmp(e, "dlaa") || !strcmp(e, "1")) m = PT5_UPSCALE_DLAA;
-+            else if (!_stricmp(e, "dlss_q") || !_stricmp(e, "quality")) m = PT5_UPSCALE_QUALITY;
-+            else if (!_stricmp(e, "dlss_b") || !_stricmp(e, "balanced")) m = PT5_UPSCALE_BALANCED;
-+            else if (!_stricmp(e, "dlss_p") || !_stricmp(e, "perf") || !_stricmp(e, "performance")) m = PT5_UPSCALE_PERF;
-+            else if (!_stricmp(e, "dlss_u") || !_stricmp(e, "ultra") || !_stricmp(e, "ultra_perf")) m = PT5_UPSCALE_ULTRA_PERF;
-+            else if (!_stricmp(e, "dlss_c") || !_stricmp(e, "custom")) m = PT5_UPSCALE_CUSTOM;
-+            else m = PT5_UPSCALE_OFF;
++            if (!_stricmp(e, "dlaa") || !strcmp(e, "1")) m = SLIPSTREAM_UPSCALE_DLAA;
++            else if (!_stricmp(e, "dlss_q") || !_stricmp(e, "quality")) m = SLIPSTREAM_UPSCALE_QUALITY;
++            else if (!_stricmp(e, "dlss_b") || !_stricmp(e, "balanced")) m = SLIPSTREAM_UPSCALE_BALANCED;
++            else if (!_stricmp(e, "dlss_p") || !_stricmp(e, "perf") || !_stricmp(e, "performance")) m = SLIPSTREAM_UPSCALE_PERF;
++            else if (!_stricmp(e, "dlss_u") || !_stricmp(e, "ultra") || !_stricmp(e, "ultra_perf")) m = SLIPSTREAM_UPSCALE_ULTRA_PERF;
++            else if (!_stricmp(e, "dlss_c") || !_stricmp(e, "custom")) m = SLIPSTREAM_UPSCALE_CUSTOM;
++            else m = SLIPSTREAM_UPSCALE_OFF;
 +        } else {
 +            const char* d = getenv("RSX_DLAA");
-+            m = (d && d[0] == '1') ? PT5_UPSCALE_DLAA : PT5_UPSCALE_OFF;
++            m = (d && d[0] == '1') ? SLIPSTREAM_UPSCALE_DLAA : SLIPSTREAM_UPSCALE_OFF;
 +        }
 +        s_dlss_mode_live = m;
 +    }
@@ -22570,17 +22570,17 @@ index 68929ed2..04b1708a 100644
 +static int dlss_upscale_on(void)
 +{
 +    int m = dlss_want_mode();
-+    return m >= PT5_UPSCALE_QUALITY && m <= PT5_UPSCALE_CUSTOM && !s_dlss_disabled;
++    return m >= SLIPSTREAM_UPSCALE_QUALITY && m <= SLIPSTREAM_UPSCALE_CUSTOM && !s_dlss_disabled;
 +}
 +static float dlss_scale_factor(void)
 +{
 +    if (s_dlss_disabled) return 1.0f;
 +    int m = dlss_want_mode();
-+    if (m == PT5_UPSCALE_QUALITY)         return 1.0f / 1.5f;
-+    if (m == PT5_UPSCALE_BALANCED)        return 0.58f;
-+    if (m == PT5_UPSCALE_PERF)            return 0.50f;
-+    if (m == PT5_UPSCALE_ULTRA_PERF)      return 1.0f / 3.0f;
-+    if (m == PT5_UPSCALE_CUSTOM) {
++    if (m == SLIPSTREAM_UPSCALE_QUALITY)         return 1.0f / 1.5f;
++    if (m == SLIPSTREAM_UPSCALE_BALANCED)        return 0.58f;
++    if (m == SLIPSTREAM_UPSCALE_PERF)            return 0.50f;
++    if (m == SLIPSTREAM_UPSCALE_ULTRA_PERF)      return 1.0f / 3.0f;
++    if (m == SLIPSTREAM_UPSCALE_CUSTOM) {
 +        static float cs = -1.0f;
 +        if (cs < 0.0f) {
 +            const char* e = getenv("RSX_DLSS_SCALE");
@@ -22626,7 +22626,7 @@ index 68929ed2..04b1708a 100644
 +static u32 s_pso_unhi;              /* texel-addressed 2D units 4-15, bit = unit (PSO key) */
 +/* The parts of SET_SHADER_CONTROL the pixel shader is built from. Bits 1-3
 + * (RPCS3's CELL_GCM_SHADER_CONTROL_DEPTH_EXPORT, 0xE) make the program's r1.z
-+ * the fragment's depth. GT5P blurs its shadow map that way: two full-screen
++ * the fragment's depth. GT6 blurs its shadow map that way: two full-screen
 + * depth-only passes whose quads sit at z = 0.5. With the export ignored the
 + * map came out 0.5 everywhere and all the ground past one distance was in
 + * shadow. RSX_FP_DEPTH_EXPORT=0: ignore it, as before. */
@@ -23422,7 +23422,7 @@ index 68929ed2..04b1708a 100644
 + * Draw records are refilled field by field every frame, never cleared, so
 + * whether a slot is indexed lives beside them, stamped with a frame
 + * generation that every reset of the record list advances. */
-+#define VP_IB_INDICES (8u * 1024u * 1024u)        /* per frame, x2 parity (GT5P's paint shop: over 4M) */
++#define VP_IB_INDICES (8u * 1024u * 1024u)        /* per frame, x2 parity (GT6's paint shop: over 4M) */
 +static ID3D12Resource* s_vp_ib;
 +static u32*  s_vp_ib_mapped;
 +static u32   s_vp_ib_off;                         /* indices used this frame */
@@ -25707,7 +25707,7 @@ index 68929ed2..04b1708a 100644
 + * RSX_NO_SCISSOR=1 ignores it, to compare. */
 +extern volatile unsigned g_rsx_tex_inval;
 +/* NV4097_SET_WINDOW_OFFSET: added to every window position, so to viewport,
-+ * scissor and clears alike. Surfaces start on a 4 KB line; GT5P's reflection cube
++ * scissor and clears alike. Surfaces start on a 4 KB line; GT6's reflection cube
 + * has faces that do not, and it draws face n into the line before it with an
 + * offset of n rows. Ignored, each face sat up to five rows too high in its own
 + * memory, and the cube took as many rows of something else along its lower edge:
@@ -27128,7 +27128,7 @@ index 68929ed2..04b1708a 100644
 +{
 +    if (InterlockedCompareExchange(&s_dxb_state, 2, 0) != 0) return;
 +    const char* e = getenv("RSX_DXBC_BUNDLE");
-+    const char* only = getenv("GT5P_SHADER_PRECOMPILE_ONLY");
++    const char* only = getenv("GT6_SHADER_PRECOMPILE_ONLY");
 +    const char* dir = shader_cache_dir(); if (!dir) dir = "shadercache";
 +    int on = e ? strcmp(e, "0") != 0 : !(only && only[0] && strcmp(only, "0"));
 +    if (dir[0] == '0' && !dir[1]) on = 0;
@@ -27776,7 +27776,7 @@ index 68929ed2..04b1708a 100644
 -                        found, nearc, plane_lo, plane_hi);
 -                if (!found) fprintf(stderr, "[movie-find]   no 640x360 content block (>thresh) found anywhere\n");
 -            }
-+/* GT5_DXC_BEGIN: keep this block extractable for native regression tests. */
++/* GT6_DXC_BEGIN: keep this block extractable for native regression tests. */
 +typedef struct { const void* ptr; SIZE_T size; UINT encoding; } RsxDxcBuffer;
 +typedef struct RsxDxcUnknown { const struct RsxDxcUnknownVtbl* v; } RsxDxcUnknown;
 +typedef struct RsxDxcUnknownVtbl {
@@ -28099,7 +28099,7 @@ index 68929ed2..04b1708a 100644
 +    if (target[3] == '6') return shader_compile_dxc(src, len, target, flags, out, err);
 +    return D3DCompile(src, len, name, NULL, NULL, "main", target, flags, 0, out, err);
 +}
-+/* GT5_DXC_END */
++/* GT6_DXC_END */
 +static HRESULT d3d_compile_cached_file(const char* src, size_t len, const char* name,
 +                                       const char* target, UINT flags,
 +                                       ID3DBlob** out, ID3DBlob** err, u64 h);
@@ -30135,7 +30135,7 @@ index 68929ed2..04b1708a 100644
 +}
 +static int pso_startup_background(void) {
 +    const char* e=getenv("RSX_SHADER_WARMUP_BACKGROUND");
-+    const char* only=getenv("GT5P_SHADER_PRECOMPILE_ONLY");
++    const char* only=getenv("GT6_SHADER_PRECOMPILE_ONLY");
 +    return pso_async_on() && (!only || strcmp(only,"1")) && (!e || strcmp(e,"0"));
 +}
 +static void pso_startup_begin(void) {
@@ -31497,7 +31497,7 @@ index 68929ed2..04b1708a 100644
 + * background mode, since every learned pipeline is then cold:
 + * RSX_PSO_GPU_STAMP_PRELOAD=0 leaves that to the background pass.
 + * Progress: g_rsx_startup_prep_done/total (the "Preparing shaders" badge,
-+ * src/gt5p_shaderbusy.cpp) and [shader-warmup] lines every 10%. */
++ * src/gt6_shaderbusy.cpp) and [shader-warmup] lines every 10%. */
 +volatile LONG g_rsx_startup_prep_done, g_rsx_startup_prep_total;
 +#define PSO_STARTUP_THREADS_MAX 32
 +static u64 *s_sp_menu, *s_sp_race;
@@ -31670,7 +31670,7 @@ index 68929ed2..04b1708a 100644
 +        fprintf(stderr, "[shader-warmup] skipped: shader cache/recipes unavailable\n"); return;
 +    }
 +    { int forced = 0;
-+      const char* only = getenv("GT5P_SHADER_PRECOMPILE_ONLY");
++      const char* only = getenv("GT6_SHADER_PRECOMPILE_ONLY");
 +      if (!(only && !strcmp(only, "1")) && pso_startup_parallel_on(&forced) && pso_startup_parallel(dir, forced)) return; }
 +    if(pso_startup_background()) {pso_startup_begin();return;}
 +    snprintf(pattern, sizeof pattern, "%s/*.recipe", dir);
@@ -31710,7 +31710,7 @@ index 68929ed2..04b1708a 100644
 +    FindClose(find); InterlockedDecrement(shader_busy_ctr(1));
 +    fprintf(stderr, "[shader-warmup] finished: loaded=%u rejected=%u elapsed_ms=%llu; unseen variants may still compile\n",
 +            s_pso_warm_loaded, s_pso_warm_rejected, (unsigned long long)(GetTickCount64() - started));
-+    win_set_title("Gran Turismo 5 Prologue (ps3recomp)");
++    win_set_title("Gran Turismo 6 (ps3recomp)");
 +}
  
 -static void guest_fb_present(u32 fi)
@@ -32040,8 +32040,8 @@ index 68929ed2..04b1708a 100644
 +            name[nl] = 0;
 +            const int named = !strcmp(name, "CMASK_FORCE") || !strcmp(name, "CULL_FLIP") || !strcmp(name, "CULL_OFF") ||
 +                              !strcmp(name, "DEPTH_OFF") || !strcmp(name, "PSO_DSV_ALWAYS") ||
-+                              !strncmp(name, "GT5P_ULTRAWIDE", 14) || !strcmp(name, "GT5P_RESOLUTION") ||
-+                              !strcmp(name, "GT5P_RENDER_NATIVE");
++                              !strncmp(name, "GT6_ULTRAWIDE", 13) || !strcmp(name, "GT6_RESOLUTION") ||
++                              !strcmp(name, "GT6_RENDER_NATIVE");
 +            if (!named && strncmp(name, "RSX_", 4) && strncmp(name, "FP_", 3) && strncmp(name, "VP_", 3)) continue;
 +            if (fplk_env_ignored(name)) continue;
 +            u64 v = fplk_fnv(name, 1469598103934665603ull);
@@ -34519,7 +34519,7 @@ index 68929ed2..04b1708a 100644
 +    s_library_fp = NULL; s_pso_ghi = old_ghi; s_pso_shd = old_shd; s_pso_unhi = old_unhi; s_pso_border = old_border;
 +    fprintf(stderr, "[shader-library] finished: programs=%u attempts=%u rejected=%u compiled=%ld elapsed_ms=%llu\n",
 +            count, attempts, rejected, g_rsx_shaders_compiled - before, (unsigned long long)(GetTickCount64() - started));
-+    win_set_title("Gran Turismo 5 Prologue (ps3recomp)");
++    win_set_title("Gran Turismo 6 (ps3recomp)");
 +}
 +
 +/* ---- Placed textures and a staging ring (ported from Tourline Prologue Phase 221) ----
@@ -37250,7 +37250,7 @@ index 68929ed2..04b1708a 100644
 + * this: against key 1 a copy from offset 0 found no surface, and one from 1024
 + * pixels in came out a pixel early. A half-float target's key (RT_FP16_KEY below)
 + * stays as it is: these copies are of 8-bit pixels, and taking the half-float
-+ * target at the same address gave GT5P's glow a loading screen's leftovers. */
++ * target at the same address gave GT6's glow a loading screen's leftovers. */
 +static u32 rt_key_off(u32 key) { return key == 1u ? 0u : key; }
 +
 +/* RSX_RT_FMT_SPLIT (on): a surface address drawn both in half-float and in
@@ -37599,7 +37599,7 @@ index 68929ed2..04b1708a 100644
 +    return oneshot_note(s_os_rt, rt_off, 0, 0);
 +}
 +
-+/* Rows of a surface a draw went into. A title need not say (GT5P leaves the
++/* Rows of a surface a draw went into. A title need not say (GT6 leaves the
 + * surface clip at its maximum for its small passes: 0 here); the target is
 + * made display-sized then. */
 +static u32 drawn_rows(u32 rt_h) { return rt_h ? rt_h : s_gh; }
@@ -37664,7 +37664,7 @@ index 68929ed2..04b1708a 100644
 +                for (int u = 4; u < RSX_TEX_UNITS; u++)
 +                    if ((st->textures[u].address >> 20) & 7u) dr->tex_gamma_hi |= (u16)(1u << u); }
 +          dr->srgb_wr = (u8)(st->shader_packer & 1u);
-+          /* Not into a float target (0xB-0xD): the encode stops at 1, and GT5P
++          /* Not into a float target (0xB-0xD): the encode stops at 1, and GT6
 +           * draws its car lamps, values far above that, into half-float cubes
 +           * with the encode left on. Every beam ended at 1.0 and lit next to
 +           * nothing. RSX_SRGB_FLOAT=1: encoded there too, as before. */
@@ -37749,7 +37749,7 @@ index 68929ed2..04b1708a 100644
 + * this frame. Non-scene targets (e.g. Car List showroom, menus) keep MSAA. */
 +static int dlss_is_scene_rt(u32 off)
 +{
-+    return dlss_want_mode() != PT5_UPSCALE_OFF && !s_dlss_disabled &&
++    return dlss_want_mode() != SLIPSTREAM_UPSCALE_OFF && !s_dlss_disabled &&
 +           FR->mv.n > 0 && off != 0 && off == FR->mv.rt_off;
 +}
 +/* True for genuine small offscreen targets (damage maps, lighting cubes,
@@ -38643,7 +38643,7 @@ index 68929ed2..04b1708a 100644
 + * car after one invalidate, and each took a full 3440x1440 copy. A changed
 + * viewport (each level of a mip chain built in one surface) always copies
 + * again. Any other draw in between ends it, and so does a read through other
-+ * units: GT5P draws car glass over the scene behind it, then the car, then one
++ * units: GT6 draws car glass over the scene behind it, then the car, then one
 + * draw that puts the finished scene back with its blur, at times without an
 + * invalidate. Sharing the glass's snapshot there took the car and the blur out
 + * of the picture. RSX_SELF_EPOCH=2: shared across other draws, as before.
@@ -38774,7 +38774,7 @@ index 68929ed2..04b1708a 100644
 + * gets a real cube resource; the first draw of a frame that samples it copies
 + * every face and level into it (by then the frame's mip draws are done).
 + * RSX_CUBE_RT=0 binds the face target as before.
-+ * GT5P's is a border texture: every level has one more texel on each side, so a
++ * GT6's is a border texture: every level has one more texel on each side, so a
 + * face takes 529 rows, not 511, and as that is no multiple of 4 KB the target a
 + * face is drawn through starts up to five rows before it. Laid out without the
 + * border five of the six faces were not found and everything reflecting them
@@ -38790,7 +38790,7 @@ index 68929ed2..04b1708a 100644
 +    if (on < 0) { const char* e = getenv("RSX_CUBE_RT"); on = !(e && e[0] == '0'); }
 +    return on;
 +}
-+/* A draw can use several cubes made of targets: GT5P's road reads the car lamps'
++/* A draw can use several cubes made of targets: GT6's road reads the car lamps'
 + * light from one (six 32x32 faces, drawn every frame) while the reflection cube
 + * is bound as well. With one index per draw only the last was ever filled, the
 + * lamps' cube stayed black and headlights lit nothing. Every cube is refreshed
@@ -39632,7 +39632,7 @@ index 68929ed2..04b1708a 100644
 +{
 +    static int on = -1;
 +    if (on < 0) { const char* e = getenv("RSX_DLSS_RESOLVE_FIX"); on = !(e && e[0] == '0'); }
-+    if (!on || dlss_want_mode() == PT5_UPSCALE_OFF || s_dlss_disabled) return 0;
++    if (!on || dlss_want_mode() == SLIPSTREAM_UPSCALE_OFF || s_dlss_disabled) return 0;
 +    if (!FR->mv.n || d != FR->mv.disp || FR->mv.gw >= s_gw) return 0;
 +    return DLSS_CMASK_UPRES;
 +}
@@ -39656,7 +39656,7 @@ index 68929ed2..04b1708a 100644
 +/* ---- [mv] replay end ---- */
 +
 +/* ---- [dlss] NVIDIA DLAA / DLSS Super Resolution (Step 5+), replay side ----
-+ * Loads pt5_upscale_dlss.dll dynamically at run time (zero link dependency on
++ * Loads slipstream_upscale_dlss.dll dynamically at run time (zero link dependency on
 + * vendor SDKs). Evaluates on the scene color, resolved depth (s_depth_copy),
 + * and motion vectors (s_mv_tex) right before the scene/HUD boundary draw,
 + * writing into s_dlss_out (UAV) and substituting it into the boundary draw's
@@ -39664,17 +39664,17 @@ index 68929ed2..04b1708a 100644
 + * GPUs, missing DLL, or repeated evaluation errors. */
 +static struct {
 +    HMODULE mod;
-+    pt5_upscale_abi_version_fn abi_version;
-+    pt5_upscale_init_fn        init;
-+    pt5_upscale_optimal_fn     optimal;
-+    pt5_upscale_create_fn      create;
-+    pt5_upscale_eval_fn        eval;
-+    pt5_upscale_destroy_feature_fn destroy_feature;
-+    pt5_upscale_shutdown_fn    shutdown;
-+    pt5_fg_caps_fn             fg_caps;
-+    pt5_fg_create_fn           fg_create;
-+    pt5_fg_eval_fn             fg_eval;
-+    pt5_fg_destroy_fn          fg_destroy;
++    slipstream_upscale_abi_version_fn abi_version;
++    slipstream_upscale_init_fn        init;
++    slipstream_upscale_optimal_fn     optimal;
++    slipstream_upscale_create_fn      create;
++    slipstream_upscale_eval_fn        eval;
++    slipstream_upscale_destroy_feature_fn destroy_feature;
++    slipstream_upscale_shutdown_fn    shutdown;
++    slipstream_fg_caps_fn             fg_caps;
++    slipstream_fg_create_fn           fg_create;
++    slipstream_fg_eval_fn             fg_eval;
++    slipstream_fg_destroy_fn          fg_destroy;
 +    int  tried_init;
 +    int  ready;
 +    int  feature_ok;
@@ -39726,35 +39726,35 @@ index 68929ed2..04b1708a 100644
 +    }
 +
 +    wchar_t dll_path[MAX_PATH * 2];
-+    _snwprintf(dll_path, MAX_PATH * 2 - 1, L"%s\\pt5_upscale_dlss.dll", exe_dir);
++    _snwprintf(dll_path, MAX_PATH * 2 - 1, L"%s\\slipstream_upscale_dlss.dll", exe_dir);
 +    dll_path[MAX_PATH * 2 - 1] = L'\0';
 +    s_dlss.mod = LoadLibraryW(dll_path);
-+    if (!s_dlss.mod) s_dlss.mod = LoadLibraryW(L"pt5_upscale_dlss.dll");
++    if (!s_dlss.mod) s_dlss.mod = LoadLibraryW(L"slipstream_upscale_dlss.dll");
 +    if (!s_dlss.mod) {
 +        s_dlss_init_failed = 1;
-+        dlss_disable("pt5_upscale_dlss.dll not found");
++        dlss_disable("slipstream_upscale_dlss.dll not found");
 +        return 0;
 +    }
 +
-+    s_dlss.abi_version     = (pt5_upscale_abi_version_fn)GetProcAddress(s_dlss.mod, "pt5_upscale_abi_version");
-+    s_dlss.init            = (pt5_upscale_init_fn)GetProcAddress(s_dlss.mod, "pt5_upscale_init");
-+    s_dlss.optimal         = (pt5_upscale_optimal_fn)GetProcAddress(s_dlss.mod, "pt5_upscale_optimal");
-+    s_dlss.create          = (pt5_upscale_create_fn)GetProcAddress(s_dlss.mod, "pt5_upscale_create");
-+    s_dlss.eval            = (pt5_upscale_eval_fn)GetProcAddress(s_dlss.mod, "pt5_upscale_eval");
-+    s_dlss.destroy_feature = (pt5_upscale_destroy_feature_fn)GetProcAddress(s_dlss.mod, "pt5_upscale_destroy_feature");
-+    s_dlss.shutdown        = (pt5_upscale_shutdown_fn)GetProcAddress(s_dlss.mod, "pt5_upscale_shutdown");
-+    s_dlss.fg_caps         = (pt5_fg_caps_fn)GetProcAddress(s_dlss.mod, "pt5_fg_caps");
-+    s_dlss.fg_create       = (pt5_fg_create_fn)GetProcAddress(s_dlss.mod, "pt5_fg_create");
-+    s_dlss.fg_eval         = (pt5_fg_eval_fn)GetProcAddress(s_dlss.mod, "pt5_fg_eval");
-+    s_dlss.fg_destroy      = (pt5_fg_destroy_fn)GetProcAddress(s_dlss.mod, "pt5_fg_destroy");
++    s_dlss.abi_version     = (slipstream_upscale_abi_version_fn)GetProcAddress(s_dlss.mod, "slipstream_upscale_abi_version");
++    s_dlss.init            = (slipstream_upscale_init_fn)GetProcAddress(s_dlss.mod, "slipstream_upscale_init");
++    s_dlss.optimal         = (slipstream_upscale_optimal_fn)GetProcAddress(s_dlss.mod, "slipstream_upscale_optimal");
++    s_dlss.create          = (slipstream_upscale_create_fn)GetProcAddress(s_dlss.mod, "slipstream_upscale_create");
++    s_dlss.eval            = (slipstream_upscale_eval_fn)GetProcAddress(s_dlss.mod, "slipstream_upscale_eval");
++    s_dlss.destroy_feature = (slipstream_upscale_destroy_feature_fn)GetProcAddress(s_dlss.mod, "slipstream_upscale_destroy_feature");
++    s_dlss.shutdown        = (slipstream_upscale_shutdown_fn)GetProcAddress(s_dlss.mod, "slipstream_upscale_shutdown");
++    s_dlss.fg_caps         = (slipstream_fg_caps_fn)GetProcAddress(s_dlss.mod, "slipstream_fg_caps");
++    s_dlss.fg_create       = (slipstream_fg_create_fn)GetProcAddress(s_dlss.mod, "slipstream_fg_create");
++    s_dlss.fg_eval         = (slipstream_fg_eval_fn)GetProcAddress(s_dlss.mod, "slipstream_fg_eval");
++    s_dlss.fg_destroy      = (slipstream_fg_destroy_fn)GetProcAddress(s_dlss.mod, "slipstream_fg_destroy");
 +
 +    if (!s_dlss.abi_version || !s_dlss.init || !s_dlss.create || !s_dlss.eval ||
 +        !s_dlss.destroy_feature || !s_dlss.shutdown) {
-+        dlss_disable("pt5_upscale_dlss.dll missing required exports");
++        dlss_disable("slipstream_upscale_dlss.dll missing required exports");
 +        return 0;
 +    }
-+    if (s_dlss.abi_version() != PT5_UPSCALE_ABI_VERSION) {
-+        dlss_disable("pt5_upscale_dlss.dll ABI version mismatch");
++    if (s_dlss.abi_version() != SLIPSTREAM_UPSCALE_ABI_VERSION) {
++        dlss_disable("slipstream_upscale_dlss.dll ABI version mismatch");
 +        return 0;
 +    }
 +
@@ -39836,7 +39836,7 @@ index 68929ed2..04b1708a 100644
 +        return 0;
 +    }
 +
-+    Pt5UpscaleCreate cfg = {0};
++    SlipstreamUpscaleCreate cfg = {0};
 +    cfg.struct_size    = sizeof(cfg);
 +    cfg.in_w           = in_w;
 +    cfg.in_h           = in_h;
@@ -39868,7 +39868,7 @@ index 68929ed2..04b1708a 100644
 +
 +static int dlss_eval_frame(int scene_rt)
 +{
-+    if (dlss_want_mode() == PT5_UPSCALE_OFF || s_dlss_disabled) return 0;
++    if (dlss_want_mode() == SLIPSTREAM_UPSCALE_OFF || s_dlss_disabled) return 0;
 +    ID3D12Resource* depth_res = s_mv_depth_cur ? s_mv_depth_cur : s_depth_copy;
 +    if (scene_rt < 0 || !s_d3d.cmd_list || !depth_res || !s_mv_tex || !FR->mv.n) {
 +        s_dlss.need_reset = 1;
@@ -39912,7 +39912,7 @@ index 68929ed2..04b1708a 100644
 +    if (dt_ms < 1.0f || dt_ms > 200.0f) dt_ms = 16.667f;
 +    s_dlss.last_time = now;
 +
-+    Pt5UpscaleEval ev = {0};
++    SlipstreamUpscaleEval ev = {0};
 +    ev.struct_size = sizeof(ev);
 +    ev.color       = r->res;
 +    ev.depth       = depth_res;
@@ -40004,10 +40004,10 @@ index 68929ed2..04b1708a 100644
 +}
 +void rsx_d3d12_set_dlss_mode(int mode)
 +{
-+    if (mode < PT5_UPSCALE_OFF || mode > PT5_UPSCALE_CUSTOM) mode = PT5_UPSCALE_OFF;
++    if (mode < SLIPSTREAM_UPSCALE_OFF || mode > SLIPSTREAM_UPSCALE_CUSTOM) mode = SLIPSTREAM_UPSCALE_OFF;
 +    if (s_dlss_mode_live == mode) return;
 +    s_dlss_mode_live = mode;
-+    if (mode != PT5_UPSCALE_OFF && !s_dlss_init_failed) {
++    if (mode != SLIPSTREAM_UPSCALE_OFF && !s_dlss_init_failed) {
 +        s_dlss_disabled = 0;
 +        s_dlss.fail_streak = 0;
 +    }
@@ -40184,10 +40184,10 @@ index 68929ed2..04b1708a 100644
 +    }
 +    if (!s_dlss.fg_caps || !s_dlss.fg_create || !s_dlss.fg_eval || !s_dlss.fg_destroy) {
 +        s_fg_init_failed = 1;
-+        fg_disable("pt5_upscale_dlss.dll lacks Frame Generation exports");
++        fg_disable("slipstream_upscale_dlss.dll lacks Frame Generation exports");
 +        return 0;
 +    }
-+    Pt5FgCaps caps = {0};
++    SlipstreamFgCaps caps = {0};
 +    caps.struct_size = sizeof(caps);
 +    if (!s_dlss.fg_caps(&caps) || !caps.available) {
 +        s_fg_init_failed = 1;
@@ -40244,7 +40244,7 @@ index 68929ed2..04b1708a 100644
 +
 +    s_fg.cmd_alloc[0]->lpVtbl->Reset(s_fg.cmd_alloc[0]);
 +    s_fg.cmd_list->lpVtbl->Reset(s_fg.cmd_list, s_fg.cmd_alloc[0], NULL);
-+    Pt5FgCreate cfg = {0};
++    SlipstreamFgCreate cfg = {0};
 +    cfg.struct_size    = sizeof(cfg);
 +    cfg.out_w          = out_w;
 +    cfg.out_h          = out_h;
@@ -40337,7 +40337,7 @@ index 68929ed2..04b1708a 100644
 +/* Decompose GT5's main-viewport world->RSX-clip matrix VP into D3D12
 + * cameraViewToClip, camera basis, position, FOV, aspect, and near/far planes
 + * for NGX DLSS-G depth linearization and disocclusion detection. */
-+static int fg_extract_camera(const float vp[16], float vz0, float vz1, Pt5FgEval* ev)
++static int fg_extract_camera(const float vp[16], float vz0, float vz1, SlipstreamFgEval* ev)
 +{
 +    double m[4][4];
 +    for (int c = 0; c < 4; c++) {
@@ -40511,7 +40511,7 @@ index 68929ed2..04b1708a 100644
 +    }
 +    cl->lpVtbl->ResourceBarrier(cl, nb, b);
 +
-+    Pt5FgEval ev = {0};
++    SlipstreamFgEval ev = {0};
 +    ev.struct_size = sizeof(ev);
 +    ev.color       = bb;
 +    ev.depth       = s_fg.depth_r32;
@@ -41413,7 +41413,7 @@ index 68929ed2..04b1708a 100644
 +        for (u32 y = 0; y < s_lrb[k].h; y++) {
 +            const u32 hr = (u32)((s_lrb[k].gy + y) * s_lrb[k].ky) - s_lrb[k].hy;
 +            /* A target of the guest's own size: whole rows, no per-pixel position.
-+             * GT5P reads 750,000 pixels back every frame (4 ms of 58 the slow way). */
++             * GT6 reads 750,000 pixels back every frame (4 ms of 58 the slow way). */
 +            if (native) {
 +                const u32 n = s_lrb[k].w, hx0 = s_lrb[k].gx - s_lrb[k].hx;
 +                u8* d = vm_base + s_lrb[k].dst_ea + y * s_lrb[k].dst_pitch;
@@ -41491,7 +41491,7 @@ index 68929ed2..04b1708a 100644
 + * spu_vram_note keeps a bit per 16 bytes (4 pixels, the SPUs' own step for a
 + * transfer of this kind) of video memory an SPU has stored into. With 128 the
 + * pixels beside a picture that does not start on such a line came along from
-+ * memory nothing had drawn to: a dark strip left of GT5P's driver preview. At every label the FIFO waits on, and before a flip, the rectangles
++ * memory nothing had drawn to: a dark strip left of GT6's driver preview. At every label the FIFO waits on, and before a flip, the rectangles
 + * set inside a display buffer become upload records, in command order; the
 + * pixels are copied at that moment. Only for a host texture of the guest's own
 + * size: at a higher internal resolution the SPUs' picture would replace a
@@ -41870,7 +41870,7 @@ index 68929ed2..04b1708a 100644
 +}
 +
 +
-+/* Host overlay (the port's own settings page, gt5p_settings_ui.cpp): a BGRA
++/* Host overlay (the port's own settings page, gt6_settings_ui.cpp): a BGRA
 + * image with premultiplied alpha that another thread hands over with
 + * rsx_d3d12_overlay_set, blended over the backbuffer at a pixel position
 + * just before present, so it is part of the game's picture (fullscreen,
@@ -42220,7 +42220,7 @@ index 68929ed2..04b1708a 100644
 +    cl->lpVtbl->SetGraphicsRootSignature(cl, s_d3d.vp_root_sig);
 +    cl->lpVtbl->SetPipelineState(cl, s_out_pso);
 +    cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gh);
-+    /* The surface may be larger than what is scanned out of it (GT5P clips
++    /* The surface may be larger than what is scanned out of it (GT6 clips
 +     * 1440x1080 for a 1280x720 display): show the top left part, pixel for
 +     * pixel; the scissor drops the rest. */
 +    D3D12_VIEWPORT vp = { 0, 0, (float)s_d3d.width * (float)rt_gw(sl) / (float)s_gw,
@@ -42975,7 +42975,7 @@ index 68929ed2..04b1708a 100644
 +    }
 +    if (s_jit.fixed) return 1;
 +    if (env_n > 0) { s_jit.n = env_n; return 1; }
-+    if (dlss_want_mode() != PT5_UPSCALE_OFF && !s_dlss_disabled) {
++    if (dlss_want_mode() != SLIPSTREAM_UPSCALE_OFF && !s_dlss_disabled) {
 +        float sc = dlss_scale_factor();
 +        int ph = (int)ceilf(8.0f / (sc * sc));
 +        s_jit.n = ph < 8 ? 8 : ph;
@@ -43065,7 +43065,7 @@ index 68929ed2..04b1708a 100644
 +        env_v = e ? atoi(e) : -1;
 +    }
 +    if (env_v >= 0) return env_v;
-+    return ((dlss_want_mode() != PT5_UPSCALE_OFF && !s_dlss_disabled) ||
++    return ((dlss_want_mode() != SLIPSTREAM_UPSCALE_OFF && !s_dlss_disabled) ||
 +            (fg_want_mode() > 0 && !s_fg_disabled)) ? 2 : 0;
 +}
 +static float mv_view_px(void)
@@ -43489,7 +43489,7 @@ index 68929ed2..04b1708a 100644
 +}
 +static void render_frame_body_inner(void);
 +/* A sheet: a surface without a clip of its own (rt_w/rt_h 0) drawn over more
-+ * rows than the display has. GT5P draws the six faces of its reflection cube
++ * rows than the display has. GT6 draws the six faces of its reflection cube
 + * through six surfaces and then fills every face's borders and smaller levels
 + * in one pass over all six, 258x3174. With the usual display-sized target only
 + * the first face got any. The target takes the viewport's size and, before
@@ -44389,7 +44389,7 @@ index 68929ed2..04b1708a 100644
 +                    continue;
 +                }
 +            }
-+            /* The same buffer read as X16 (0x94): plain values, no compare. GT5P's
++            /* The same buffer read as X16 (0x94): plain values, no compare. GT6's
 +             * materials fetch the blurred shadow map like this and do the
 +             * comparison themselves. RSX_X16_DEPTH=0: not bound, as before. */
 +            if (x16_depth_on() && dr->tex[_u].w > 1 && !dr->tex[_u].depth && !dr->tex[_u].cube &&
@@ -44505,7 +44505,7 @@ index 68929ed2..04b1708a 100644
 +                      }
 +                      /* Never a block-compressed texture: no draw produces one, so
 +                       * it only lies where the target's extent reaches too far.
-+                       * GT5P draws its 256x256 sheet of spectators plus three
++                       * GT6 draws its 256x256 sheet of spectators plus three
 +                       * single pixels just past its last mip level, which
 +                       * stretched that target over the start of a 1024x1024
 +                       * tree texture: the trees showed rows of tiny people.
@@ -44673,7 +44673,7 @@ index 68929ed2..04b1708a 100644
 +            int cached_rt = -2;
 +            if (dr->tex[_u].set && !dr->tex[_u].depth && texture_can_alias_rt(dr->tex[_u].local)) {
 +                /* A display buffer at offset 0 is kept under disp_key(0), as on
-+                 * the low-unit path above. GT5P's car glass reads the scene
++                 * the low-unit path above. GT6's car glass reads the scene
 +                 * behind it through unit 10: in the one frame of four drawn
 +                 * into buffer 0 it read old guest memory instead, as stripes. */
 +                extern int cellGcmOffsetIsDisplay(u32 offset);
@@ -45113,7 +45113,7 @@ index 68929ed2..04b1708a 100644
 +                 * the completed scene color, depth, and motion vectors before
 +                 * the boundary draw composites the scene + bloom onto display. */
 +                if (mv_done && !dlss_done && d == FR->mv.disp && mv_scene_rt >= 0 &&
-+                    dlss_want_mode() != PT5_UPSCALE_OFF && !s_dlss_disabled && mv_view_px() <= 0.0f) {
++                    dlss_want_mode() != SLIPSTREAM_UPSCALE_OFF && !s_dlss_disabled && mv_view_px() <= 0.0f) {
 +                    dlss_done = dlss_eval_frame(mv_scene_rt);
 +                    D3D_SD_RESET();
 +                    if (want == cur_rt && cur_rt < 0) {
@@ -46986,7 +46986,7 @@ index 68929ed2..04b1708a 100644
 +            dr->rt_fmt = s_d3d.current_rsx_state ? s_d3d.current_rsx_state->surface_format : 0;
 +            dr_note_surface(dr);
 +            memcpy(dr->cc, cc, sizeof(cc));
-+            /* CLEAR_SURFACE is bounded by the scissor, off-screen too: GT5P's
++            /* CLEAR_SURFACE is bounded by the scissor, off-screen too: GT6's
 +             * menu clears the corner its blurred panel needs of the surface
 +             * that still holds the showroom floor's reflection. */
 +            if (!rt || clear_scissor_on()) dr_set_scissor(dr, s_d3d.current_rsx_state);
@@ -54336,15 +54336,15 @@ index ce99e681..8c997f65 100644
   *
 diff --git a/libs/video/rsx_upscale_plugin.h b/libs/video/rsx_upscale_plugin.h
 new file mode 100644
-index 00000000..0bb9a05b
+index 00000000..802953db
 --- /dev/null
 +++ b/libs/video/rsx_upscale_plugin.h
 @@ -0,0 +1,148 @@
 +/*
-+ * ps3recomp / Project Tourline 5 — D3D12 Upscaler / AA Plug-in ABI
++ * ps3recomp / Project Slipstream — D3D12 Upscaler / AA Plug-in ABI
 + *
 + * Pure-C versioned interface loaded dynamically at runtime via LoadLibrary
-+ * (e.g. pt5_upscale_dlss.dll). Keeps the core runtime and game executable
++ * (e.g. slipstream_upscale_dlss.dll). Keeps the core runtime and game executable
 + * free of any compile-time or link-time dependency on vendor SDKs.
 + */
 +#ifndef PS3RECOMP_RSX_UPSCALE_PLUGIN_H
@@ -54357,34 +54357,34 @@ index 00000000..0bb9a05b
 +extern "C" {
 +#endif
 +
-+#define PT5_UPSCALE_ABI_VERSION 1u
++#define SLIPSTREAM_UPSCALE_ABI_VERSION 1u
 +
 +/* Quality / AA mode values (also used by RSX_AA). */
-+enum Pt5UpscaleMode {
-+    PT5_UPSCALE_OFF        = 0,
-+    PT5_UPSCALE_DLAA       = 1,
-+    PT5_UPSCALE_QUALITY    = 2,
-+    PT5_UPSCALE_BALANCED   = 3,
-+    PT5_UPSCALE_PERF       = 4,
-+    PT5_UPSCALE_ULTRA_PERF = 5,
-+    PT5_UPSCALE_CUSTOM     = 6,
++enum SlipstreamUpscaleMode {
++    SLIPSTREAM_UPSCALE_OFF        = 0,
++    SLIPSTREAM_UPSCALE_DLAA       = 1,
++    SLIPSTREAM_UPSCALE_QUALITY    = 2,
++    SLIPSTREAM_UPSCALE_BALANCED   = 3,
++    SLIPSTREAM_UPSCALE_PERF       = 4,
++    SLIPSTREAM_UPSCALE_ULTRA_PERF = 5,
++    SLIPSTREAM_UPSCALE_CUSTOM     = 6,
 +};
 +
-+typedef struct Pt5UpscaleCreate {
++typedef struct SlipstreamUpscaleCreate {
 +    uint32_t struct_size;
 +    uint32_t in_w;
 +    uint32_t in_h;
 +    uint32_t out_w;
 +    uint32_t out_h;
-+    int32_t  mode;           /* enum Pt5UpscaleMode */
++    int32_t  mode;           /* enum SlipstreamUpscaleMode */
 +    int32_t  is_hdr;         /* 1 = HDR linear/FP16 color, 0 = LDR */
 +    int32_t  mv_low_res;     /* 1 = MVs at render resolution */
 +    int32_t  depth_inverted; /* 1 = reversed-Z (1 near, 0 far), 0 = standard */
 +    int32_t  auto_exposure;  /* 1 = let DLSS compute exposure */
 +    int32_t  preset;         /* 0 = default, or NVSDK_NGX_DLSS_Hint_Render_Preset_* */
-+} Pt5UpscaleCreate;
++} SlipstreamUpscaleCreate;
 +
-+typedef struct Pt5UpscaleEval {
++typedef struct SlipstreamUpscaleEval {
 +    uint32_t struct_size;
 +    void*    color;          /* ID3D12Resource* (NON_PIXEL_SHADER_RESOURCE) */
 +    void*    depth;          /* ID3D12Resource* (NON_PIXEL_SHADER_RESOURCE) */
@@ -54398,28 +54398,28 @@ index 00000000..0bb9a05b
 +    float    mv_scale_y;
 +    int32_t  reset;          /* 1 = discard temporal history this frame */
 +    float    frame_dt_ms;    /* frame delta in ms (optional, 0 = default) */
-+} Pt5UpscaleEval;
++} SlipstreamUpscaleEval;
 +
 +/* Exported plug-in entry point signatures. */
-+typedef uint32_t (*pt5_upscale_abi_version_fn)(void);
-+typedef int      (*pt5_upscale_init_fn)(void* d3d12_device,
++typedef uint32_t (*slipstream_upscale_abi_version_fn)(void);
++typedef int      (*slipstream_upscale_init_fn)(void* d3d12_device,
 +                                        const wchar_t* data_dir,
 +                                        const wchar_t* dll_dir,
 +                                        char* reason_out, size_t reason_cap);
-+typedef int      (*pt5_upscale_optimal_fn)(uint32_t out_w, uint32_t out_h, int32_t mode,
++typedef int      (*slipstream_upscale_optimal_fn)(uint32_t out_w, uint32_t out_h, int32_t mode,
 +                                           uint32_t* render_w, uint32_t* render_h);
-+typedef int      (*pt5_upscale_create_fn)(void* d3d12_cmd_list,
-+                                          const Pt5UpscaleCreate* cfg,
++typedef int      (*slipstream_upscale_create_fn)(void* d3d12_cmd_list,
++                                          const SlipstreamUpscaleCreate* cfg,
 +                                          char* reason_out, size_t reason_cap);
-+typedef int      (*pt5_upscale_eval_fn)(void* d3d12_cmd_list,
-+                                        const Pt5UpscaleEval* ev,
++typedef int      (*slipstream_upscale_eval_fn)(void* d3d12_cmd_list,
++                                        const SlipstreamUpscaleEval* ev,
 +                                        char* reason_out, size_t reason_cap);
-+typedef void     (*pt5_upscale_destroy_feature_fn)(void);
-+typedef void     (*pt5_upscale_shutdown_fn)(void* d3d12_device);
++typedef void     (*slipstream_upscale_destroy_feature_fn)(void);
++typedef void     (*slipstream_upscale_shutdown_fn)(void* d3d12_device);
 +
 +/* ---- Optional Frame Generation (DLSS-G) extensions ---- */
 +
-+typedef struct Pt5FgCaps {
++typedef struct SlipstreamFgCaps {
 +    uint32_t struct_size;
 +    int32_t  available;
 +    int32_t  needs_driver;
@@ -54427,9 +54427,9 @@ index 00000000..0bb9a05b
 +    uint32_t min_driver_major;
 +    uint32_t min_driver_minor;
 +    char     message[256];
-+} Pt5FgCaps;
++} SlipstreamFgCaps;
 +
-+typedef struct Pt5FgCreate {
++typedef struct SlipstreamFgCreate {
 +    uint32_t struct_size;
 +    uint32_t out_w;
 +    uint32_t out_h;
@@ -54438,9 +54438,9 @@ index 00000000..0bb9a05b
 +    uint32_t max_generated;      /* 1..3 */
 +    int32_t  is_hdr;             /* 0 for RGBA8 backbuffer */
 +    int32_t  depth_inverted;     /* 0 = standard (0 near, 1 far) */
-+} Pt5FgCreate;
++} SlipstreamFgCreate;
 +
-+typedef struct Pt5FgEval {
++typedef struct SlipstreamFgEval {
 +    uint32_t struct_size;
 +    void*    color;              /* ID3D12Resource* (RGBA8, NON_PIXEL_SHADER_RESOURCE) */
 +    void*    depth;              /* ID3D12Resource* (R32_FLOAT, NON_PIXEL_SHADER_RESOURCE) */
@@ -54461,7 +54461,7 @@ index 00000000..0bb9a05b
 +    float    clip_to_prev[16];   /* current clip -> previous clip */
 +    float    jitter_x;           /* clip-space jitter X */
 +    float    jitter_y;           /* clip-space jitter Y */
-+    /* Optional v0.3.1+ fields (checked via struct_size >= sizeof(Pt5FgEval)): */
++    /* Optional v0.3.1+ fields (checked via struct_size >= sizeof(SlipstreamFgEval)): */
 +    void*    hudless;            /* ID3D12Resource* (RGBA8, NON_PIXEL_SHADER_RESOURCE, optional) */
 +    int32_t  has_camera;         /* 1 if real camera projection/basis fields below are valid */
 +    float    view_to_clip[16];   /* D3D12 clip, row-major post-mul (no jitter) */
@@ -54474,14 +54474,14 @@ index 00000000..0bb9a05b
 +    float    cam_fov;
 +    float    cam_aspect;
 +    float    cam_pinhole[2];
-+} Pt5FgEval;
++} SlipstreamFgEval;
 +
-+typedef int  (*pt5_fg_caps_fn)(Pt5FgCaps* caps);
-+typedef int  (*pt5_fg_create_fn)(void* d3d12_cmd_list, const Pt5FgCreate* cfg,
++typedef int  (*slipstream_fg_caps_fn)(SlipstreamFgCaps* caps);
++typedef int  (*slipstream_fg_create_fn)(void* d3d12_cmd_list, const SlipstreamFgCreate* cfg,
 +                                 char* reason_out, size_t reason_cap);
-+typedef int  (*pt5_fg_eval_fn)(void* d3d12_cmd_list, const Pt5FgEval* ev,
++typedef int  (*slipstream_fg_eval_fn)(void* d3d12_cmd_list, const SlipstreamFgEval* ev,
 +                               char* reason_out, size_t reason_cap);
-+typedef void (*pt5_fg_destroy_fn)(void);
++typedef void (*slipstream_fg_destroy_fn)(void);
 +
 +#ifdef __cplusplus
 +}
@@ -56393,7 +56393,7 @@ index acbaf126..b09e0ac4 100644
  }
  
 diff --git a/runtime/ppu/ppu_loader.cpp b/runtime/ppu/ppu_loader.cpp
-index e73a1512..13c95cbd 100644
+index e73a1512..911ca967 100644
 --- a/runtime/ppu/ppu_loader.cpp
 +++ b/runtime/ppu/ppu_loader.cpp
 @@ -1,3870 +1,4677 @@
@@ -61239,7 +61239,7 @@ index e73a1512..13c95cbd 100644
 +    g_vm_fast = fast;
 +    g_vm_inline_span = span;
 +    /* Whether the lifted code uses the inline forms at all is a build option
-+     * (GT5P_VM_INLINE in the port's CMakeLists); this says what they will do. */
++     * (GT6_VM_INLINE in the port's CMakeLists); this says what they will do. */
 +    fprintf(stderr, "[vm] inline guest loads/stores: %s%s\n",
 +            span ? "on" : "off, ", span ? "" : why ? why : "bounded VM");
 +}
@@ -80136,7 +80136,7 @@ index 9e588334..03d0bd9c 100644
      return 0;
  }
 diff --git a/runtime/spu/spurs_policy.c b/runtime/spu/spurs_policy.c
-index 4f820630..0770fd7c 100644
+index 4f820630..023c5082 100644
 --- a/runtime/spu/spurs_policy.c
 +++ b/runtime/spu/spurs_policy.c
 @@ -1,271 +1,396 @@
@@ -80511,7 +80511,7 @@ index 4f820630..0770fd7c 100644
 +    }
 +}
 +
-+/* For a stall report (gt5p_present.cpp): where each lane's SPU stands. Read
++/* For a stall report (gt6_present.cpp): where each lane's SPU stands. Read
 + * racily from the live contexts. */
 +void spurs_pm_debug_dump_to(FILE* out)
 +{

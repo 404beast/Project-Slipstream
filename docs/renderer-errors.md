@@ -16,7 +16,7 @@ the device in the current process.
 The engine records the first operation/HRESULT and removal reason, recent frame
 summaries, available validation messages and optional DRED data, then publishes
 the failure. The presentation owner adds the build/target and a diagnostic state
-snapshot and exits with `0x50543547` (`pt5_restart::renderer_error`). Direct
+snapshot and exits with `0x50543547` (`slipstream_restart::renderer_error`). Direct
 launches show an error dialog; managed launches let the launcher show it after
 the child has exited.
 
@@ -25,7 +25,7 @@ recognizes older `[D3D12] DEVICE REMOVED` logs. The player can save a graphics
 report, open a pre-filled GitHub issue, or **Save report and restart**. Restart
 saves the current logs/settings/system details to `logs/reports/graphics-*.zip`
 before the next process can replace `play.out` and `play.err`. Nothing is posted
-automatically. `PT5_CRASH_REPORT=0` keeps reporting disabled but still offers a
+automatically. `SLIPSTREAM_CRASH_REPORT=0` keeps reporting disabled but still offers a
 restart after the fatal error. Silent setup mode saves a report without opening
 a dialog and never automatically restarts.
 
@@ -101,18 +101,18 @@ vertex shader with an SM6 pixel shader fail creation (ID 1046).
 
 ## Validation
 
-**2026-11-16, 2.11 engine (`gt5_211.exe`) and launcher built from this
+**2026-11-16, 2.11 engine (`gt6_211.exe`) and launcher built from this
 branch, private launcher home, one game at a time.** Every run printed
 exactly one `[renderer-fatal] operation=` line, then `[renderer-report]`
 and the diagnostic snapshot, and the engine exited with `0x50543547`.
 
 | Run | Op | Result |
 |---|---|---|
-| launcher, silent (`PT5_SETUP_UI=0`) | close:300 | `hr=0x887A0001`; report ZIP saved, launcher exits, no restart |
+| launcher, silent (`SLIPSTREAM_SETUP_UI=0`) | close:300 | `hr=0x887A0001`; report ZIP saved, launcher exits, no restart |
 | launcher, silent | present:300 | `hr=0x887A0006`; report saved |
 | launcher, silent | remove:300 | `operation=frame ExecuteCommandLists hr=0x887A0005 removed=0x887A0005`; report saved |
 | launcher, silent, `RSX_DRED=1`, empty shader cache | remove:1500 | DRED lines (`every command list completed`, `no page fault`) in the log |
-| launcher, silent, `PT5_CRASH_REPORT=0` | close:300 | "Graphics rendering stopped. See logs\play.err."; no ZIP |
+| launcher, silent, `SLIPSTREAM_CRASH_REPORT=0` | close:300 | "Graphics rendering stopped. See logs\play.err."; no ZIP |
 | engine alone | present:300 | its message box (code `0x887A0006`); OK exits `0x50543547` |
 | engine alone, driven to the menu, empty cache, `RSX_DRED=1` | remove:4500 | at the menu (486 draws a frame, 289 pipelines built, helpers active); one fatal line, message box, exit |
 | launcher dialog | remove:300 | dialog with Report / Save only / Save report and restart / Close; "Save report and restart" saved a ZIP holding the first run's `play.err` (scrubbed; its host thread ids match the first run, not the restart), then started a fresh engine; that engine's failure showed the dialog again (no automatic restart loop); Close ended the launcher with no engine left |
@@ -126,11 +126,11 @@ engine (same source; built for release).
 
 ## Validation history
 
-Done on 2026-11-15: the 2.11 engine (`gt5_211.exe`) and launcher
-(`tourline5.exe`) build against the refreshed compatibility patch (the patch
-applies to a clean 5244db9 checkout). `gt5p_present.cpp` needed the generated
-`gt5p_build_info.h`; CMake now gives it the build directory as an include path,
-as for `gt5p_debug_export.cpp`. A 230 s High Speed Ring race on 2.11 ran at
+Done on 2026-11-15: the 2.11 engine (`gt6_211.exe`) and launcher
+(`slipstream.exe`) build against the refreshed compatibility patch (the patch
+applies to a clean 5244db9 checkout). `gt6_present.cpp` needed the generated
+`gt6_build_info.h`; CMake now gives it the build directory as an include path,
+as for `gt6_debug_export.cpp`. A 230 s High Speed Ring race on 2.11 ran at
 60 FPS with no renderer-failure message: the normal path is unaffected. No
 failure was injected, v104 was not rebuilt with it and no launcher dialog was
 seen. Still required before release:

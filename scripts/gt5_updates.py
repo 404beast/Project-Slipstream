@@ -29,7 +29,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 cfg = json.loads((root / "config/gt5-updates.json").read_text())
-runtime = Path(os.environ.get("PS3RECOMP_DIR", root.parent / "ps3recomp-tourline5"))
+runtime = Path(os.environ.get("PS3RECOMP_DIR", root.parent / "ps3recomp-slipstream"))
 extractor = runtime / "tools/pkg_extract.py"
 
 

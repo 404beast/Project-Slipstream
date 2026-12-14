@@ -18,7 +18,7 @@ def run(*args):
     subprocess.run([sys.executable, str(tool), '--scope', 'executable', '--cache', str(cache), *args],
                    cwd=root, check=True, timeout=180)
     log = (cache / 'precompile.log').read_text(encoding='utf-8', errors='replace')
-    assert '[GT5P] Executing' not in log
+    assert '[GT6] Executing' not in log
     assert 'guest entry was not executed' in log
     result = re.search(r'finished: programs=(\d+) attempts=(\d+) rejected=(\d+) compiled=(\d+)', log)
     assert result, log[-3000:]

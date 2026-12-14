@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-RUNTIME = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5"))
+RUNTIME = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-slipstream"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 
@@ -139,7 +139,7 @@ def test_87_guest_eh_pad_body():
         "}\n"
     )
     patched = guest_eh_patch.patch_site(sample, site)
-    assert "gt5p_eh_arm(ctx, 0x009F67A4u)" in patched
+    assert "gt6_eh_arm(ctx, 0x009F67A4u)" in patched
     assert "goto loc_009F6850;" in patched
     assert "loc_009F6850: /* guest_eh_patch */" in patched
     assert "func_00BE8A64(ctx);" in patched

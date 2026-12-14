@@ -3,7 +3,7 @@
 ## Decision
 
 Enable **only the integer SIMD helpers** in the normal build. Rollback:
-`cmake -S . -B build -DGT5P_SPU_CODEGEN_HELPERS=OFF`, then rebuild.
+`cmake -S . -B build -DGT6_SPU_CODEGEN_HELPERS=OFF`, then rebuild.
 They cover integer bitwise operations, scalar-store control masks and shifts.
 Floating-point policy, channels, DMA and the measured Eiger merged regions
 are unchanged. Portable and FMA SPU sources receive the same flag; no new
@@ -110,19 +110,19 @@ an interactive chart. No private game data is tracked.
 ## Integration and reproduction
 
 Only `runtime/spu/spu_codegen_helpers.h` and its include were installed into
-`../ps3recomp-tourline5`. Experimental cache, lifter, ABI and LS changes were
+`../ps3recomp-slipstream`. Experimental cache, lifter, ABI and LS changes were
 not installed. Generated sources are unchanged. CMake helper default is ON;
-`GT5P_SPU_SHUFB_OR` defaults OFF and requires the private runtime. The cumulative
+`GT6_SPU_SHUFB_OR` defaults OFF and requires the private runtime. The cumulative
 patch was refreshed from raw Git bytes with a temporary index, preserving
 existing compatibility edits. Pinned clean application reproduces installed
 sources; `setup_runtime.py --check` passes.
 
 ```powershell
-.venv/Scripts/python scripts/test/spu_codegen_runtime.py --runtime ../ps3recomp-tourline5 --helpers-only
+.venv/Scripts/python scripts/test/spu_codegen_runtime.py --runtime ../ps3recomp-slipstream --helpers-only
 .venv/Scripts/python scripts/test/audio_extended.py
 .venv/Scripts/python scripts/test/audio_coefficients.py
 .venv/Scripts/python scripts/test/audio_math.py
-cmake -S . -B build -DGT5P_SPU_CODEGEN_HELPERS=ON
+cmake -S . -B build -DGT6_SPU_CODEGEN_HELPERS=ON
 cmake --build build --parallel 2
 ```
 
@@ -131,7 +131,7 @@ measurements use matching non-PGO builds. No player package or release is made.
 
 The normal Release rebuild passed (all 52 images and eight FMA copies), as
 did the installed helper and audio extended/coefficient/fused-arithmetic
-regressions. `spu-production-accept` then reached HSR in `build/gt5.exe`,
+regressions. `spu-production-accept` then reached HSR in `build/gt6.exe`,
 completed its 40-second sample and exited through the runner. The inspected
 race image shows road, cars, HUD and rear-view; audio stayed finite/nonzero
 with scrubbing off. All 24 timed comparison logs were also scanned with no
@@ -149,7 +149,7 @@ over 20 ms; this single smoke run is not a controlled performance comparison
 with the earlier helper measurements. Executable SHA256:
 `106b9867cb41ab55d26dc4c7540471b1a0474784cad10a432fa2b6742335ace7`.
 
-The optional `patches/incremental/gt5-spu-codegen-experiment.patch` is relative
+The optional `patches/incremental/gt6-spu-codegen-experiment.patch` is relative
 to the adopted runtime; setup does not apply it. Preparation copies installed
 sources and refuses existing snapshots. All guest-derived data stays ignored.
 Use a new `--output` directory to verify preparation without overwriting the
@@ -176,7 +176,7 @@ tail calls use TU-local System V bodies, preserving `musttail` and portable/FMA
 symbol isolation. `SPU_NO_SYSV` disables the ABI attribute. Lazy output requires
 `SPU_LS_NO_PROBES`; register-reading diagnostics must use original lifts.
 Cached LS base reloads after context-mutating calls. For a separate CMake
-build, override `PS3RECOMP_DIR` and `GT5P_SPU_GENERATED_DIR` in a private build
+build, override `PS3RECOMP_DIR` and `GT6_SPU_GENERATED_DIR` in a private build
 directory. `spu_codegen_parity.py` accepts `--image`, `--sysv`, `--fma`, and
 `--new-root ... --cache-ls` for the fuller prototype.
 

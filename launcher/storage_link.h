@@ -1,10 +1,10 @@
 // A fixed name for the selected storage folder, for tools that cannot read storage.ini.
 //
-// RecompLauncher edits gt5p_settings.toml through the paths in recomplauncher.json. Those are
+// RecompLauncher edits gt6_settings.toml through the paths in recomplauncher.json. Those are
 // static, and the manifest is replaced by every update, so instead of rewriting it the launcher
 // keeps <home>\selected-storage as a directory junction to relocated storage. The manifest uses
 // that path when it exists and the default storage folder otherwise. Junctions need no
-// administrator rights or Developer Mode. PT5_STORAGE_LINK=0 leaves the link alone.
+// administrator rights or Developer Mode. SLIPSTREAM_STORAGE_LINK=0 leaves the link alone.
 #pragma once
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN

@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream'))
 work = Path(tempfile.mkdtemp(prefix='volmap-'))  # system temp: never a worktree folder
 py = sys.executable
 rng = random.Random(5)

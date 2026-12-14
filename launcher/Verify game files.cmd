@@ -1,2 +1,2 @@
 @echo off
-"%~dp0tourline5.exe" --verify-disc
+"%~dp0slipstream.exe" --verify-disc

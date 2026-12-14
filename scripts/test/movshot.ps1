@@ -16,13 +16,13 @@ public class WinShot { [DllImport("user32.dll")] public static extern bool Print
 '@ }
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $dir = "$root\scratch\pv"; New-Item -ItemType Directory -Force $dir | Out-Null
-$set = @{ GT5P_NO_SETTINGS = "1"; PS3_VERBOSE = "0"; GT5P_PROFVIEW = "0" }
+$set = @{ GT6_NO_SETTINGS = "1"; PS3_VERBOSE = "0"; GT6_PROFVIEW = "0" }
 foreach ($v in $Vars) { if (-not $v) { continue }; $k, $val = "$v" -split "=", 2; $set[$k] = $val }
 try {
 Stop-Stragglers
 Remove-Item Env:FS_HIDE -ErrorAction SilentlyContinue
 foreach ($k in $set.Keys) { Set-Item "Env:$k" $set[$k] }
-$p = Start-Process -FilePath "$root\build\gt5p.exe" -WorkingDirectory $root -PassThru `
+$p = Start-Process -FilePath "$root\build\gt6.exe" -WorkingDirectory $root -PassThru `
     -RedirectStandardOutput "$dir\$Tag.out" -RedirectStandardError "$dir\$Tag.err"
 foreach ($k in $set.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
 $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -38,5 +38,5 @@ foreach ($t in ($At -split "," | ForEach-Object { [int]$_ })) {
 }
 "title: $($p.MainWindowTitle)"
 } finally {
-    Get-Process gt5p -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process gt6 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }

@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream'))
 (root / 'scratch').mkdir(exist_ok=True)
 folder = Path(tempfile.mkdtemp(prefix='tls-reuse-', dir=root / 'scratch'))
 

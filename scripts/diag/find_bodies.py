@@ -15,7 +15,7 @@ for i in range(phnum):
     if ptype == 1 and filesz:
         segs.append((off, vaddr, filesz))
 sys.path.insert(0, str(ROOT / "scripts"))
-import target                                  # follows GT5P_TARGET / input/target
+import target                                  # follows GT6_TARGET / input/target
 cfg = target.TARGET
 known = {int(e, 16) for e, _, _ in cfg.get("wws_job_bodies", [])}
 pm = int(cfg["wws_job_pm_ea"], 16)

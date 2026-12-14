@@ -9,8 +9,8 @@ higher host priority, kept the main thread (guest priority 2048, host IDLE)
 off its CPU for most of a frame.
 
 Each loop listed under "spin_waits" in config/targets.json ([function, label
-of the loop head]) gets a call to gt5p_spin_pause (src/gt5p_spin.cpp) on its
-back edge: a short pause, then a yield, then short sleeps. GT5P_SPIN_YIELD=0
+of the loop head]) gets a call to gt6_spin_pause (src/gt6_spin.cpp) on its
+back edge: a short pause, then a yield, then short sleeps. GT6_SPIN_YIELD=0
 at run time makes it a pause only.
 
 Run after every re-lift, with setjmp_patch.py; generated/ is not in the repo.
@@ -27,7 +27,7 @@ import target
 
 GEN = Path(__file__).resolve().parent.parent / "generated"
 MARK = "/* spin_patch */"
-DECL = 'extern "C" void gt5p_spin_pause(uint32_t* n); ' + MARK + "\n"
+DECL = 'extern "C" void gt6_spin_pause(uint32_t* n); ' + MARK + "\n"
 COUNTER = "        uint32_t _spin_wait = 0; " + MARK + "\n"
 
 
@@ -55,7 +55,7 @@ def patch_body(body, func, label):
         if m.start() < at_label:
             raise SystemExit(f"func_{func}: goto loc_{label} before its label; not a loop back edge")
         out.append(body[pos:m.start()])
-        out.append("{ gt5p_spin_pause(&_spin_wait); %s } %s" % (goto, MARK))
+        out.append("{ gt6_spin_pause(&_spin_wait); %s } %s" % (goto, MARK))
         pos = m.end()
         n += 1
     if not n:
@@ -68,7 +68,7 @@ def patch_body(body, func, label):
 
 def unpatch_body(body):
     body = body.replace(COUNTER, "")
-    return re.sub(r"\{ gt5p_spin_pause\(&_spin_wait\); (goto loc_[0-9A-F]+;) \} " + re.escape(MARK),
+    return re.sub(r"\{ gt6_spin_pause\(&_spin_wait\); (goto loc_[0-9A-F]+;) \} " + re.escape(MARK),
                   r"\1", body)
 
 

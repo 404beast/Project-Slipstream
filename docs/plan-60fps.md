@@ -57,7 +57,7 @@ Each step gets an env switch and an A/B measurement before it becomes the defaul
    events instead.
 3. **Cheaper guest memory access.** `vm_read*`/`vm_write*` and
    `spu_coh_is_reserved` are a large share of guest PPU profiles. Re-measure
-   `GT5P_VM_INLINE` (set aside in Phase 79, before Phases 92-102), and test a
+   `GT6_VM_INLINE` (set aside in Phase 79, before Phases 92-102), and test a
    cheaper reservation check on PPU stores. These threads were CPU-starved
    (Phase 102), so this frees time across all of them.
 4. **Faster render-list jobs.** First the cheap step: native SSE4.1/FMA

@@ -18,4 +18,4 @@ $args2 = @("-File", "$PSScriptRoot\dealer.ps1", "-Tag", $Tag, "-Secs", $secs, "-
 if ($UseSettings) { $args2 += "-UseSettings" }
 $args2 += "PAD_HOLD=$h"
 foreach ($v in $Vars) { if ($v) { $args2 += "$v" } }
-& powershell @args2 | ForEach-Object { $_ -replace 'Gran Turismo 5 Prologue \(ps3recomp\) \| ', '' }
+& powershell @args2 | ForEach-Object { $_ -replace 'Gran Turismo 6 \(ps3recomp\) \| ', '' }

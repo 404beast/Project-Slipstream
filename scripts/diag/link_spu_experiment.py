@@ -32,7 +32,7 @@ def main():
     dest=base/label/'player'
     dest.mkdir(parents=True,exist_ok=True)
     ninja=(normal/'build.ninja').read_text()
-    start=ninja.index('build gt5.exe: ')
+    start=ninja.index('build gt6.exe: ')
     block=ninja[start:ninja.index('\n\n',start)]
     object_line=block.splitlines()[0].split(' ',3)[3].split(' |')[0]
     objects=object_line.split()
@@ -67,14 +67,14 @@ def main():
         command+'\nif errorlevel 1 exit /b 1\n'+
         f'"{LLVM}/llvm-ar.exe" d "{lib}" spu_workload.c.obj\nif errorlevel 1 exit /b 1\n'+
         f'"{LLVM}/llvm-ar.exe" r "{lib}" "{dest}/spu_workload.c.obj"\nif errorlevel 1 exit /b 1\n'+
-        f'"{LLVM}/lld-link.exe" /nologo /incremental:no /subsystem:console /out:"{dest}/gt5.exe" /pdb:"{dest}/gt5.pdb" /map:"{dest}/gt5.map" @"{rsp}"\n')
+        f'"{LLVM}/lld-link.exe" /nologo /incremental:no /subsystem:console /out:"{dest}/gt6.exe" /pdb:"{dest}/gt6.pdb" /map:"{dest}/gt6.map" @"{rsp}"\n')
     r=subprocess.run(['cmd','/c',str(batch)],capture_output=True,text=True,cwd=dest)
     (dest/'link.log').write_text(r.stdout+r.stderr)
     if r.returncode:
         raise SystemExit(r.stdout[-3000:]+r.stderr[-3000:])
     for dll in normal.glob('*.dll'):
         shutil.copy2(dll,dest/dll.name)
-    exe=dest/'gt5.exe'
+    exe=dest/'gt6.exe'
     print(exe)
     print('sha256',hashlib.sha256(exe.read_bytes()).hexdigest())
 

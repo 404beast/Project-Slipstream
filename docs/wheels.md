@@ -1,6 +1,6 @@
 # Steering wheels
 
-Status (2026-11-23, branch `release/v0.2.0`): built into `gt5.exe` and **verified
+Status (2026-11-23, branch `release/v0.2.0`): built into `gt6.exe` and **verified
 on real hardware (Logitech G29, `046D:C24F`)** on GT5 01.04 — USB attach,
 steering, pedals (clutch on `S0`), buttons, live force feedback, `F1 > WHEEL`
 presets/FFB tuning, and `F1 > WHEEL MAP` interactive binding all work. Note: on
@@ -55,7 +55,7 @@ addresses, so no per-build constants are needed here. Changes from theirs:
 
 ## Settings
 
-F1 > **WHEEL** (and **WHEEL MAP** for interactive axis/button binding), or `[wheel]` in `gt5p_settings.toml`. Presets, axis/button bindings, and force-feedback rows apply live; the others after a restart.
+F1 > **WHEEL** (and **WHEEL MAP** for interactive axis/button binding), or `[wheel]` in `gt6_settings.toml`. Presets, axis/button bindings, and force-feedback rows apply live; the others after a restart.
 
 | Setting | Key | Variable | Default |
 | --- | --- | --- | --- |
@@ -90,8 +90,8 @@ other wheels may need `PS3_WHEEL_PEDALS`/`_BUTTONS`.
   It passes.
 - All 16 USB/pad imports GT5 01.04 makes resolve to these functions
   (`gen_hle_nids.py --all`; `src/gen/ppu_hle_nids.cpp`).
-- Built into `build/gt5.exe` (`release/v0.2.0`) and verified with a scripted
-  `PS3_WHEEL=virtual` High Speed Ring race (`scripts/test/gt5boot.ps1 -Tag wheel_virt -Route race -Settle 15 PS3_WHEEL=virtual PS3_WHEEL_TRACE=1`):
+- Built into `build/gt6.exe` (`release/v0.2.0`) and verified with a scripted
+  `PS3_WHEEL=virtual` High Speed Ring race (`scripts/test/gt6boot.ps1 -Tag wheel_virt -Route race -Settle 15 PS3_WHEEL=virtual PS3_WHEEL_TRACE=1`):
   `[cellUsbd] Logitech G27 (emulated) attached to the game's driver`,
   `[cellPad] LddRegisterController -> port 4`, ~112 reports/s, live FFB
   `dl+play`/`stop` and shift-LED commands received cleanly at 60 FPS.

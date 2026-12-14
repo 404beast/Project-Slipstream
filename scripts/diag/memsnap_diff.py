@@ -1,4 +1,4 @@
-"""Find guest memory that tells two states apart, from GT5P_MEMSNAP files.
+"""Find guest memory that tells two states apart, from GT6_MEMSNAP files.
 
     memsnap_diff.py --a snap00.bin snap01.bin --b snap02.bin snap03.bin [--max 60]
 

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream'))
 folder = Path(tempfile.mkdtemp(prefix='cellfs-paths-', dir=root / 'scratch'))
 source = (runtime / 'libs/filesystem/cellFs.c').read_text()
 start = source.index('#define MAX_PATH_MAPPINGS')
@@ -29,7 +29,7 @@ static void check(const char* guest, const char* expected) {
 }
 int main(void) {
     _putenv_s("FS_HIDE", "");
-    cellfs_set_root_path("D:/Games/Tourline 5 Save Data");
+    cellfs_set_root_path("D:/Games/Project Slipstream Save Data");
     cellfs_add_path_mapping("/dev_bdvd/PS3_GAME/", "D:/Games/Disc/PS3_GAME/");
     check("/dev_bdvd/PS3_GAME/USRDIR/GT.VOL", "D:\\Games\\Disc\\PS3_GAME\\USRDIR\\GT.VOL");
     check("/dev_bdvd/PS3_GAME", "D:\\Games\\Disc\\PS3_GAME");
@@ -39,16 +39,16 @@ int main(void) {
     check("/app_home/USRDIR/a", "\\\\server\\share\\Disc\\USRDIR\\a");
     cellfs_add_path_mapping("PDIPFS/", "/mnt/disc/PDIPFS/");
     check("PDIPFS/K/4D", "\\mnt\\disc\\PDIPFS\\K\\4D");
-    check("/dev_hdd0/game/BCUS98114/file", "D:\\Games\\Tourline 5 Save Data\\gamedata\\dev_hdd0\\game\\BCUS98114\\file");
+    check("/dev_hdd0/game/BCUS98114/file", "D:\\Games\\Project Slipstream Save Data\\gamedata\\dev_hdd0\\game\\BCUS98114\\file");
     cellfs_add_path_mapping("/dev_bdvd/PS3_GAME/", "input/pkg/");
-    check("/dev_bdvd/PS3_GAME/USRDIR/GT.VOL", "D:\\Games\\Tourline 5 Save Data\\input\\pkg\\USRDIR\\GT.VOL");
-    check("/dev_hdd0", "D:\\Games\\Tourline 5 Save Data\\gamedata\\dev_hdd0");
+    check("/dev_bdvd/PS3_GAME/USRDIR/GT.VOL", "D:\\Games\\Project Slipstream Save Data\\input\\pkg\\USRDIR\\GT.VOL");
+    check("/dev_hdd0", "D:\\Games\\Project Slipstream Save Data\\gamedata\\dev_hdd0");
     char tiny[4];
     if (!translate_path("/dev_hdd0/a", tiny, sizeof tiny)) return 2;
     if (!translate_path("/unmapped/a", tiny, sizeof tiny)) return 3;
     cellfs_add_path_mapping("/dev_bdvd/PS3_GAME/", "D:/Disc/");
     _putenv_s("PS3_FS_ABSOLUTE_MAPPINGS", "0");
-    check("/dev_bdvd/PS3_GAME/a", "D:\\Games\\Tourline 5 Save Data\\D:\\Disc\\a");
+    check("/dev_bdvd/PS3_GAME/a", "D:\\Games\\Project Slipstream Save Data\\D:\\Disc\\a");
     _putenv_s("PS3_FS_ABSOLUTE_MAPPINGS", "1");
     check("/dev_bdvd/PS3_GAME/a", "D:\\Disc\\a");
     puts("cellFs split-storage path regression checks passed");

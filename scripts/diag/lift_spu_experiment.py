@@ -48,7 +48,7 @@ def main():
     def run(script,*args):
         if a.lazy and Path(script).name == 'spu_lifter.py':
             prefix = str(args[args.index('--symbol-prefix')+1])
-            image = prefix.removeprefix('gt5p_')
+            image = prefix.removeprefix('gt6_')
             args = (*args,'--regcache-lazy','--regcache-exclude',
                     ','.join(hex(int(b,16)) for b in sorted(excluded.get(image,()))))
             if a.cache_ls: args=(*args,'--regcache-ls')

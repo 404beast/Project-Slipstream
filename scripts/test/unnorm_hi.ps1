@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 if (!$Runtime) { $Runtime = $env:PS3RECOMP_DIR }
-if (!$Runtime) { $Runtime = Join-Path (Split-Path $root -Parent) "ps3recomp-tourline5" }
+if (!$Runtime) { $Runtime = Join-Path (Split-Path $root -Parent) "ps3recomp-slipstream" }
 $dir = Join-Path $root "scratch/unnorm-hi"
 New-Item -ItemType Directory -Force $dir | Out-Null
 & "$root/.venv/Scripts/python.exe" "$PSScriptRoot/unnorm_hi_extract.py" $Runtime "$dir/backend_helpers.h"

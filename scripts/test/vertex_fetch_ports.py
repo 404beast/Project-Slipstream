@@ -11,7 +11,7 @@ import tempfile
 
 root=Path(__file__).resolve().parents[2]
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--runtime',type=Path,default=Path(os.environ.get('PS3RECOMP_DIR',root.parent/'ps3recomp-tourline5')))
+parser.add_argument('--runtime',type=Path,default=Path(os.environ.get('PS3RECOMP_DIR',root.parent/'ps3recomp-slipstream')))
 args=parser.parse_args()
 runtime=args.runtime.resolve()
 work=Path(tempfile.mkdtemp(prefix='vertex-fetch-ports-',dir=root/'scratch'))

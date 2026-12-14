@@ -16,7 +16,7 @@ root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / 'scripts'))
 import race_preload_pack as pack  # noqa: E402
 
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream'))
 work = root / 'scratch/race-prewarm-test'
 cache = work / 'cache'
 if cache.exists():

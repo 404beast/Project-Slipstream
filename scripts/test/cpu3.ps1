@@ -7,13 +7,13 @@ param([int]$Settle = 5, [int]$Window = 12, [int]$MinDraws = 1000, [Parameter(Val
 . "$PSScriptRoot\milestone.ps1"
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $hold = $DealerHold
-$set = @{ GT5P_NO_SETTINGS = "1"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0"; PAD_HOLD = $hold }
+$set = @{ GT6_NO_SETTINGS = "1"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0"; PAD_HOLD = $hold }
 foreach ($v in $Vars) { $k, $val = "$v" -split "=", 2; $set[$k] = $val }
 Remove-Item Env:PS3_HEADLESS -ErrorAction SilentlyContinue
 foreach ($k in $set.Keys) { Set-Item "Env:$k" $set[$k] }
 try {
 Stop-Stragglers
-$p = Start-Process -FilePath "$root\build\gt5p.exe" -WorkingDirectory $root -PassThru `
+$p = Start-Process -FilePath "$root\build\gt6.exe" -WorkingDirectory $root -PassThru `
     -RedirectStandardOutput "$root\scratch\cpu2.out" -RedirectStandardError "$root\scratch\cpu2.err"
 $tl = New-LogTail "$root\scratch\cpu2.out"
 $tp = Wait-Milestone $p $tl "DealerTopRoot" 90
@@ -42,5 +42,5 @@ $rows = foreach ($id in $b.Keys) { $d = $b[$id] - [double]$a[$id]; if ($d -gt 0.
 $rows | Sort-Object Cpu -Descending | Select-Object -First 12 | Format-Table -AutoSize | Out-String -Width 160
 } finally {
     # Close the game however this script ends (Ctrl+C, a pipeline that stops early).
-    Get-Process gt5p -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process gt6 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }

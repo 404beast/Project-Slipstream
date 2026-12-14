@@ -8,7 +8,7 @@
 // It hides while the launcher shows any other window (setup, disc check,
 // save copy), so those need no changes. Every start appends each step's
 // time to logs/launcher-start.txt (kept short; included in problem reports).
-// PT5_START_STATUS=0: no window (the timing log is still written).
+// SLIPSTREAM_START_STATUS=0: no window (the timing log is still written).
 #pragma once
 
 namespace start_status {
@@ -25,7 +25,7 @@ inline State* current = nullptr;
 inline std::thread ui;
 
 inline bool window_enabled() {
-    wchar_t b[8]; const DWORD n = GetEnvironmentVariableW(L"PT5_START_STATUS", b, 8);
+    wchar_t b[8]; const DWORD n = GetEnvironmentVariableW(L"SLIPSTREAM_START_STATUS", b, 8);
     return !(n && n < 8 && b[0] == L'0') && !silent_errors && !quiet;
 }
 
@@ -73,7 +73,7 @@ inline void show(State& s) {
     const auto first = text(s);
     TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
     td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_CALLBACK_TIMER | TDF_SHOW_MARQUEE_PROGRESS_BAR | TDF_ALLOW_DIALOG_CANCELLATION | TDF_CAN_BE_MINIMIZED);
-    td.pszWindowTitle = L"Project Tourline 5";
+    td.pszWindowTitle = L"Project Slipstream";
     td.pszMainInstruction = L"Starting Gran Turismo 5";
     td.pszContent = first.c_str();
     td.dwCommonButtons = TDCBF_CLOSE_BUTTON;   // hides this window only; the start continues
@@ -92,7 +92,7 @@ inline void log(State& s, const wchar_t* outcome) {
         if (old.size() > 32768) { const auto cut = old.find('\n', old.size() / 2); old = cut == std::string::npos ? std::string{} : old.substr(cut + 1); }
         SYSTEMTIME t; GetLocalTime(&t);
         char head[96];
-        snprintf(head, sizeof head, "%04u-%02u-%02u %02u:%02u:%02u launcher " PT5_VERSION " ",
+        snprintf(head, sizeof head, "%04u-%02u-%02u %02u:%02u:%02u launcher " SLIPSTREAM_VERSION " ",
                  t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
         std::wstring line;
         ULONGLONG total = 0;

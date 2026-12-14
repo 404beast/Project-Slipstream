@@ -3,8 +3,8 @@
 RecompLauncher edits TOML line by line (src-tauri/src/profile.rs in elripalda/RecompLauncher).
 This reimplements that editor's key matching and insertion closely enough to check that:
 
-- Play starts tourline5.exe, never gt5.exe directly;
-- every key a setting writes is one gt5p_settings.cpp reads, in its section;
+- Play starts slipstream.exe, never gt6.exe directly;
+- every key a setting writes is one gt6_settings.cpp reads, in its section;
 - each choice, applied to a file in the game's own saved layout, leaves valid TOML whose value
   the game accepts, changes only that line, and reads back as the same choice;
 - `config.new` on a missing file writes exactly the launcher's first-run preset;
@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / 'launcher/recomplauncher.json'
 
-# Values gt5p_settings.cpp accepts per key (parse_into); anything else is a warning there.
+# Values gt6_settings.cpp accepts per key (parse_into); anything else is a warning there.
 ACCEPTED = {
     ('video', 'resolution'): {'720p', '1080p', '1440p', '2160p'},
     ('video', 'aspect'): {'16:9', '21:9'},
@@ -34,8 +34,8 @@ ACCEPTED = {
 }
 BOOLEAN = {True, False}
 
-# The layout gt5p_settings_save() writes (comments shortened), with its own defaults.
-GAME_FILE = """# Gran Turismo 5 Prologue (ps3recomp) settings.
+# The layout gt6_settings_save() writes (comments shortened), with its own defaults.
+GAME_FILE = """# Gran Turismo 6 (ps3recomp) settings.
 
 [video]
 # Display mode.
@@ -180,14 +180,14 @@ def current(setting, f):
 
 
 def known_keys():
-    source = (ROOT / 'src/gt5p_settings.cpp').read_text(encoding='utf-8')
+    source = (ROOT / 'src/gt6_settings.cpp').read_text(encoding='utf-8')
     block = source[source.index('kKnown[] = {'):source.index('};', source.index('kKnown[] = {'))]
     return set(re.findall(r'\{"(\w+)",\s*"(\w+)"\}', block))
 
 
 def launcher_preset():
     source = (ROOT / 'launcher/launcher.cpp').read_text(encoding='utf-8')
-    m = re.search(r'f << "(# Project Tourline 5 first-run preset[^;]*)";', source)
+    m = re.search(r'f << "(# Project Slipstream first-run preset[^;]*)";', source)
     assert m, 'first-run preset not found in launcher.cpp'
     return tomllib.loads(m[1].encode().decode('unicode_escape'))
 
@@ -202,8 +202,8 @@ def check_value(section, key, value):
 def main():
     doc = json.loads(MANIFEST.read_text(encoding='utf-8'))
     assert doc['format'] == 1
-    assert doc['start']['program'] == ['tourline5.exe'], 'Play must go through the Tourline launcher'
-    assert not doc['start'].get('args'), 'the Tourline launcher takes no arguments for a normal launch'
+    assert doc['start']['program'] == ['slipstream.exe'], 'Play must go through the Slipstream launcher'
+    assert not doc['start'].get('args'), 'the Slipstream launcher takes no arguments for a normal launch'
     assert 'game' not in doc, 'named inputs carry the disc and installed update separately'
     inputs = {item['id']: item for item in doc['inputs']}
     assert set(inputs) == {'disc', 'update', 'executable', 'updates211'}
@@ -213,12 +213,12 @@ def main():
     assert inputs['executable']['optional']
     assert inputs['executable']['formats'] == [{'type': 'file', 'extensions': ['elf', 'exe']}]
     assert all('destination' not in item for item in inputs.values()), 'keep sources outside the install'
-    assert doc['prepare']['program'] == ['tourline5.exe']
+    assert doc['prepare']['program'] == ['slipstream.exe']
     assert doc['prepare']['args'] == ['--recomplauncher-prepare', '--game', '{input:disc}',
                                       '--game-data={input:update}', '--executable={input:executable}', '--updates={input:updates211}']
     assert doc['prepare']['timeout'] >= 3600
     print('Easy Setup: disc required; optional installed data; RPCS3/ELF; disc package preparation')
-    print('start: tourline5.exe')
+    print('start: slipstream.exe')
     packages=json.loads((ROOT/'config/gt5-updates.json').read_text())['packages']
     header=(ROOT/'launcher/update_packages.h').read_text()
     assert len(packages)==21 and packages[-1]['version']=='02.11'
@@ -230,12 +230,12 @@ def main():
 
     (config,) = doc['config']
     assert config['id'] == 'main' and config['format'] == 'toml'
-    link = '{local}/ProjectTourline5/selected-storage'
-    assert config['file'] == [{'path': link + '/gt5p_settings.toml', 'if': link},
-                              {'path': '{local}/ProjectTourline5/gt5p_settings.toml'}]
+    link = '{local}/ProjectSlipstream/selected-storage'
+    assert config['file'] == [{'path': link + '/gt6_settings.toml', 'if': link},
+                              {'path': '{local}/ProjectSlipstream/gt6_settings.toml'}]
     for name, places in doc['folders'].items():
         assert places[0]['if'] == link and places[0]['path'].startswith(link)
-        assert 'if' not in places[-1] and places[-1]['path'].startswith('{local}/ProjectTourline5')
+        assert 'if' not in places[-1] and places[-1]['path'].startswith('{local}/ProjectSlipstream')
     assert not config.get('always') and not config.get('ensure') and not config.get('game_path')
     print('settings file: selected-storage link, then default storage')
 
@@ -243,7 +243,7 @@ def main():
     written = set(config['new']) | {k for s in doc['settings'] for c in s['choices'] for k in c['set']}
     for key in written:
         section, _, name = key.partition('/')
-        assert (section, name) in known, f'{key} is not a key gt5p_settings.cpp reads'
+        assert (section, name) in known, f'{key} is not a key gt6_settings.cpp reads'
     print(f'{len(written)} keys: all read by the game')
 
     fresh = TomlFile()

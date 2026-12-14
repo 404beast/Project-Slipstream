@@ -1,2 +1,2 @@
 @echo off
-"%~dp0tourline5.exe" --setup
+"%~dp0slipstream.exe" --setup

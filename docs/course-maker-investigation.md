@@ -5,7 +5,7 @@ became free. The flicker is fixed in the runtime compatibility patch. Ultrawide
 map placement and label clipping remain open. No other game instance was
 driven or stopped. Existing caches and saves were retained; the game can update
 them normally during a run. Course Maker tests used a private executable in
-`scratch/course/`. The normal `build/gt5.exe` was subsequently rebuilt with
+`scratch/course/`. The normal `build/gt6.exe` was subsequently rebuilt with
 this correction during the SPU helper work and passed an HSR smoke check;
 Course Maker acceptance itself remains the private runs described here.
 

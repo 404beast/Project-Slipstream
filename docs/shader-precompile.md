@@ -128,7 +128,7 @@ shader preparation fixes the separately observed command-production freezes.
 
 Environment controls for direct native use: `RSX_SHADER_LIBRARY=<catalog>`
 with `RSX_SHADER_WARMUP=1`, `RSX_SHADER_ASYNC=1`, and an enabled shader cache;
-`GT5P_SHADER_PRECOMPILE_ONLY=1` exits before guest entry. Library preparation
+`GT6_SHADER_PRECOMPILE_ONLY=1` exits before guest entry. Library preparation
 does not run during normal play unless explicitly requested.
 `RSX_SHADER_LIBRARY_LIMIT`, `RSX_SHADER_LIBRARY_PROFILE_LIMIT`,
 `RSX_SHADER_LIBRARY_PROFILES=base` and `RSX_SHADER_LIBRARY_BROAD=1` correspond

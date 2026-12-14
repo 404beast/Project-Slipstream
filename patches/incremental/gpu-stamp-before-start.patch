@@ -193,7 +193,7 @@ diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
 + * background mode, since every learned pipeline is then cold:
 + * RSX_PSO_GPU_STAMP_PRELOAD=0 leaves that to the background pass.
 + * Progress: g_rsx_startup_prep_done/total (the "Preparing shaders" badge,
-+ * src/gt5p_shaderbusy.cpp) and [shader-warmup] lines every 10%. */
++ * src/gt6_shaderbusy.cpp) and [shader-warmup] lines every 10%. */
 +volatile LONG g_rsx_startup_prep_done, g_rsx_startup_prep_total;
 +#define PSO_STARTUP_THREADS_MAX 32
 +static u64 *s_sp_menu, *s_sp_race;
@@ -309,7 +309,7 @@ diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
          fprintf(stderr, "[shader-warmup] skipped: shader cache/recipes unavailable\n"); return;
      }
 +    { int forced = 0;
-+      const char* only = getenv("GT5P_SHADER_PRECOMPILE_ONLY");
++      const char* only = getenv("GT6_SHADER_PRECOMPILE_ONLY");
 +      if (!(only && !strcmp(only, "1")) && pso_startup_parallel_on(&forced) && pso_startup_parallel(dir, forced)) return; }
      if(pso_startup_background()) {pso_startup_begin();return;}
      snprintf(pattern, sizeof pattern, "%s/*.recipe", dir);

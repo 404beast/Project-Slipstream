@@ -61,7 +61,7 @@ header = r'''#include <stdint.h>
 typedef struct spu_context {
     uint32_t pc, drain_ret_pc, host_depth, image_id, int_enable, event_status, event_mask, trace, gpr[4];
 } spu_context;
-volatile int g_gt5p_chain_ib, g_spu_fast = 1, g_yz_lockstep_on, g_spu_chain_back = 1;
+volatile int g_gt6_chain_ib, g_spu_fast = 1, g_yz_lockstep_on, g_spu_chain_back = 1;
 unsigned g_spu_stack_reset_n;
 void (*g_spu_trampoline_fn)(spu_context*);
 void spu_indirect_branch(spu_context*);
@@ -102,7 +102,7 @@ void spu_drain_call(spu_context* ctx, uint32_t ret) {
 }
 int main(void) {
     for (unsigned mode = 0; mode < 7; mode++) {
-        g_gt5p_chain_ib = mode != 0;
+        g_gt6_chain_ib = mode != 0;
         g_spu_fast = mode != 2;
         g_yz_lockstep_on = mode == 3;
         g_spu_stack_reset_n = mode == 4;
@@ -136,7 +136,7 @@ lifted = folder / "spu_recomp.c"
 lifted.write_text(fixture)
 scope["CHAIN_IB"] = False
 scope["chain_forward"](folder)
-assert "_chain_ret" not in lifted.read_text() and "g_gt5p_chain_ib" not in lifted.read_text()
+assert "_chain_ret" not in lifted.read_text() and "g_gt6_chain_ib" not in lifted.read_text()
 scope["CHAIN_IB"] = True
 lifted.write_text(fixture)
 scope["chain_forward"](folder)

@@ -13,7 +13,7 @@ if os.path.exists(bak):
 src = open(p, encoding="latin-1", newline="").read()
 NL = "\r\n" if "\r\n" in src else "\n"
 anchor = "        ctx->gpr[50] = spu_rotqby(ctx->gpr[51], ctx->gpr[80]);" + NL
-i = src.find("void gt5p_b01376080_spu_func_00004598(")
+i = src.find("void gt6_b01376080_spu_func_00004598(")
 j = src.find(anchor, i)
 assert i >= 0 and j >= 0
 hook = NL.join([
@@ -24,7 +24,7 @@ hook = NL.join([
 src = src[:j + len(anchor)] + hook + src[j + len(anchor):]
 # Job end (0x14E98, called once per job from 0x7C04): a marker with the
 # ring head and label as the job reaches it.
-k = src.find("void gt5p_b01376080_spu_func_00014E98(spu_context* ctx) {" + NL)
+k = src.find("void gt6_b01376080_spu_func_00014E98(spu_context* ctx) {" + NL)
 assert k >= 0
 k = src.find(NL, k) + len(NL)
 end_hook = NL.join([

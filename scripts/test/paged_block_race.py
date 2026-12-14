@@ -12,7 +12,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--before-fix', action='store_true')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5')).resolve()
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream')).resolve()
 work = root / 'scratch/paged-block-race'
 work.mkdir(parents=True, exist_ok=True)
 batch = work / 'build.cmd'

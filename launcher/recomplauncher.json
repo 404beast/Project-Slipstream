@@ -1,11 +1,11 @@
 {
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
-  "name": "Project Tourline 5",
-  "repo": "mathewdouglas/Project-Tourline-5",
+  "name": "Project Slipstream",
+  "repo": "404beast/Project-Slipstream",
   "start": {
     "program": [
-      "tourline5.exe"
+      "slipstream.exe"
     ]
   },
   "exit_codes": {
@@ -17,11 +17,11 @@
       "format": "toml",
       "file": [
         {
-          "path": "{local}/ProjectTourline5/selected-storage/gt5p_settings.toml",
-          "if": "{local}/ProjectTourline5/selected-storage"
+          "path": "{local}/ProjectSlipstream/selected-storage/gt6_settings.toml",
+          "if": "{local}/ProjectSlipstream/selected-storage"
         },
         {
-          "path": "{local}/ProjectTourline5/gt5p_settings.toml"
+          "path": "{local}/ProjectSlipstream/gt6_settings.toml"
         }
       ],
       "new": {
@@ -35,20 +35,20 @@
   "folders": {
     "logs": [
       {
-        "path": "{local}/ProjectTourline5/selected-storage/logs",
-        "if": "{local}/ProjectTourline5/selected-storage"
+        "path": "{local}/ProjectSlipstream/selected-storage/logs",
+        "if": "{local}/ProjectSlipstream/selected-storage"
       },
       {
-        "path": "{local}/ProjectTourline5/logs"
+        "path": "{local}/ProjectSlipstream/logs"
       }
     ],
     "storage": [
       {
-        "path": "{local}/ProjectTourline5/selected-storage",
-        "if": "{local}/ProjectTourline5/selected-storage"
+        "path": "{local}/ProjectSlipstream/selected-storage",
+        "if": "{local}/ProjectSlipstream/selected-storage"
       },
       {
-        "path": "{local}/ProjectTourline5"
+        "path": "{local}/ProjectSlipstream"
       }
     ]
   },
@@ -638,7 +638,7 @@
   ],
   "prepare": {
     "program": [
-      "tourline5.exe"
+      "slipstream.exe"
     ],
     "args": [
       "--recomplauncher-prepare",

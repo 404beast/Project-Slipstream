@@ -40,7 +40,7 @@ import zipfile
 API = 'https://www.virustotal.com/api/v3'
 SCANNED = ('.exe', '.dll')
 # Detections that do not fail a scan: (engine, exact label). Trapmine's
-# low-confidence machine-learning label on tourline5.exe has been there since
+# low-confidence machine-learning label on slipstream.exe has been there since
 # 0.1.10 and nothing else agrees with it (accepted 2026-11-18). Anything else,
 # including another label from the same engine, still fails.
 ALLOWED = {('Trapmine', 'suspicious.low.ml.score')}

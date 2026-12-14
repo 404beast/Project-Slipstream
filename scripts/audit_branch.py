@@ -23,7 +23,7 @@ def lifted_body(name):
     for chunk in sorted(GEN.glob("ppu_recomp_*.cpp")):
         t = chunk.read_text(encoding="latin-1")
         for pref in ("void %s(ppu_context* ctx) {" % name,
-                     "void gt5p_orig_%s(ppu_context* ctx) {" % name):
+                     "void gt6_orig_%s(ppu_context* ctx) {" % name):
             i = t.find(pref)
             if i >= 0:
                 return t[i:t.find("\n}\n", i)]

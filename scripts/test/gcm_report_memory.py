@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream'))
 folder = Path(tempfile.mkdtemp(prefix='gcm-report-', dir=root / 'scratch'))
 source = (runtime / 'libs/video/cellGcmSys.c').read_text()
 # The GET_REPORT ring (GCM_REPORT_RING) sits just above the handler.

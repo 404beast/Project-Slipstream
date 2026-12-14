@@ -5,10 +5,10 @@
 # stall from another. PS3_VERBOSE=0 because verbose logging serialises every
 # guest thread on stderr's lock and changes what the title does.
 #
-#   scripts/soak.sh [runs=8] [seconds=40] [exe=build/gt5p.exe]
+#   scripts/soak.sh [runs=8] [seconds=40] [exe=build/gt6.exe]
 # Logs land in scratch/soak/run<N>.log (gitignored).
 set -u
-runs=${1:-8}; secs=${2:-40}; exe=${3:-build/gt5p.exe}
+runs=${1:-8}; secs=${2:-40}; exe=${3:-build/gt6.exe}
 mkdir -p scratch/soak
 counts=()
 for i in $(seq 1 "$runs"); do

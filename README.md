@@ -40,10 +40,11 @@ pipeline, runtime patches and renderer. Both are built on
 
 Every step, including failed attempts, is recorded in [docs/LOG.md](docs/LOG.md).
 
-The inherited code still targets GT5 in many places (names such as `gt5.exe`,
-`tourline5.exe`, `gt5p_settings.toml`, and most of `docs/`). Those will be
-renamed or replaced as GT6 support lands. Until then, the upstream GT5 docs
-in `docs/` describe upstream behaviour, not this fork's.
+The inherited code now uses this project's names (`gt6.exe`, `slipstream.exe`,
+`gt6_settings.toml`, `GT6_*` switches). "GT5" remains where it is meant: upstream
+credits, measurements and addresses taken from GT5, and GT5-only parts that
+have no GT6 version yet (the launcher's disc and update checks, the GT5 targets).
+The upstream GT5 docs in `docs/` describe upstream behaviour, not this fork's.
 
 ## Roadmap
 
@@ -83,7 +84,7 @@ python -m venv .venv
 ```
 
 `setup_runtime.py` prepares the pinned ps3recomp runtime and its local patch
-in a sibling folder, `../ps3recomp-tourline5`. `scripts\build.cmd` uses it
+in a sibling folder, `../ps3recomp-slipstream`. `scripts\build.cmd` uses it
 unless `PS3RECOMP_DIR` is set. Game files and tools live outside the
 repository; expected locations are in [docs/DEV_SETUP.md](docs/DEV_SETUP.md).
 

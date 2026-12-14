@@ -8,7 +8,7 @@ one lock and changes what the title does.
 
     python scripts/soak.py [runs=6] [seconds=40]
 
-GT5P_MAINSTACK is set so the port flushes stdout while it runs; a boot that
+GT6_MAINSTACK is set so the port flushes stdout while it runs; a boot that
 never exits is killed from outside, and anything still buffered is lost. The
 counts therefore describe the run up to its last sample, not to the kill.
 Logs land in scratch/soak/run<N>.{out,err}.
@@ -38,8 +38,8 @@ def main():
     secs = int(sys.argv[2]) if len(sys.argv) > 2 else 40
     out_dir = ROOT / "scratch" / "soak"
     out_dir.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, PS3_HEADLESS="1", PS3_VERBOSE="0", GT5P_MAINSTACK=str(SAMPLE),
-               GT5P_NO_SETTINGS="1",
+    env = dict(os.environ, PS3_HEADLESS="1", PS3_VERBOSE="0", GT6_MAINSTACK=str(SAMPLE),
+               GT6_NO_SETTINGS="1",
                FS_HIDE="grim/file/contents")   # no boot movie: AGENTS.md, Phase 50
     for a in sys.argv[3:]:                      # extra NAME=VALUE for the game
         k, _, v = a.partition("=")

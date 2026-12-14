@@ -12,7 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--runtime', type=Path, default=Path(os.environ.get(
-    'PS3RECOMP_DIR', ROOT.parent / 'ps3recomp-tourline5')))
+    'PS3RECOMP_DIR', ROOT.parent / 'ps3recomp-slipstream')))
 args = parser.parse_args()
 runtime = args.runtime.resolve()
 work = Path(tempfile.mkdtemp(prefix='prologue-ports-', dir=ROOT/'scratch'))

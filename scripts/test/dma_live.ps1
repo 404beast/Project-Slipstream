@@ -1,4 +1,4 @@
-# Sequential DMA on/off comparisons. gt5boot waits for any existing gt5.exe
+# Sequential DMA on/off comparisons. gt6boot waits for any existing gt6.exe
 # and stops only its own child. Never changes or clears shader caches.
 [CmdletBinding()]
 param(
@@ -11,7 +11,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-if (-not $Exe) { $Exe = "$root\build\gt5.exe" }
+if (-not $Exe) { $Exe = "$root\build\gt6.exe" }
 $record = "$root\scratch\dma-live"
 New-Item -ItemType Directory -Force $record | Out-Null
 . "$PSScriptRoot\milestone.ps1"
@@ -22,7 +22,7 @@ $index = 0
 foreach ($value in $values) {
     $index++
     $name = "$Tag-$($Case.ToLower())-$index-fast$value"
-    $vars = @("PS3_VERBOSE=0", "SPU_DMA_FAST=$value", "GT5P_RESOLUTION=720p", "RSX_MSAA=2",
+    $vars = @("PS3_VERBOSE=0", "SPU_DMA_FAST=$value", "GT6_RESOLUTION=720p", "RSX_MSAA=2",
               "RSX_PRESENT_SYNC=0", "RSX_SHADER_WARMUP=1")
     $h = @{ Tag = $name; Settle = $Settle; Gap = 20; Exe = $Exe; SampleDelay = $SampleDelay }
     if ($Case -eq "Movie") {
@@ -34,7 +34,7 @@ foreach ($value in $values) {
         if ($Case -eq "CarList") { $h.Route = "carlist"; $h.ShotsFrom = "CarList" }
         if ($Case -eq "Eiger") {
             # Measured Phase 45 route: six Rights on the track list.
-            $s = @("$GT5BootHold", "@MusicDecode+5000-5100:RIGHT")
+            $s = @("$GT6BootHold", "@MusicDecode+5000-5100:RIGHT")
             for ($t = 7000; $t -le 60000; $t += 3000) { $s += "@MusicDecode+$t-$($t+200)!TrackList:CROSS" }
             for ($k = 0; $k -lt 6; $k++) { $t = 3000 + 700 * $k; $s += "@TrackList+$t-$($t+150):RIGHT" }
             for ($t = 9000; $t -le 120000; $t += 3000) { $s += "@TrackList+$t-$($t+200)!RaceLoad:CROSS" }
@@ -44,7 +44,7 @@ foreach ($value in $values) {
         }
     }
     "Starting $name (exe SHA256 $sha)"
-    $log = & "$PSScriptRoot\gt5boot.ps1" @h @vars
+    $log = & "$PSScriptRoot\gt6boot.ps1" @h @vars
     $log | Set-Content "$record\$name.txt"
     $log
     if ($Case -ne "Movie" -and -not (Test-Path "$root\scratch\pv\$name.frames.txt")) {

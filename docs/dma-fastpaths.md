@@ -5,7 +5,7 @@ and its runtime `88ac02a4de74ad310afbe186ecb400d8527e785b` as references.
 The reference code is MIT licensed; its attribution is retained in `LICENSE`.
 
 The change is in `patches/ps3recomp-5244db9-local.patch`. The review copy is
-`patches/incremental/gt5-dma-fastpaths.patch`; setup does not read that copy.
+`patches/incremental/gt6-dma-fastpaths.patch`; setup does not read that copy.
 
 ## Behavior
 
@@ -60,8 +60,8 @@ incremental patch, preserving the runtime's other edits and pending audio work.
 
 ## Live acceptance and performance (2026-11-13)
 
-Built `build/gt5.exe`, the existing non-PGO Release target, with clang-cl and
-the isolated tourline5 runtime. No re-lift or shader changes. Executable SHA-256:
+Built `build/gt6.exe`, the existing non-PGO Release target, with clang-cl and
+the isolated slipstream runtime. No re-lift or shader changes. Executable SHA-256:
 `3F8792B11F39502BA8C0BB0CB26BEDB9BFC1C2EEEF62A0618E18CFC48AA3AC28`.
 Machine: i5-12400F, RTX 4060. All comparisons used this same executable:
 
@@ -70,7 +70,7 @@ Machine: i5-12400F, RTX 4060. All comparisons used this same executable:
 - built-in settings, 20 seconds after the target milestone before sampling;
 - throttle held in races, no steering; 60-second race and 40-second car-list
   samples, with game-window captures every 20 seconds;
-- one `gt5.exe` at a time. The audio thread waited until these runs finished.
+- one `gt6.exe` at a time. The audio thread waited until these runs finished.
 
 High Speed Ring used **on/off/off/on** order, with a separate initial warmup
 excluded. Eiger used a separate warmup, then one off/on pair. The car list used
@@ -116,7 +116,7 @@ powershell -NoProfile -File scripts/test/dma_live.ps1 -Case CarList -Order 0,1 -
 powershell -NoProfile -File scripts/test/dma_live.ps1 -Case Movie -Order 1
 ```
 
-`gt5boot.ps1` now waits instead of killing another game, stops only its own
+`gt6boot.ps1` now waits instead of killing another game, stops only its own
 child and writes precise sample-window/metric JSON alongside the existing
 text and CSV. Raw evidence is ignored under `scratch/pv/dma-*`; summaries,
 build log and chart are under `scratch/dma-live/`. No shader cache was moved

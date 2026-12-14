@@ -1,7 +1,7 @@
 # Xbox and keyboard button prompts
 
 Assessment: 2026-10-19. **Implemented in Phase 119 (2026-10-22)** with
-Kenney's CC0 art. Measured steps 1-4 and 6 are covered (`src/gt5p_glyphs.cpp`,
+Kenney's CC0 art. Measured steps 1-4 and 6 are covered (`src/gt6_glyphs.cpp`,
 `assets/glyphs/`, F1 "Button prompts"). Step 5, the keyboard alongside a
 connected pad, is not done: the keyboard is still a fallback. The text below
 is the original plan.
@@ -76,7 +76,7 @@ in the current binding table; do not invent a usable key for them.
    controls they describe.
 6. **Expose the choice.** Proposed F1 setting: Button prompts = Original /
    Auto / PlayStation / Xbox / Keyboard. Original should remain available as
-   a direct fallback. A proposed `GT5P_GLYPHS=original` kill switch restores
+   a direct fallback. A proposed `GT6_GLYPHS=original` kill switch restores
    the stock path; the name is not implemented yet. Make style switching live
    once resource lifetime and cache invalidation are handled. Record effective
    style/device in the existing opt-in debug export.

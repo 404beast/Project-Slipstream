@@ -8,10 +8,10 @@ has to go in beside it, in the generated source.
 
     python scripts/instrument_alloc.py 0094FF30 [more addrs...]
 
-renames `func_0094FF30` to `gt5p_orig_func_0094FF30` in whichever chunk defines
+renames `func_0094FF30` to `gt6_orig_func_0094FF30` in whichever chunk defines
 it and appends a same-named wrapper that calls the original, drains the
 trampoline chain so `r3` is final, and reports (r3, r4, r5) in and r3 out to
-`gt5p_alloc_note()` in src/gt5p_allocwatch.cpp.
+`gt6_alloc_note()` in src/gt6_allocwatch.cpp.
 
 Idempotent, and re-run it after every re-lift — `generated/` is regenerated
 wholesale and is not in the repo.
@@ -26,11 +26,11 @@ GEN = Path(__file__).resolve().parent.parent / "generated"
 
 WRAPPER = '''
 /* ---- instrument_alloc.py: {name} ------------------------------------- */
-extern "C" void gt5p_alloc_note(const char* who, uint32_t a3, uint32_t a4,
+extern "C" void gt6_alloc_note(const char* who, uint32_t a3, uint32_t a4,
                                 uint32_t a5, uint32_t ret);
-extern "C" uint32_t gt5p_alloc_pre(const char* who, uint32_t a3, uint32_t a4,
+extern "C" uint32_t gt6_alloc_pre(const char* who, uint32_t a3, uint32_t a4,
                                    uint32_t a5);
-extern "C" void gt5p_alloc_call_note(const char* who, uint64_t tid, uint64_t lr,
+extern "C" void gt6_alloc_call_note(const char* who, uint64_t tid, uint64_t lr,
                                      uint32_t a3, uint32_t a4, uint32_t a5,
                                      uint32_t a6, uint32_t ret);
 
@@ -45,7 +45,7 @@ void {name}(ppu_context* ctx)
     uint32_t pre_end = 0;
     if (strcmp("{name}", "func_00B3D458") == 0 && a4 >= 0x20000000u)
         pre_end = vm_read32(a4 + 4);
-    if (strcmp("{name}", "func_007D3008") == 0 && getenv("GT5P_ARENA_TRACE") &&
+    if (strcmp("{name}", "func_007D3008") == 0 && getenv("GT6_ARENA_TRACE") &&
         (entry_lr == 0x007F2FF4 || entry_lr == 0x007F3568 ||
          entry_lr == 0x007F3588 || a5 >= 0x1000)) {{
         fprintf(stderr, "[d-arena:entry] lr=%08llX arena=%08X base=%08X cur=%08X out=%08X old=%08X size=%08X\\n",
@@ -53,21 +53,21 @@ void {name}(ppu_context* ctx)
                 a4, a4 ? vm_read32(a4) : 0, a5);
     }}
 {list_trace}
-    /* Pre-hook may rewrite the size argument (GT5P_HEAPPAD); a3/a5 above are
+    /* Pre-hook may rewrite the size argument (GT6_HEAPPAD); a3/a5 above are
        still the values the caller passed, which is what the log wants. */
-    ctx->gpr[4] = gt5p_alloc_pre("{name}", a3, a4, a5);
-    gt5p_orig_{name}(ctx);
+    ctx->gpr[4] = gt6_alloc_pre("{name}", a3, a4, a5);
+    gt6_orig_{name}(ctx);
     /* Drain here so r3 is the final return value and not a mid-chain state;
        the caller's own DRAIN_TRAMPOLINE then finds nothing left to do. */
     DRAIN_TRAMPOLINE(ctx);
-    if (strcmp("{name}", "func_007D3008") == 0 && getenv("GT5P_ARENA_TRACE") &&
+    if (strcmp("{name}", "func_007D3008") == 0 && getenv("GT6_ARENA_TRACE") &&
         (entry_lr == 0x007F2FF4 || entry_lr == 0x007F3568 ||
          entry_lr == 0x007F3588 || a5 >= 0x1000)) {{
         fprintf(stderr, "[d-arena:exit ] lr=%08llX arena=%08X base=%08X cur=%08X out=%08X val=%08X size=%08X ret=%08X\\n",
                 (unsigned long long)entry_lr, a3, vm_read32(a3), vm_read32(a3 + 4),
                 a4, a4 ? vm_read32(a4) : 0, a5, (uint32_t)ctx->gpr[3]);
     }}
-    gt5p_alloc_call_note("{name}", entry_tid, entry_lr, a3, a4, a5,
+    gt6_alloc_call_note("{name}", entry_tid, entry_lr, a3, a4, a5,
                          a6, (uint32_t)ctx->gpr[3]);
     if (strcmp("{name}", "func_00B3D458") == 0 && pre_end < 0x20000000u) {{
         fprintf(stderr, "[SPLIT-BAD] tid=%llu caller=0x%08llX heap=%08X node=%08X "
@@ -77,7 +77,7 @@ void {name}(ppu_context* ctx)
                 (uint32_t)ctx->gpr[3]);
         fflush(stderr);
     }}
-    gt5p_alloc_note("{name}", a3, a4, a5, (uint32_t)ctx->gpr[3]);
+    gt6_alloc_note("{name}", a3, a4, a5, (uint32_t)ctx->gpr[3]);
 }}
 '''
 
@@ -87,21 +87,21 @@ def instrument(addr):
     define = f"void {name}(ppu_context* ctx) {{"
     for chunk in sorted(GEN.glob("ppu_recomp_*.cpp")):
         text = chunk.read_text(encoding="utf-8", errors="replace")
-        if f"gt5p_orig_{name}" in text:
+        if f"gt6_orig_{name}" in text:
             print(f"  {name}: already instrumented in {chunk.name}")
             return True
         if define not in text:
             continue
-        text = text.replace(define, f"void gt5p_orig_{name}(ppu_context* ctx) {{", 1)
+        text = text.replace(define, f"void gt6_orig_{name}(ppu_context* ctx) {{", 1)
         # The forward declarations live in ppu_recomp.h; add one for the
         # renamed original so the wrapper below can call it.
-        text = text.replace("void gt5p_orig_" + name,
-                            f"void gt5p_orig_{name}(ppu_context* ctx);\nvoid gt5p_orig_" + name, 1)
+        text = text.replace("void gt6_orig_" + name,
+                            f"void gt6_orig_{name}(ppu_context* ctx);\nvoid gt6_orig_" + name, 1)
         trace = ""
         if addr.upper() in {"00B3D158", "00B3D1E8"}:
             trace = '''    /* Optional snapshot of allocator free-list transitions. */
     static unsigned list_n = 0;
-    const char* list_env = getenv("GT5P_LIST_TRACE");
+    const char* list_env = getenv("GT6_LIST_TRACE");
     uint32_t node = a4;
     if (list_env && *list_env && (node >= 0x20000000u || node < 0x10000u)
         && list_n++ < 4096) {
@@ -123,7 +123,7 @@ def instrument(addr):
 
 
 def main():
-    if not target.TARGET.get("gt5p_allocwatch", False):
+    if not target.TARGET.get("gt6_allocwatch", False):
         raise SystemExit(
             f"allocator instrumentation uses GT5P-specific observations and "
             f"is disabled for {target.NAME}"

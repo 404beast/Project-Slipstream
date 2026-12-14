@@ -6,11 +6,11 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream'))
 work = Path(tempfile.mkdtemp(prefix='shader-compiler-', dir=root / 'scratch'))
 s = (runtime / 'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
 key = s[s.index('static u64 shader_source_key('):s.index('static int dxbc_mem_on(')]
-block = s[s.index('/* GT5_DXC_BEGIN:'):s.index('/* GT5_DXC_END */')]
+block = s[s.index('/* GT6_DXC_BEGIN:'):s.index('/* GT6_DXC_END */')]
 (work / 'compiler.inc').write_text(key + block, encoding='utf-8')
 for name in ('dxcompiler.dll', 'dxil.dll'):
     shutil.copy2(root / 'third_party/dxc' / name, work / name)

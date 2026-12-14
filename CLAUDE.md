@@ -62,7 +62,7 @@ what you must never do. Read it fully at the start of every session.
   with the C++ workload **and** LLVM 18+ `clang-cl` (both, at their default
   paths: `scripts/build.cmd` hard-codes them), CMake 3.20+, Ninja,
   Python 3.10+ (3.11+ for `scripts/release/clean_build.py`).
-- The ps3recomp runtime is a sibling checkout, `../ps3recomp-tourline5`,
+- The ps3recomp runtime is a sibling checkout, `../ps3recomp-slipstream`,
   prepared by `scripts/setup_runtime.py`. See `docs/ARCHITECTURE.md`.
 - Game files and tools live **outside** the repo folder. Record their expected
   locations in `docs/DEV_SETUP.md`, using placeholders, never personal paths.

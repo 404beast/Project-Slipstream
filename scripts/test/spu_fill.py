@@ -9,10 +9,10 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get("PS3RECOMP_DIR", root.parent / "ps3recomp-tourline5")).resolve()
+runtime = Path(os.environ.get("PS3RECOMP_DIR", root.parent / "ps3recomp-slipstream")).resolve()
 folder = Path(tempfile.mkdtemp(prefix="spu-fill-", dir=root / "scratch"))
 source = (root / "generated/spu_lifted/b01697100/spu_recomp.c").read_text()
-head = "void gt5p_b01697100_spu_func_00005BA8(spu_context* ctx) {"
+head = "void gt6_b01697100_spu_func_00005BA8(spu_context* ctx) {"
 start = source.index(head)
 end = source.index("        { ctx->pc = 0x5C50;", start)
 loop = re.sub(r"^.*spu_native_patch.*\n", "", source[start:end], flags=re.M)

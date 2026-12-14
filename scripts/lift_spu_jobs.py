@@ -5,7 +5,7 @@ SPURS job binaries are raw code+data blobs, not ELFs, and this title's are not
 at a fixed address -- the runtime only sees one when the chain dispatches it.
 Capture them first, then lift:
 
-    SPU_DUMP_MISS=analysis/spu/dump ./build/gt5.exe       # GT5 target; run until quiet
+    SPU_DUMP_MISS=analysis/spu/dump ./build/gt6.exe       # GT5 target; run until quiet
     python scripts/lift_spu_jobs.py
 
 The dump filenames carry the fingerprint the runtime computed
@@ -28,7 +28,7 @@ from dis import read
 from spu_registration import compact_registration
 
 ROOT = Path(__file__).resolve().parent.parent
-TOOLS = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-tourline5")) / "tools"
+TOOLS = Path(os.environ.get("PS3RECOMP_DIR", ROOT.parent / "ps3recomp-slipstream")) / "tools"
 DUMPS = ROOT / "analysis" / "spu" / "dump"
 TASKS = ROOT / "analysis" / "spu" / "taskdump"   # SPURS task ELFs (see main)
 OUT = ROOT / "generated" / "spu_lifted"
@@ -53,7 +53,7 @@ REGCACHE = os.environ.get("SPU_REGCACHE", "0") == "1"
 # Seed the targets of position-independent jump tables (pic_tables below).
 # SPU_PIC_TABLES=0 lifts without them, as before Phase 47.
 PIC_TABLES = os.environ.get("SPU_PIC_TABLES", "1") != "0"
-# How many instructions after the `ila` the `a rY, rT, r126` may come. GT5P's
+# How many instructions after the `ila` the `a rY, rT, r126` may come. GT6's
 # SmoothMesh body 0x012BAF80 (LS 0x7668) has it 16 later, so with the former 8
 # its opcode table was not seen and opcode 0's handler, LS 0x777C, not lifted.
 PIC_WINDOW = int(os.environ.get("SPU_PIC_WINDOW", "32"))
@@ -351,11 +351,11 @@ CHAIN_BODIES = os.environ.get("SPU_CHAIN_BODIES", "1") != "0"
 CHAIN_BACK = os.environ.get("SPU_CHAIN_BACK", "1") != "0"
 # Optional indirect-branch experiment (2026-11-22): SPU_CHAIN_IB=1 at lift
 # time emits guarded tail calls to spu_indirect_branch and arms nested return
-# boundaries. GT5P_SPU_CHAIN_IB=1 also enables it at run time; both defaults
+# boundaries. GT6_SPU_CHAIN_IB=1 also enables it at run time; both defaults
 # are off pending a measured benefit (docs/progress-gt5.md).
 CHAIN_IB = os.environ.get("SPU_CHAIN_IB", "0") == "1"
 IB_RE = re.compile(r"ctx->pc = ([^;{}]+); g_spu_trampoline_fn = spu_indirect_branch; return;")
-IB_DECL = "extern volatile int g_gt5p_chain_ib; /* chain_forward */"
+IB_DECL = "extern volatile int g_gt6_chain_ib; /* chain_forward */"
 CALL_RE = re.compile(r"ctx->host_depth\+\+; (.*?)spu_drain_call\(ctx, (0x[0-9A-Fa-f]+)\); ctx->host_depth--;", re.ASCII)
 
 
@@ -419,7 +419,7 @@ def chain_forward(outdir):
                 def ib(x):
                     nonlocal n
                     n += 1
-                    return ("ctx->pc = %s; if (__builtin_expect(!g_gt5p_chain_ib || !g_spu_fast || !g_spu_chain_back || g_yz_lockstep_on || "
+                    return ("ctx->pc = %s; if (__builtin_expect(!g_gt6_chain_ib || !g_spu_fast || !g_spu_chain_back || g_yz_lockstep_on || "
                             "!ctx->drain_ret_pc || !(ctx->pc & SPU_LS_MASK) || "
                             "(ctx->drain_ret_pc && ((ctx->pc ^ ctx->drain_ret_pc) & SPU_LS_MASK) == 0) || g_spu_stack_reset_n || "
                             "(ctx->int_enable && (ctx->event_status & ctx->event_mask)), 0)) "
@@ -460,7 +460,7 @@ def main():    # --chain: apply chain_forward to the job images already generate
     # Entry points nothing branches to directly. The interrupt handler is one:
     # the module reaches it through a branch instruction it writes to LS 0 at
     # run time, so the function finder cannot see it.
-    n = lift(pm_blob, "gt5p_wwsjob", pm_dir, base=PM_LOAD_BASE,
+    n = lift(pm_blob, "gt6_wwsjob", pm_dir, base=PM_LOAD_BASE,
              extra=target.TARGET.get("wws_job_pm_extra_funcs"))
     print(f"  policy module at 0x{WWS_JOB_PM_EA:08X}: {n} functions -> {pm_dir.relative_to(ROOT)}")
 
@@ -468,7 +468,7 @@ def main():    # --chain: apply chain_forward to the job images already generate
     jobs, total = [], n
     for i, blob in enumerate(dumps, start=2):
         fp, size = NAME_RE.match(blob.name).groups()
-        prefix = f"gt5p_j{fp[:8]}"
+        prefix = f"gt6_j{fp[:8]}"
         outdir = OUT / f"j{fp[:8]}"
         outdir.mkdir(parents=True, exist_ok=True)
         seeds = pic_tables(blob.read_bytes(), 0) if PIC_TABLES else set()
@@ -497,7 +497,7 @@ def main():    # --chain: apply chain_forward to the job images already generate
         ea, lsa, img = int(ea, 16), int(lsa, 16), 2 + len(jobs) + k
         blob = ROOT / "analysis" / "spu" / f"body_{ea:08X}.bin"
         blob.write_bytes(read(ea, size))
-        prefix, outdir = f"gt5p_b{ea:08X}", OUT / f"b{ea:08X}"
+        prefix, outdir = f"gt6_b{ea:08X}", OUT / f"b{ea:08X}"
         outdir.mkdir(parents=True, exist_ok=True)
         # The module enters a body at the offset in its header, which nothing
         # in the body branches to, so the function finder needs to be told.
@@ -539,7 +539,7 @@ def main():    # --chain: apply chain_forward to the job images already generate
         ntasks += 1
         flat_path = ROOT / "analysis" / "spu" / f"task_{fp[:8]}.bin"
         flat_path.write_bytes(flat)
-        prefix, outdir = f"gt5p_t{fp[:8]}", OUT / f"t{fp[:8]}"
+        prefix, outdir = f"gt6_t{fp[:8]}", OUT / f"t{fp[:8]}"
         outdir.mkdir(parents=True, exist_ok=True)
         seeds = {entry}
         if PIC_TABLES:
@@ -564,7 +564,7 @@ def main():    # --chain: apply chain_forward to the job images already generate
     print(f"wrote {REG.relative_to(ROOT)}")
 
 
-TEMPLATE = '''/* SPU workload registry for Gran Turismo 5 Prologue -- GENERATED by
+TEMPLATE = '''/* SPU workload registry for Project Slipstream -- GENERATED by
  * scripts/lift_spu_jobs.py. Do not edit by hand.
  *
  * The runtime matches a guest SPU image by content fingerprint and runs the
@@ -597,8 +597,8 @@ extern unsigned char* vm_base;
 extern void spu_begin_image(int image_id);
 extern void spu_overlay_register_region(uint32_t content_ea, uint32_t span, int image_id);
 
-extern void gt5p_wwsjob_spu_func_{pm_base:08X}(spu_context*);
-extern void gt5p_wwsjob_spu_recomp_register(void);
+extern void gt6_wwsjob_spu_func_{pm_base:08X}(spu_context*);
+extern void gt6_wwsjob_spu_recomp_register(void);
 
 {externs}
 
@@ -607,19 +607,19 @@ extern void gt5p_wwsjob_spu_recomp_register(void);
 
 /* Call after the ELF is in memory and before the game creates any SPURS
  * workload, job chain or task -- main.cpp does both. */
-void gt5p_spu_register_all(void)
+void gt6_spu_register_all(void)
 {{
     uint64_t fp = spu_workload_fingerprint(vm_base + WWS_JOB_PM_EA, WWS_JOB_PM_SIZE);
 
     spu_begin_image(1);
-    gt5p_wwsjob_spu_recomp_register();
-    spu_workload_register_img(fp, gt5p_wwsjob_spu_func_{pm_base:08X}, 1, "Wws_Job");
+    gt6_wwsjob_spu_recomp_register();
+    spu_workload_register_img(fp, gt6_wwsjob_spu_func_{pm_base:08X}, 1, "Wws_Job");
 
 {regs}
 
     spu_begin_image(0);
 
-    printf("[GT5P] SPU: Wws_Job (fp=0x%016llX) + {n_jobs} job image(s) registered\\n",
+    printf("[GT6] SPU: Wws_Job (fp=0x%016llX) + {n_jobs} job image(s) registered\\n",
            (unsigned long long)fp);
 }}
 '''

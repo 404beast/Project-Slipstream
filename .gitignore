@@ -126,7 +126,8 @@ vsh_curves
 third_party/
 
 # Player settings, written beside the game on first run
+gt6_settings.toml
 gt5p_settings.toml
 
-# Stall dumps written by a game started by hand (gt5p_present.cpp)
+# Stall dumps written by a game started by hand (gt6_present.cpp)
 logs/

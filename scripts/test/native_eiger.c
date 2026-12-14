@@ -1,4 +1,4 @@
-/* Bit-exact test of gt5p_eiger_8298 against lifted gt5p_b01697100_region_00008298. */
+/* Bit-exact test of gt6_eiger_8298 against lifted gt6_b01697100_region_00008298. */
 #include "spu_context.h"
 #include "spu_helpers.h"
 #include <stdio.h>
@@ -9,15 +9,15 @@
 volatile int g_spu_chain_back = 1;
 unsigned g_spu_stack_reset_n = 0;
 SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*) = NULL;
-static void gt5p_b01697100_spu_func_00008298(spu_context* ctx) { (void)ctx; }
-static void gt5p_b01697100_spu_func_0000860C(spu_context* ctx) { (void)ctx; }
-static void gt5p_b01697100_spu_func_00008934(spu_context* ctx) { (void)ctx; }
+static void gt6_b01697100_spu_func_00008298(spu_context* ctx) { (void)ctx; }
+static void gt6_b01697100_spu_func_0000860C(spu_context* ctx) { (void)ctx; }
+static void gt6_b01697100_spu_func_00008934(spu_context* ctx) { (void)ctx; }
 
 static inline __m128i RX(u128 u) { __m128i v; memcpy(&v, &u, 16); return v; }
 static inline u128 RU(__m128i v) { u128 r; memcpy(&r, &v, 16); return r; }
 
 #include "eiger_8298.inc"
-#include "gt5p_native_eiger.c"
+#include "gt6_native_eiger.c"
 
 static uint32_t xrnd(uint32_t* st)
 {
@@ -179,8 +179,8 @@ int main(void)
         b = a;
         memcpy(ls_b, ls_a, sizeof(ls_a));
         b.ls = ls_b;
-        gt5p_b01697100_region_00008298(&a);
-        int ok = gt5p_eiger_8298(&b, fused);
+        gt6_b01697100_region_00008298(&a);
+        int ok = gt6_eiger_8298(&b, fused);
         if (!ok) {
             fprintf(stderr, "FAIL tc=%d: native returned 0\n", tc);
             return 1;

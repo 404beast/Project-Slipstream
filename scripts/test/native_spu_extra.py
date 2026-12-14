@@ -1,50 +1,50 @@
-"""Bit-exact tests for gt5p_cull_f970 (b0196FF40 0xF970) and gt5p_rain_a220 (b016B5B00 0xA220)."""
+"""Bit-exact tests for gt6_cull_f970 (b0196FF40 0xF970) and gt6_rain_a220 (b016B5B00 0xA220)."""
 from pathlib import Path
 import os, shutil, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get("PS3RECOMP_DIR", root.parent / "ps3recomp-tourline5")).resolve()
+runtime = Path(os.environ.get("PS3RECOMP_DIR", root.parent / "ps3recomp-slipstream")).resolve()
 folder = Path(tempfile.mkdtemp(prefix="spu-extra-", dir=root / "scratch"))
 
 try:
     # 1. Extract lifted b0196FF40 0xF970_oc and 0xA3C0 + 0xA408_oc
     s_cull = (root / "generated/spu_lifted/b0196FF40/spu_recomp.c").read_text(encoding="utf-8")
-    h1 = "static void gt5p_b0196FF40_spu_func_0000F970_oc(spu_context* ctx) {"
+    h1 = "static void gt6_b0196FF40_spu_func_0000F970_oc(spu_context* ctx) {"
     i1 = s_cull.index(h1)
-    j1 = s_cull.index("\nstatic void gt5p_b0196FF40_spu_func_0000F970_rpc(", i1)
+    j1 = s_cull.index("\nstatic void gt6_b0196FF40_spu_func_0000F970_rpc(", i1)
     (folder / "f970_oc.inc").write_text(s_cull[i1:j1] + "\n", encoding="utf-8")
 
-    ha1 = "void gt5p_b0196FF40_spu_func_0000A3C0(spu_context* ctx) {"
+    ha1 = "void gt6_b0196FF40_spu_func_0000A3C0(spu_context* ctx) {"
     ia1 = s_cull.index(ha1)
     ja1 = s_cull.index("\n/* spu_regpromo begin */", ia1)
     a3c0_src = "\n".join(l for l in s_cull[ia1:ja1].splitlines() if "/* spu_native_patch */" not in l)
-    a3c0_src = a3c0_src.replace("gt5p_b0196FF40_spu_func_0000A408(ctx)", "gt5p_b0196FF40_spu_func_0000A408_oc(ctx)")
-    ha2 = "static void gt5p_b0196FF40_spu_func_0000A408_oc(spu_context* ctx) {"
+    a3c0_src = a3c0_src.replace("gt6_b0196FF40_spu_func_0000A408(ctx)", "gt6_b0196FF40_spu_func_0000A408_oc(ctx)")
+    ha2 = "static void gt6_b0196FF40_spu_func_0000A408_oc(spu_context* ctx) {"
     ia2 = s_cull.index(ha2)
-    ja2 = s_cull.index("\nstatic void gt5p_b0196FF40_spu_func_0000A408_rpc(", ia2)
-    (folder / "a3c0_oc.inc").write_text("static void gt5p_b0196FF40_spu_func_0000A408_oc(spu_context* ctx);\n" + a3c0_src + "\n" + s_cull[ia2:ja2] + "\n", encoding="utf-8")
+    ja2 = s_cull.index("\nstatic void gt6_b0196FF40_spu_func_0000A408_rpc(", ia2)
+    (folder / "a3c0_oc.inc").write_text("static void gt6_b0196FF40_spu_func_0000A408_oc(spu_context* ctx);\n" + a3c0_src + "\n" + s_cull[ia2:ja2] + "\n", encoding="utf-8")
 
     # Extract lifted b0196FF40 0xC440 + 0xC4C0 + 0xC5A0 + 0xC5E0_oc
-    hc1 = "void gt5p_b0196FF40_spu_func_0000C440(spu_context* ctx) {"
+    hc1 = "void gt6_b0196FF40_spu_func_0000C440(spu_context* ctx) {"
     ic1 = s_cull.index(hc1)
-    jc1 = s_cull.index("\n/* spu_regpromo begin */\nstatic void gt5p_b0196FF40_spu_func_0000C5E0_rp(", ic1)
+    jc1 = s_cull.index("\n/* spu_regpromo begin */\nstatic void gt6_b0196FF40_spu_func_0000C5E0_rp(", ic1)
     c440_src = "\n".join(l for l in s_cull[ic1:jc1].splitlines() if "/* spu_native_patch */" not in l)
-    c440_src = c440_src.replace("gt5p_b0196FF40_spu_func_0000C5E0(ctx)", "gt5p_b0196FF40_spu_func_0000C5E0_oc(ctx)")
-    hc2 = "static void gt5p_b0196FF40_spu_func_0000C5E0_oc(spu_context* ctx) {"
+    c440_src = c440_src.replace("gt6_b0196FF40_spu_func_0000C5E0(ctx)", "gt6_b0196FF40_spu_func_0000C5E0_oc(ctx)")
+    hc2 = "static void gt6_b0196FF40_spu_func_0000C5E0_oc(spu_context* ctx) {"
     ic2 = s_cull.index(hc2)
-    jc2 = s_cull.index("\nstatic void gt5p_b0196FF40_spu_func_0000C5E0_rpc(", ic2)
+    jc2 = s_cull.index("\nstatic void gt6_b0196FF40_spu_func_0000C5E0_rpc(", ic2)
     c440_decls = (
-        "void gt5p_b0196FF40_spu_func_0000C4C0(spu_context* ctx);\n"
-        "void gt5p_b0196FF40_spu_func_0000C5A0(spu_context* ctx);\n"
-        "static void gt5p_b0196FF40_spu_func_0000C5E0_oc(spu_context* ctx);\n"
+        "void gt6_b0196FF40_spu_func_0000C4C0(spu_context* ctx);\n"
+        "void gt6_b0196FF40_spu_func_0000C5A0(spu_context* ctx);\n"
+        "static void gt6_b0196FF40_spu_func_0000C5E0_oc(spu_context* ctx);\n"
     )
     (folder / "c440_oc.inc").write_text(c440_decls + c440_src + "\n" + s_cull[ic2:jc2] + "\n", encoding="utf-8")
 
     # 2. Extract lifted b016B5B00 0xA128..0xA2AC
     s_rain = (root / "generated/spu_lifted/b016B5B00/spu_recomp.c").read_text(encoding="utf-8")
-    h2 = "void gt5p_b016B5B00_spu_func_0000A128(spu_context* ctx) {"
+    h2 = "void gt6_b016B5B00_spu_func_0000A128(spu_context* ctx) {"
     i2 = s_rain.index(h2)
-    j2 = s_rain.index("\nvoid gt5p_b016B5B00_spu_func_0000A2C8(", i2)
+    j2 = s_rain.index("\nvoid gt6_b016B5B00_spu_func_0000A2C8(", i2)
     # Strip spu_native_patch lines so lifted reference runs unmodified
     rain_inc = "\n".join(l for l in s_rain[i2:j2].splitlines() if "/* spu_native_patch */" not in l)
     (folder / "rain_a220.inc").write_text(rain_inc + "\n", encoding="utf-8")
@@ -65,21 +65,21 @@ int g_spu_drain_ret_fast = 0;
 void spu_drain_call_impl(spu_context* ctx, uint32_t ret_pc) { (void)ctx; (void)ret_pc; }
 void spu_indirect_branch(spu_context* ctx) { (void)ctx; }
 
-static void gt5p_b016B5B00_spu_func_0000A128(spu_context* ctx);
-static void gt5p_b016B5B00_spu_func_0000A180(spu_context* ctx);
-static void gt5p_b016B5B00_spu_func_0000A214(spu_context* ctx);
-static void gt5p_b016B5B00_spu_func_0000A220(spu_context* ctx);
-static void gt5p_b016B5B00_spu_func_0000A270(spu_context* ctx);
-static void gt5p_b016B5B00_spu_func_0000A290(spu_context* ctx);
-static void gt5p_b016B5B00_spu_func_0000A2A0(spu_context* ctx);
-static void gt5p_b016B5B00_spu_func_0000A2AC(spu_context* ctx);
+static void gt6_b016B5B00_spu_func_0000A128(spu_context* ctx);
+static void gt6_b016B5B00_spu_func_0000A180(spu_context* ctx);
+static void gt6_b016B5B00_spu_func_0000A214(spu_context* ctx);
+static void gt6_b016B5B00_spu_func_0000A220(spu_context* ctx);
+static void gt6_b016B5B00_spu_func_0000A270(spu_context* ctx);
+static void gt6_b016B5B00_spu_func_0000A290(spu_context* ctx);
+static void gt6_b016B5B00_spu_func_0000A2A0(spu_context* ctx);
+static void gt6_b016B5B00_spu_func_0000A2AC(spu_context* ctx);
 
 #include "f970_oc.inc"
 #include "a3c0_oc.inc"
 #include "c440_oc.inc"
 #include "rain_a220.inc"
-#include "gt5p_native_cull.c"
-#include "gt5p_native_eiger.c"
+#include "gt6_native_cull.c"
+#include "gt6_native_eiger.c"
 
 static uint32_t xrnd(uint32_t* s) { uint32_t x = *s; x ^= x<<13; x ^= x>>17; x ^= x<<5; *s = x; return x; }
 static float rf(uint32_t* s, float scale) { return ((int32_t)(xrnd(s) % 2001) - 1000) * (scale / 1000.0f); }
@@ -142,8 +142,8 @@ static int test_f970(int fused) {
         a.gpr[47] = spu_shufb(a.gpr[31], a.gpr[31], sh116d0);
 
         b = a; memcpy(lsb, lsa, sizeof lsa); b.ls = lsb;
-        gt5p_b0196FF40_spu_func_0000F970_oc(&a);
-        if (!gt5p_cull_f970(&b, fused)) { fprintf(stderr, "FAIL f970 bailed tc=%d\n", tc); return 1; }
+        gt6_b0196FF40_spu_func_0000F970_oc(&a);
+        if (!gt6_cull_f970(&b, fused)) { fprintf(stderr, "FAIL f970 bailed tc=%d\n", tc); return 1; }
         if (memcmp(lsa + dst_base, lsb + dst_base, bytes) != 0) {
             fprintf(stderr, "FAIL f970 LS mismatch tc=%d nv4=%u\n", tc, nv4);
             for (uint32_t i = 0; i < bytes; i += 4) {
@@ -192,8 +192,8 @@ static int test_rain_a220(int fused) {
         a.gpr[3] = spu_splat_u32(hdr);
         a.gpr[4] = spu_splat_u32(pt);
         b = a; memcpy(lsb, lsa, sizeof lsa); b.ls = lsb;
-        gt5p_b016B5B00_spu_func_0000A220(&a);
-        if (!gt5p_rain_a220(&b, fused)) { fprintf(stderr, "FAIL rain_a220 bailed tc=%d\n", tc); return 1; }
+        gt6_b016B5B00_spu_func_0000A220(&a);
+        if (!gt6_rain_a220(&b, fused)) { fprintf(stderr, "FAIL rain_a220 bailed tc=%d\n", tc); return 1; }
         if (a.gpr[3]._u32[0] != b.gpr[3]._u32[0]) {
             fprintf(stderr, "FAIL rain_a220 mismatch tc=%d lifted=%u native=%u\n", tc, a.gpr[3]._u32[0], b.gpr[3]._u32[0]);
             return 1;
@@ -246,8 +246,8 @@ static int test_a3c0(int fused) {
         a.gpr[6] = spu_splat_u32(count);
         a.gpr[0] = spu_splat_u32(0x7074u);
         b = a; memcpy(lsb, lsa, sizeof lsa); b.ls = lsb;
-        gt5p_b0196FF40_spu_func_0000A3C0(&a);
-        if (!gt5p_cull_a3c0(&b, fused)) { fprintf(stderr, "FAIL a3c0 bailed tc=%d\n", tc); return 1; }
+        gt6_b0196FF40_spu_func_0000A3C0(&a);
+        if (!gt6_cull_a3c0(&b, fused)) { fprintf(stderr, "FAIL a3c0 bailed tc=%d\n", tc); return 1; }
         if (memcmp(lsa, lsb, SPU_LS_SIZE) != 0) {
             fprintf(stderr, "FAIL a3c0 LS mismatch tc=%d count=%u src=%X ctrl=%X dst=%X\n", tc, count, src, ctrl, dst);
             for (uint32_t i = 0; i < SPU_LS_SIZE; i++) {
@@ -265,10 +265,10 @@ static void run_c440_lifted(spu_context* ctx) {
     int guard = 0;
     while (ctx->pc != 0x7074u && guard++ < 1000000) {
         switch (ctx->pc) {
-            case 0xC440u: gt5p_b0196FF40_spu_func_0000C440(ctx); break;
-            case 0xC4C0u: gt5p_b0196FF40_spu_func_0000C4C0(ctx); break;
-            case 0xC5A0u: gt5p_b0196FF40_spu_func_0000C5A0(ctx); break;
-            case 0xC5E0u: gt5p_b0196FF40_spu_func_0000C5E0_oc(ctx); break;
+            case 0xC440u: gt6_b0196FF40_spu_func_0000C440(ctx); break;
+            case 0xC4C0u: gt6_b0196FF40_spu_func_0000C4C0(ctx); break;
+            case 0xC5A0u: gt6_b0196FF40_spu_func_0000C5A0(ctx); break;
+            case 0xC5E0u: gt6_b0196FF40_spu_func_0000C5E0_oc(ctx); break;
             default: fprintf(stderr, "FAIL c440 unexpected pc 0x%X\n", ctx->pc); exit(1);
         }
     }
@@ -319,7 +319,7 @@ static int test_c440(int fused) {
         a.gpr[0] = spu_splat_u32(0x7074u);
         b = a; memcpy(lsb, lsa, sizeof lsa); b.ls = lsb;
         run_c440_lifted(&a);
-        if (!gt5p_cull_c440(&b, fused)) { fprintf(stderr, "FAIL c440 bailed tc=%d\n", tc); return 1; }
+        if (!gt6_cull_c440(&b, fused)) { fprintf(stderr, "FAIL c440 bailed tc=%d\n", tc); return 1; }
         if (memcmp(lsa, lsb, SPU_LS_SIZE) != 0) {
             fprintf(stderr, "FAIL c440 LS mismatch tc=%d count=%u stride=%u dst=%X idx=%X\n", tc, count, stride, dst, idx_ptr);
             for (uint32_t i = 0; i < SPU_LS_SIZE; i++) {

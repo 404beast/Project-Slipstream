@@ -16,7 +16,7 @@ custom mapping displays No; explicitly picking No restores those four defaults.
 Use the game's normal Save to persist native assignments. `input.modern_controls`
 is the last F1 choice only, never a command at startup. An explicit environment
 `PAD_MODERN_CONTROLS=0|1` queues a one-shot command after profile load and overrides
-F1. `GT5P_NATIVE_CONTROLS=0` or `PAD_CONTROLS_POLISH=0` disables the link. Unsupported
+F1. `GT6_NATIVE_CONTROLS=0` or `PAD_CONTROLS_POLISH=0` disables the link. Unsupported
 targets display Unavailable; unloaded/invalid mappings display Waiting for game.
 
 ## Executable evidence

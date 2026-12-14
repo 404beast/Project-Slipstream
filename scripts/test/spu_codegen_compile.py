@@ -42,22 +42,22 @@ def main():
             name=image+('-fma' if native else '')
             unit=path
             if native:
-                symbols=sorted(set(__import__('re').findall(r'gt5p_'+image+r'_\w+',path.with_suffix('.h').read_text())))
+                symbols=sorted(set(__import__('re').findall(r'gt6_'+image+r'_\w+',path.with_suffix('.h').read_text())))
                 unit=out/f'{name}.c'
-                wrapper=('#define spu_register_function gt5p_audio_register_function\n'+
-                    '\n'.join('#define '+s+' '+s.replace('gt5p_','gt5p_audio_',1) for s in symbols)+
+                wrapper=('#define spu_register_function gt6_audio_register_function\n'+
+                    '\n'.join('#define '+s+' '+s.replace('gt6_','gt6_audio_',1) for s in symbols)+
                     f'\n#include "{path.as_posix()}"\n')
                 if not unit.exists() or unit.read_text()!=wrapper: unit.write_text(wrapper)
             flags='-mfma' if native else ''
             if a.helpers: flags+=' /DSPU_CODEGEN_HELPERS'
             if a.shuffle_or: flags+=' /DSPU_SHUFB_OR'
             if image in math:
-                flags+=f' /FI"{ROOT}/src/gt5p_spu_audio_math.h"'
+                flags+=f' /FI"{ROOT}/src/gt6_spu_audio_math.h"'
             batch=out/f'{name}.cmd'
             command='@echo off\nset "PATH=C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer;%PATH%"\n'+f'call "{vc}" >nul\n'+\
               f'"C:/Program Files/LLVM/bin/clang-cl.exe" /nologo /c /O2 /MD /W0 /D_CRT_SECURE_NO_WARNINGS /DSPU_LS_NO_PROBES -msse4.1 {flags} /I"{base}/candidate/runtime/spu" /Fo"{out}/{name}.obj" "{unit}"\n'
             dependencies=[path,path.with_suffix('.h'),unit,*list((base/'candidate/runtime/spu').glob('*.h'))]
-            if image in math: dependencies.append(ROOT/'src/gt5p_spu_audio_math.h')
+            if image in math: dependencies.append(ROOT/'src/gt6_spu_audio_math.h')
             obj=out/f'{name}.obj'
             if a.resume and obj.exists() and batch.exists() and batch.read_text()==command and obj.stat().st_mtime>=max(p.stat().st_mtime for p in dependencies):
                 results.append(name);print(name,'reused',flush=True);continue

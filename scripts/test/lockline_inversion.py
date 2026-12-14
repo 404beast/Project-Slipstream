@@ -1,7 +1,7 @@
 """GT5 Phase 42: the lock-line lock under priority inversion (no game needed).
 
 Builds scripts/test/lockline_inversion.c against the runtime's real
-runtime/spu/spu_coherency.c (PS3RECOMP_DIR, else ../ps3recomp-tourline5) and
+runtime/spu/spu_coherency.c (PS3RECOMP_DIR, else ../ps3recomp-slipstream) and
 runs it with the waiters' sleep off (SPU_LOCKLINE_SLEEP_US=0, the old spin),
 at its default, and explicitly on. With the sleep, every waiter must get the
 lock within 100 ms of the IDLE-priority holder starting its 2 ms critical
@@ -12,7 +12,7 @@ from pathlib import Path
 import os, re, subprocess, tempfile
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5')).resolve()
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream')).resolve()
 src = runtime / 'runtime/spu/spu_coherency.c'
 assert 'SPU_LOCKLINE_SLEEP_US' in src.read_text(encoding='utf-8'), f'{src} lacks the Phase 42 change'
 folder = Path(tempfile.mkdtemp(prefix='lockline-', dir=root / 'scratch'))

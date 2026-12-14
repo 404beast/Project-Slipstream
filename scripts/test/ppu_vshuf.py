@@ -4,7 +4,7 @@ lvsl/lvsr. No game data."""
 from pathlib import Path
 import os, subprocess, tempfile
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5')).resolve()
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream')).resolve()
 folder = Path(tempfile.mkdtemp(prefix='ppu-vshuf-', dir=root / 'scratch'))
 batch = folder / 'build.cmd'
 batch.write_text('@echo off\nset "PATH=C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer;%PATH%"\n'

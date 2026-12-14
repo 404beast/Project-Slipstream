@@ -17,7 +17,7 @@ source = root / 'shadercache'
 work = root / 'scratch' / ('shader-warmup-' + uuid.uuid4().hex)
 recipes = sorted((source / 'warmup-v1').glob('*.recipe'))[:3]
 assert len(recipes) == 3, 'Run this build once to learn at least three pipeline recipes'
-assert b'gt5p.exe' not in subprocess.run(['tasklist', '/FI', 'IMAGENAME eq gt5p.exe', '/NH'],
+assert b'gt6.exe' not in subprocess.run(['tasklist', '/FI', 'IMAGENAME eq gt6.exe', '/NH'],
                                        capture_output=True).stdout.lower(), 'Close the game first'
 
 for case in ('valid', 'damaged', 'background-valid', 'background-damaged'):
@@ -44,20 +44,20 @@ for case in ('valid', 'damaged', 'background-valid', 'background-damaged'):
         (records / 'pso_invalid.recipe').write_bytes(b'invalid recipe')
         next(records.glob('code_*.dxbc')).write_bytes(b'truncated bytecode')
     env = os.environ.copy()
-    for key in ('PS3_HEADLESS', 'GT5P_NO_PRESENT', 'RSX_LIVE_DRAW', 'RSX_PSO_RECIPES', 'RSX_PSO_DISK'):
+    for key in ('PS3_HEADLESS', 'GT6_NO_PRESENT', 'RSX_LIVE_DRAW', 'RSX_PSO_RECIPES', 'RSX_PSO_DISK'):
         env.pop(key, None)
-    env.update(GT5P_NO_SETTINGS='1', PS3_VERBOSE='0', FS_HIDE='grim/file/contents',
+    env.update(GT6_NO_SETTINGS='1', PS3_VERBOSE='0', FS_HIDE='grim/file/contents',
                RSX_SHADER_WARMUP='1', RSX_SHADER_WARMUP_BACKGROUND='1' if background else '0',
                RSX_PSO_ASYNC='1', RSX_SHADER_ASYNC='1', RSX_SHADER_CACHE=str(cache), RSX_PSO_TIMING='1')
     out_path, err_path = cache / 'out.log', cache / 'err.log'
     with out_path.open('wb') as out, err_path.open('wb') as err:
-        proc = subprocess.Popen([str(root / 'build/gt5p.exe')], cwd=root, env=env, stdout=out, stderr=err)
+        proc = subprocess.Popen([str(root / 'build/gt6.exe')], cwd=root, env=env, stdout=out, stderr=err)
         try:
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 log = err_path.read_text(errors='replace')
                 stdout = out_path.read_text(errors='replace')
-                if ('[shader-warmup] background finished:' if background else '[shader-warmup] finished:') in log and '[GT5P] Executing' in stdout:
+                if ('[shader-warmup] background finished:' if background else '[shader-warmup] finished:') in log and '[GT6] Executing' in stdout:
                     break
                 assert proc.poll() is None, 'Game exited during startup'
                 time.sleep(.1)

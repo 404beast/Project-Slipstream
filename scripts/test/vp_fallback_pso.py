@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream'))
 backend = (runtime / 'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
 
 assert 'RSX_VP_FALLBACK_DXC' in backend, 'missing RSX_VP_FALLBACK_DXC rollback switch'
@@ -14,7 +14,7 @@ assert 'RSX_VP_PENDING_NO_PSO' in backend, 'missing RSX_VP_PENDING_NO_PSO rollba
 
 work = Path(tempfile.mkdtemp(prefix='vp-fallback-pso-', dir=root / 'scratch'))
 key = backend[backend.index('static u64 shader_source_key('):backend.index('static int dxbc_mem_on(')]
-block = backend[backend.index('/* GT5_DXC_BEGIN:'):backend.index('/* GT5_DXC_END */')]
+block = backend[backend.index('/* GT6_DXC_BEGIN:'):backend.index('/* GT6_DXC_END */')]
 (work / 'compiler.inc').write_text(key + block, encoding='utf-8')
 for name in ('dxcompiler.dll', 'dxil.dll'):
     shutil.copy2(root / 'third_party/dxc' / name, work / name)

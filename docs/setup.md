@@ -1,16 +1,16 @@
-# Project Tourline 5 setup
+# Project Slipstream setup
 
 Optional **GT5 2.11** installation, separate saves/caches and F1 version
 switching are described in [2.11 setup](setup-v211.md). Disc-only setup
 continues to prepare 01.04.
 
 
-Run **tourline5.exe**. A source build puts it in `build/`; **Setup and play.cmd**
+Run **slipstream.exe**. A source build puts it in `build/`; **Setup and play.cmd**
 opens it too. In a player package, run the launcher at the top of the extracted
 folder. Setup follows Tourline Prologue's storage and file-selection flow:
 
 1. Keep the default storage, or choose an empty folder on another drive,
-   including an external SSD. Default: `%LOCALAPPDATA%\ProjectTourline5`.
+   including an external SSD. Default: `%LOCALAPPDATA%\ProjectSlipstream`.
 2. Select the extracted **GT5 US disc, BCUS98114, disc version 02.00**, or its
    `PS3_GAME` folder. The disc stays in place; `GT.VOL` is not copied.
 3. Choose **Prepare from my disc**. Nothing else is selected or clicked:
@@ -48,7 +48,7 @@ setup route. The disc executable and newer updates are different builds. Setup c
 title/version metadata when available and the executable's exact SHA-256.
 No game files, keys or firmware are downloaded or included. RPCS3 is not
 included either: the only download is the pinned official build above
-(`rpcs3_url`/`rpcs3_sha256` in `config/pt5-player.json`), and on Windows
+(`rpcs3_url`/`rpcs3_sha256` in `config/slipstream-player.json`), and on Windows
 without a 7z-capable `tar` also 7-Zip's pinned `7zr.exe`. An incomplete
 GT5 install finishes in the game on first boot; a completed install can also
 be imported.
@@ -94,8 +94,8 @@ when the game's first visible window appears or the game exits. Its Close
 button hides it only. F1 restarts are timed the same way. Each start appends
 one line to `logs/launcher-start.txt` (step times, outcome, launcher
 version; trimmed past 32 KiB), which problem reports include: the next slow
-start names its step. `PT5_START_STATUS=0` hides the window; runs without UI
-(`PT5_SETUP_UI=0`) never show it. Test: `player_setup.py` (fixture game
+start names its step. `SLIPSTREAM_START_STATUS=0` hides the window; runs without UI
+(`SLIPSTREAM_SETUP_UI=0`) never show it. Test: `player_setup.py` (fixture game
 window after 5 s: status shown at 1.7 s, gone at 5.4 s).
 
 ## Game copy check
@@ -127,14 +127,14 @@ instead of a generic "damaged" file.
   its files once, behind a progress window that can be cancelled (the game
   then starts, reported as "not fully checked"). Problems show a warning with
   Play anyway or Quit; Quit exits with code 3, which RecompLauncher's
-  `exit_codes` turns into a message. Without UI (`PT5_SETUP_UI=0`) play
+  `exit_codes` turns into a message. Without UI (`SLIPSTREAM_SETUP_UI=0`) play
   continues. The list of bad files is written to `logs/disc-check.txt`.
 - **Verify game files.cmd** (`--verify-disc`) reads every file again and
   reports the result; exit code 3 when there are problems.
-- The result reaches the engine as `GT5P_DISC_CHECK` and appears in problem
+- The result reaches the engine as `GT6_DISC_CHECK` and appears in problem
   reports (`system.txt` and the issue text, with the game version and active
   mods) and in the F8 debug export.
-- `PT5_DISC_CHECK=0` turns the check off. `PT5_DISC_MANIFEST=<file>` replaces
+- `SLIPSTREAM_DISC_CHECK=0` turns the check off. `SLIPSTREAM_DISC_MANIFEST=<file>` replaces
   the reference list (`<bytes> <sha256> <path>` per line; tests only).
 
 | Storage location | Contents |
@@ -143,16 +143,16 @@ instead of a generic "damaged" file.
 | `disc-check.ini` | Stored game copy check results per disc file |
 | `input/EMAIN.ELF` | Verified imported update executable |
 | `gamedata/` | Installed data, saves and guest writable files |
-| `gt5p_settings.toml` | F1 settings |
+| `gt6_settings.toml` | F1 settings |
 | `shadercache/` | Locally generated shaders and pipelines |
 | `logs/` | Play, setup and decryption diagnostics |
 
-The locator is `%LOCALAPPDATA%\ProjectTourline5\storage.ini`. No administrator
+The locator is `%LOCALAPPDATA%\ProjectSlipstream\storage.ini`. No administrator
 rights are needed. As in Prologue, the current runtime requires reasonably
 short paths representable in the Windows system language. Unsupported paths
 are rejected before launch.
 
-Developer files in the checkout remain in place; direct `build/gt5.exe`
+Developer files in the checkout remain in place; direct `build/gt6.exe`
 launches still support that layout. To transfer a developer profile, close
 the game and copy its settings, shadercache and `gamedata/dev_hdd0/home/` to
 the corresponding storage locations before playing. Keep the source backup.
@@ -165,31 +165,31 @@ the corresponding storage locations before playing. Keep the source backup.
 setup, with no game launch:
 
 ```powershell
-build\tourline5.exe --configure --game "D:\GT5"
-build\tourline5.exe --configure --game "D:\GT5\PS3_GAME" --game-data "D:\RPCS3" --elf "D:\GT5-update\EBOOT.elf"
+build\slipstream.exe --configure --game "D:\GT5"
+build\slipstream.exe --configure --game "D:\GT5\PS3_GAME" --game-data "D:\RPCS3" --elf "D:\GT5-update\EBOOT.elf"
 ```
 
 The first form uses setup's own RPCS3. Switches for it:
-`PT5_RPCS3_DOWNLOAD=0` (no download: an rpcs3.exe or existing installation
-is required, as before), `PT5_RPCS3_ARCHIVE=<file>` (a local copy of the
-pinned archive, for offline setup; still hash-checked), `PT5_KEEP_RPCS3=1`
-(keep `<storage>\tools` after setup), `PT5_RPCS3_AUTOCLICK=0` (the player
-clicks Install), `PT5_RPCS3_NO_TAR=1` (always use `7zr.exe`). To move to a
+`SLIPSTREAM_RPCS3_DOWNLOAD=0` (no download: an rpcs3.exe or existing installation
+is required, as before), `SLIPSTREAM_RPCS3_ARCHIVE=<file>` (a local copy of the
+pinned archive, for offline setup; still hash-checked), `SLIPSTREAM_KEEP_RPCS3=1`
+(keep `<storage>\tools` after setup), `SLIPSTREAM_RPCS3_AUTOCLICK=0` (the player
+clicks Install), `SLIPSTREAM_RPCS3_NO_TAR=1` (always use `7zr.exe`). To move to a
 newer RPCS3, update the pinned URL, SHA-256 and size and rebuild.
 
-`PT5_LAUNCHER_HOME` overrides the locator home. `PT5_USER_DIR` selects a profile
+`SLIPSTREAM_LAUNCHER_HOME` overrides the locator home. `SLIPSTREAM_USER_DIR` selects a profile
 without changing the locator; remembered storage changes are then refused.
-`PT5_STORAGE_PICKER=0` suppresses the first storage dialog. `PT5_SETUP_UI=0`
+`SLIPSTREAM_STORAGE_PICKER=0` suppresses the first storage dialog. `SLIPSTREAM_SETUP_UI=0`
 disables interactive setup for automation. The launcher owns storage locks
 through play and F1 restarts. Direct engine launches retain their original
-restart behavior unless `GT5P_LAUNCHER_RESTART=1` is explicitly set.
+restart behavior unless `GT6_LAUNCHER_RESTART=1` is explicitly set.
 
 The build produces the launcher, engine, assets, shortcuts and matching
-`pt5-release.ini`. Players need no Python/compiler. The existing release
+`slipstream-release.ini`. Players need no Python/compiler. The existing release
 packager accepts an unpacked destination as well as `--output FILE.zip`:
 
 ```powershell
-.venv\Scripts\python scripts/release/package_player.py --build-dir build --elf input/EMAIN.ELF --runtime ..\ps3recomp-tourline5 --vc-runtime-dir "PATH\TO\Microsoft.VC143.CRT" --stage-dir build/player
+.venv\Scripts\python scripts/release/package_player.py --build-dir build --elf input/EMAIN.ELF --runtime ..\ps3recomp-slipstream --vc-runtime-dir "PATH\TO\Microsoft.VC143.CRT" --stage-dir build/player
 ```
 
 Destinations must be new/empty. The strict allowlist includes the launcher,

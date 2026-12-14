@@ -14,7 +14,7 @@ import subprocess
 import time
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream'))
 work = root / 'scratch/gpu-stamp-test'
 cache = work / 'cache'
 empty = work / 'empty'
@@ -34,7 +34,7 @@ if errorlevel 1 exit /b 1
 subprocess.run(['cmd', '/c', str(cmd)], cwd=root, check=True)
 exe = work / 'test.exe'
 clean = {k: v for k, v in os.environ.items()
-         if not k.startswith(('RSX_', 'GT5P_'))}
+         if not k.startswith(('RSX_', 'GT6_'))}
 
 
 def phase(mode, where=cache):

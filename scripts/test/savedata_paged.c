@@ -1,7 +1,7 @@
 /* A save read into, and written from, memory the title pages itself
  * (savedata_paged.py).
  *
- * GT5P hands cellSaveData a 16 MB buffer at 0x6xxxxxxx whose pages are absent
+ * GT6 hands cellSaveData a 16 MB buffer at 0x6xxxxxxx whose pages are absent
  * until something touches them. fread into such a page fails with an access
  * error, and the title called its own save corrupt. Uses the production
  * cellSaveData.c and vm_paged.h; /DBEFORE_FIX passes the buffer straight to the
@@ -30,7 +30,7 @@ void ppu_resv_break_store(uint64_t a) { (void)a; }
 void ps3_hle_register_ctx(uint32_t nid, const char* name, void (*fn)(ppu_context*)) { (void)nid; (void)name; (void)fn; }
 
 #define BUF   0x61000000u
-#define SIZE  0x01000000u          /* what GT5P asks for, whatever the file holds */
+#define SIZE  0x01000000u          /* what GT6 asks for, whatever the file holds */
 #define UNITS (SIZE / VM_PAGED_UNIT)
 
 static HANDLE section[UNITS];
@@ -100,7 +100,7 @@ int main(int argc, char** argv)
         CHECK(section[u] = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, VM_PAGED_UNIT, NULL));
     AddVectoredExceptionHandler(1, pager);
     CreateDirectoryA(argv[1], NULL);
-    round_trip(argv[1], 304, 1);             /* GT5P's first file */
+    round_trip(argv[1], 304, 1);             /* GT6's first file */
     round_trip(argv[1], 23088, 2);           /* its largest so far */
     round_trip(argv[1], 0x00345678, 3);      /* over several copies */
     printf("PASS\n");

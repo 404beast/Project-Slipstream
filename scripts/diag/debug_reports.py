@@ -1,4 +1,4 @@
-"""Summarise exported GT5P reports without extracting game images or assets.
+"""Summarise exported GT6 reports without extracting game images or assets.
 
 Accept ZIP files or a folder, optionally --pid N and --json. Supports both
 frame-history layouts; v1 does not measure idle, vblank or flip work separately.
@@ -65,7 +65,7 @@ def main():
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     files = sorted({file for path in args.paths for file in
-                    (path.glob("gt5p-debug-*.zip") if path.is_dir() else [path])})
+                    (path.glob("gt6-debug-*.zip") if path.is_dir() else [path])})
     if args.pid is not None:
         files = [file for file in files if re.search(rf"-{args.pid}-\d+\.zip$", file.name)]
     results = [summarise(file) for file in files]

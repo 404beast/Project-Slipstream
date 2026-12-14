@@ -2,7 +2,7 @@
 """Count basic-block hits inside one lifted function.
 
 For a function that spins with no calls in its loop, nothing in the tracing
-harness can say *where* -- gt5p_alloc_pre only sees entries and returns. This
+harness can say *where* -- gt6_alloc_pre only sees entries and returns. This
 drops a counter on every label in the lifted body and dumps the hottest blocks
 once, which names the loop directly.
 
@@ -19,7 +19,7 @@ GEN = Path(__file__).resolve().parent.parent / "generated"
 PROLOGUE = '''
 /* ---- bbcount.py: {name} --------------------------------------------- */
 #include <stdio.h>
-extern "C" void gt5p_bb_hit(unsigned idx, unsigned addr);
+extern "C" void gt6_bb_hit(unsigned idx, unsigned addr);
 '''
 
 
@@ -29,10 +29,10 @@ def instrument(addr):
         text = chunk.read_text(encoding="utf-8", errors="replace")
         start = text.find(f"void {name}(ppu_context* ctx) {{")
         if start < 0:
-            start = text.find(f"void gt5p_orig_{name}(ppu_context* ctx) {{")
+            start = text.find(f"void gt6_orig_{name}(ppu_context* ctx) {{")
         if start < 0:
             continue
-        if f"gt5p_bb_hit" in text[start:start + 200000]:
+        if f"gt6_bb_hit" in text[start:start + 200000]:
             print(f"  {name}: already counted in {chunk.name}")
             return True
         end = text.find("\n}\n", start)
@@ -43,7 +43,7 @@ def instrument(addr):
         def add(m):
             la = m.group(1)
             seen.setdefault(la, len(seen))
-            return f"loc_{la}: gt5p_bb_hit({seen[la]}, 0x{la});"
+            return f"loc_{la}: gt6_bb_hit({seen[la]}, 0x{la});"
 
         body = re.sub(r"^loc_([0-9A-Fa-f]{8}):", add, body, flags=re.M)
         text = text[:start] + PROLOGUE.format(name=name) + body + text[end:]

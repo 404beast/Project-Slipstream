@@ -17,7 +17,7 @@ only a clear/present prototype and understate the implementation.
 
 The existing build is deliberately Linux-only: CMake rejects WIN32, the C
 implementation is excluded under `_WIN32`, and it uses `dlopen`/`dlsym`, SDL2
-window creation and SDL Vulkan presentation. GT5P's `src/gt5p_present.cpp`
+window creation and SDL Vulkan presentation. GT5P's `src/gt6_present.cpp`
 selects D3D12 or the experimental D3D12 live engine directly. Its settings UI
 calls the D3D12 vsync setter, and profiler/export snapshots and shader counters
 also reference D3D12. These are integration points, not merely linker changes.
@@ -48,7 +48,7 @@ Phase 87 missing-map bug does not recur.
 | 4. Practical frame submission | Batch commands, per-frame upload/descriptor storage, explicit synchronization and safe resource retirement; remove unconditional normal-frame CPU readback; separate persistent shader/pipeline caches | Warm race runs without per-draw fence waits, validation errors or resource reuse corruption; cold-cache and window/device failure paths exercised |
 | 5. User-facing experiment | F1 renderer selector marked Experimental with restart requirement; renderer-neutral vsync/shader busy/profiler/debug exports; diagnostic backend override | D3D12 remains default; Vulkan failures are clear; reports identify the active backend, GPU, shader compiler and cache state |
 
-Proposed runtime override: `GT5P_RENDERER=d3d12|vulkan`, with D3D12 the default.
+Proposed runtime override: `GT6_RENDERER=d3d12|vulkan`, with D3D12 the default.
 This name is a proposal, not a working setting. Keep backend choice fixed for
 the process lifetime. Do not attempt to hot-switch renderer ownership of an
 active game. Until the scene gates pass, describe Vulkan as a developer

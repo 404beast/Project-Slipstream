@@ -20,10 +20,10 @@ for case, value, override, disabled, file_value, effective in (
     settings = folder / 'settings.toml'
     settings.write_text('[video]\n' + ('shader_compiler = ' + value + '\n' if value else ''))
     env = os.environ.copy()
-    for key in ('RSX_SHADER_COMPILER', 'GT5P_NO_SETTINGS'): env.pop(key, None)
-    env.update(GT5P_SETTINGS=str(settings), TEST_COMPILER_FILE=str(int(file_value)), TEST_COMPILER_EFFECTIVE=str(int(effective)))
+    for key in ('RSX_SHADER_COMPILER', 'GT6_NO_SETTINGS'): env.pop(key, None)
+    env.update(GT6_SETTINGS=str(settings), TEST_COMPILER_FILE=str(int(file_value)), TEST_COMPILER_EFFECTIVE=str(int(effective)))
     if override is not None: env['RSX_SHADER_COMPILER'] = override
-    if disabled: env['GT5P_NO_SETTINGS'] = '1'
+    if disabled: env['GT6_NO_SETTINGS'] = '1'
     subprocess.run([str(exe), 'compiler-settings'], cwd=folder, env=env, timeout=10, check=True)
     if not disabled:
         assert 'shader_compiler = "' + ('fxc' if file_value else 'dxc') + '"' in settings.read_text()
@@ -38,10 +38,10 @@ for name, text, expected, override in (
     folder = root / ('controls_' + name); folder.mkdir()
     settings = folder / 'settings.toml'; settings.write_text('[input]\n' + text)
     env = os.environ.copy()
-    for key in ('PAD_TRIGGER_DEADZONE','PAD_TRIGGER_CURVE','PAD_ADAPTIVE_TRIGGERS','PAD_TRIGGER_RUMBLE','PAD_SDL_RUMBLE','GT5P_NO_SETTINGS'):
+    for key in ('PAD_TRIGGER_DEADZONE','PAD_TRIGGER_CURVE','PAD_ADAPTIVE_TRIGGERS','PAD_TRIGGER_RUMBLE','PAD_SDL_RUMBLE','GT6_NO_SETTINGS'):
         env.pop(key,None)
     if override is not None: env['PAD_TRIGGER_DEADZONE'] = override
-    env.update(GT5P_SETTINGS=str(settings),TEST_CONTROLS_FILE=str(expected),TEST_CONTROLS_EFFECTIVE=override or str(expected))
+    env.update(GT6_SETTINGS=str(settings),TEST_CONTROLS_FILE=str(expected),TEST_CONTROLS_EFFECTIVE=override or str(expected))
     subprocess.run([str(exe),'controls-settings'],cwd=folder,env=env,timeout=10,check=True)
     saved = settings.read_text()
     assert 'trigger_deadzone = ' + str(expected) in saved and 'preload_indicator = true' in saved
@@ -60,10 +60,10 @@ for case, value, override, disabled, file_value, effective in (
     settings = folder / 'settings.toml'
     settings.write_text('[video]\n' + ('shader_warmup = ' + value + '\n' if value else ''))
     env = os.environ.copy()
-    for key in ('RSX_SHADER_WARMUP', 'GT5P_NO_SETTINGS'): env.pop(key, None)
-    env.update(GT5P_SETTINGS=str(settings), TEST_WARMUP_FILE=str(int(file_value)), TEST_WARMUP_EFFECTIVE=str(int(effective)))
+    for key in ('RSX_SHADER_WARMUP', 'GT6_NO_SETTINGS'): env.pop(key, None)
+    env.update(GT6_SETTINGS=str(settings), TEST_WARMUP_FILE=str(int(file_value)), TEST_WARMUP_EFFECTIVE=str(int(effective)))
     if override is not None: env['RSX_SHADER_WARMUP'] = override
-    if disabled: env['GT5P_NO_SETTINGS'] = '1'
+    if disabled: env['GT6_NO_SETTINGS'] = '1'
     subprocess.run([str(exe), 'warmup-settings'], cwd=folder, env=env, timeout=10, check=True)
     if not disabled:
         assert ('shader_warmup = ' + str(not file_value).lower()) in settings.read_text()
@@ -81,13 +81,13 @@ for case, text, override, disabled, file_value, effective in (
     settings = folder / 'settings.toml'
     settings.write_text('[video]\n' + (f'pipeline_async = {text}\nrace_preload = {text}\n' if text else ''))
     env = os.environ.copy()
-    for key in ('RSX_PSO_ASYNC', 'RSX_RACE_PREWARM', 'GT5P_NO_SETTINGS'):
+    for key in ('RSX_PSO_ASYNC', 'RSX_RACE_PREWARM', 'GT6_NO_SETTINGS'):
         env.pop(key, None)
-    env.update(GT5P_SETTINGS=str(settings), TEST_PIPELINE_FILE=str(int(file_value)), TEST_PIPELINE_EFFECTIVE=str(int(effective)))
+    env.update(GT6_SETTINGS=str(settings), TEST_PIPELINE_FILE=str(int(file_value)), TEST_PIPELINE_EFFECTIVE=str(int(effective)))
     if override is not None:
         env['RSX_PSO_ASYNC'] = env['RSX_RACE_PREWARM'] = override
     if disabled:
-        env['GT5P_NO_SETTINGS'] = '1'
+        env['GT6_NO_SETTINGS'] = '1'
     subprocess.run([str(exe), 'pipeline-settings'], cwd=folder, env=env, timeout=10, check=True)
     if not disabled:
         saved = settings.read_text()
@@ -102,17 +102,17 @@ for case in ("missing", "off", "force_on", "kill", "no_settings", "enabled", "hi
     settings.write_text('[debug]\n' + ('' if case == 'missing' else
         'export_enabled = ' + ('false' if case in ('off', 'force_on') else 'true') + '\n'))
     env = os.environ.copy()
-    for key in ('GT5P_DEBUG_EXPORT', 'GT5P_NO_SETTINGS', 'GT5P_HITCH_CAPTURE'):
+    for key in ('GT6_DEBUG_EXPORT', 'GT6_NO_SETTINGS', 'GT6_HITCH_CAPTURE'):
         env.pop(key, None)
-    env['GT5P_SETTINGS'] = str(settings)
-    diagnostics = {'SPURS_PM_ARG64': '0', 'PS3_SC_CONTEXT': '1', 'GT5P_AUDIO_NATIVE': '0', 'RSX_FP_SOURCE_RANGE': '0', 'RSX_DEPTH_CLEAR_REUSE': '0', 'RSX_TEX3D': '0', 'RSX_PSO_HITCH_MS': '75', 'RSX_PSO_ASYNC': '1', 'RSX_SHADER_WARMUP_BACKGROUND': '1', 'RSX_RACE_PREWARM': '1', 'RSX_RACE_PREWARM_WAIT_MS': '2500',
-                   'GT5P_STALL_MS': '350', 'GT5P_STALL_STACKS': '1', 'RSX_TEX_UPLOAD_KEEP': '240', 'RSX_SCISSORED_CLEAR': '0',
+    env['GT6_SETTINGS'] = str(settings)
+    diagnostics = {'SPURS_PM_ARG64': '0', 'PS3_SC_CONTEXT': '1', 'GT6_AUDIO_NATIVE': '0', 'RSX_FP_SOURCE_RANGE': '0', 'RSX_DEPTH_CLEAR_REUSE': '0', 'RSX_TEX3D': '0', 'RSX_PSO_HITCH_MS': '75', 'RSX_PSO_ASYNC': '1', 'RSX_SHADER_WARMUP_BACKGROUND': '1', 'RSX_RACE_PREWARM': '1', 'RSX_RACE_PREWARM_WAIT_MS': '2500',
+                   'GT6_STALL_MS': '350', 'GT6_STALL_STACKS': '1', 'RSX_TEX_UPLOAD_KEEP': '240', 'RSX_SCISSORED_CLEAR': '0',
                    'RSX_PSO_RESIDENT_MAX': '2048', 'RSX_PSO_RECIPE_KEEP_DAYS': '21', 'AUDIO_HOTPLUG_POLL': '1', 'AUDIO_PEAK': '1', 'AUDIO_NONFINITE_SCRUB': '0', 'PS3_NO_AUDIO': '0'}
     env.update(diagnostics)
-    if case == 'force_on': env['GT5P_DEBUG_EXPORT'] = '1'
-    if case == 'kill': env['GT5P_DEBUG_EXPORT'] = '0'
-    if case == 'no_settings': env['GT5P_NO_SETTINGS'] = '1'
-    if case == 'hitch_off': env['GT5P_HITCH_CAPTURE'] = '0'
+    if case == 'force_on': env['GT6_DEBUG_EXPORT'] = '1'
+    if case == 'kill': env['GT6_DEBUG_EXPORT'] = '0'
+    if case == 'no_settings': env['GT6_NO_SETTINGS'] = '1'
+    if case == 'hitch_off': env['GT6_HITCH_CAPTURE'] = '0'
     if case == 'failure':
         (folder / 'logs').mkdir()
         (folder / 'logs/debug').write_text('block reports directory')

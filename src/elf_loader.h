@@ -1,5 +1,5 @@
 /**
- * Gran Turismo 5 Prologue Recompiled — ELF loader
+ * Gran Turismo 6 Recompiled — ELF loader
  *
  * Loads the decrypted ELF segments into the ps3recomp virtual memory
  * at their correct PS3 virtual addresses.

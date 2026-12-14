@@ -1,7 +1,7 @@
 Manual setup notes for the earlier 0.1.0 release.
-New builds use tourline5.exe; see launcher/START-HERE.txt and docs/setup.md.
+New builds use slipstream.exe; see launcher/START-HERE.txt and docs/setup.md.
 
-Project Tourline 5 - Gran Turismo 5 for Windows (static recompilation)
+Project Slipstream - Gran Turismo 5 for Windows (static recompilation)
 =====================================================================
 
 This package contains the port's program and the libraries it uses. It
@@ -15,10 +15,10 @@ to decrypt one file and, once, to install the game's update).
 
 Setup
 -----
-Extract this ZIP to a folder of its own, for example C:\Games\PT5. Then put
-your game files beside gt5.exe, exactly like this:
+Extract this ZIP to a folder of its own, for example C:\Games\Slipstream. Then put
+your game files beside gt6.exe, exactly like this:
 
-  gt5.exe
+  gt6.exe
   input\EMAIN.ELF          the decrypted 01.04 EBOOT.BIN (see 2)
   input\target             a text file whose only line is: BCUS98114-v104
   input\pkg\PARAM.SFO      from your disc's PS3_GAME folder
@@ -36,11 +36,11 @@ your game files beside gt5.exe, exactly like this:
 3. Copy RPCS3's dev_hdd0\game\BCUS98114 folder to
    gamedata\dev_hdd0\game\BCUS98114. With only the update's files there, the
    first boot runs the game's own install from GT.VOL (a few minutes).
-4. Run gt5.exe. F1 opens the settings, F3 the profiler.
+4. Run gt6.exe. F1 opens the settings, F3 the profiler.
 
 The first launches compile shaders for your GPU, so expect stutter the first
 time you see a menu or track; compiled shaders are kept in the shadercache
-folder. Settings are saved in gt5p_settings.toml beside gt5.exe.
+folder. Settings are saved in gt6_settings.toml beside gt6.exe.
 
 Controls: any XInput or SDL controller (DualSense, DualShock 4 and others),
 or the keyboard: arrows, Z Cross, X Circle, A Square, S Triangle, Q/W L1/R1,
@@ -51,7 +51,7 @@ colours or missing surfaces, choose F1 > Shaders > Shader compiler > FXC and
 restart, and please report it.
 
 This is pre-alpha software. Known problems, source code and reports:
-https://github.com/mathewdouglas/Project-Tourline-5
+https://github.com/404beast/Project-Slipstream
 
 Third-party licences are in the licenses folder; the port's own licence is
 LICENSE.txt (MIT). The licence does not cover the game.

@@ -5,12 +5,12 @@ GT5's script engine reports an error through one routine (`script_error_func`
 in config/targets.json: 2.11 0x009C3048, 01.04 0x00B3FE1C). In its throwing
 mode that routine throws a guest C++ exception, which the port cannot deliver
 to a handler: the game then terminates with exit code 1 and the log never
-said which error it was (#55/#56/#57). This puts a call to gt5p_script_error
-(src/gt5p_script_error.cpp) at the routine's entry, which prints
+said which error it was (#55/#56/#57). This puts a call to gt6_script_error
+(src/gt6_script_error.cpp) at the routine's entry, which prints
 
     [script-error] FatalError m_adhoc.cpp:864: nil object cannot be used as ...
 
-GT5P_SCRIPT_ERROR_LOG=0 at run time prints nothing.
+GT6_SCRIPT_ERROR_LOG=0 at run time prints nothing.
 
 Required post-lift step; run after every re-lift, with spin_patch.py.
 generated/ is not in the repo.
@@ -26,15 +26,15 @@ import target
 from spin_patch import find_function
 
 MARK = "/* script_error_patch */"
-DECL = ('extern "C" void gt5p_script_error(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t); '
-        'extern "C" void gt5p_script_error_text(uint64_t); ' + MARK + "\n")
-OLD_DECL = ('extern "C" void gt5p_script_error(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t); '
+DECL = ('extern "C" void gt6_script_error(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t); '
+        'extern "C" void gt6_script_error_text(uint64_t); ' + MARK + "\n")
+OLD_DECL = ('extern "C" void gt6_script_error(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t); '
             + MARK + "\n")
-CALL = ("        gt5p_script_error(ctx->gpr[3], ctx->gpr[4], ctx->gpr[5], ctx->gpr[6], ctx->gpr[7]); "
+CALL = ("        gt6_script_error(ctx->gpr[3], ctx->gpr[4], ctx->gpr[5], ctx->gpr[6], ctx->gpr[7]); "
         + MARK + "\n")
 # After the call that composes the full text (`script_error_compose_ret`, its
 # return address in the routine): r26 holds the std::string it wrote.
-TEXT = " gt5p_script_error_text(ctx->gpr[26]); " + MARK
+TEXT = " gt6_script_error_text(ctx->gpr[26]); " + MARK
 
 
 def patch_body(body):

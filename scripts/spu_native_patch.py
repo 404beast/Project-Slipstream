@@ -4,10 +4,10 @@
 Each entry of "spu_native_hooks" in config/targets.json is
 [image directory, block address, host function]: the lifted block
 generated/spu_lifted/<image>/spu_recomp.c:..._spu_func_<block> gets a call to
-that function (src/gt5p_spu_native.c) as its first statement. The function
+that function (src/gt6_spu_native.c) as its first statement. The function
 may advance the guest state past work it does natively; it must leave the
 lifted block to finish so every register ends as the lifted code leaves it.
-GT5P_SPU_NATIVE at run time: 0 off, 1 on (default), 2 check (compute natively,
+GT6_SPU_NATIVE at run time: 0 off, 1 on (default), 2 check (compute natively,
 compare against what the lifted code then does, change nothing).
 
 A fourth element makes a jump hook: [image, block, int fn(ctx, fused), target]. When the
@@ -20,7 +20,7 @@ the repo.
 
 "spu_audio_round_zero_calls" scopes measured coefficient-constructor calls
 with the SPU's truncating mode, restoring the caller's MXCSR afterwards.
-The matching image must force-include gt5p_spu_audio_math.h (CMake).
+The matching image must force-include gt6_spu_audio_math.h (CMake).
 
     python scripts/spu_native_patch.py            # patch (idempotent)
     python scripts/spu_native_patch.py --check    # report, change nothing
@@ -44,14 +44,14 @@ def wrap_audio_round_calls(lines, image, calls):
     out, found = [], {block: 0 for block, _ in calls}
     for line in lines:
         block = next((b for b, _ in calls
-                      if f"gt5p_{image}_spu_func_{b:08X}(ctx);" in line
+                      if f"gt6_{image}_spu_func_{b:08X}(ctx);" in line
                       and "ctx->host_depth++;" in line and "spu_drain_call(ctx," in line), None)
         if block is not None:
-            out.append(f"        {{ unsigned _spu_audio_mxcsr = gt5p_spu_audio_round_enter(); {MARK}")
+            out.append(f"        {{ unsigned _spu_audio_mxcsr = gt6_spu_audio_round_enter(); {MARK}")
             found[block] += 1
         out.append(line)
         if block is not None:
-            out.append(f"        gt5p_spu_audio_round_leave(_spu_audio_mxcsr); }} {MARK}")
+            out.append(f"        gt6_spu_audio_round_leave(_spu_audio_mxcsr); }} {MARK}")
     missing = [f"round scope {b:#x}: {found[b]} calls, expected {n}"
                for b, n in calls if found[b] != n]
     return out, missing
@@ -98,8 +98,8 @@ def main():
             # Whether this copy's fma/fms/fnms are fused (the FMA copies) or computed through
             # doubles (spu_helpers.h SPU__FMAF): a jump hook's native code does the same.
             decls[:0] = [f"#if defined(__FMA__) || defined(SPU_FMA_LIBM) {MARK}",
-                         f"#define GT5P_HOOK_FUSED 1 {MARK}", f"#else {MARK}",
-                         f"#define GT5P_HOOK_FUSED 0 {MARK}", f"#endif {MARK}"]
+                         f"#define GT6_HOOK_FUSED 1 {MARK}", f"#else {MARK}",
+                         f"#define GT6_HOOK_FUSED 0 {MARK}", f"#endif {MARK}"]
         last_inc = max((i for i, l in enumerate(clean[:40]) if l.startswith("#include")), default=-1)
         for i, line in enumerate(clean):
             out.append(line)
@@ -107,16 +107,16 @@ def main():
                 out.extend(decls)
                 decls = []
             for block, fn in want:
-                head = f"void gt5p_{image}_spu_func_{block:08X}(spu_context* ctx) {{"
+                head = f"void gt6_{image}_spu_func_{block:08X}(spu_context* ctx) {{"
                 if line == head:
                     to = jumps.get((image, block))
                     if to is None:
                         out.append(f"        {fn}(ctx); {MARK}")
                     elif to == "RET":
-                        out.append(f"        if ({fn}(ctx, GT5P_HOOK_FUSED)) {{ SPU_RET(ctx); }} {MARK}")
+                        out.append(f"        if ({fn}(ctx, GT6_HOOK_FUSED)) {{ SPU_RET(ctx); }} {MARK}")
                     else:
-                        tgt = f"gt5p_{image}_spu_func_{to:08X}"
-                        out.append(f"        if ({fn}(ctx, GT5P_HOOK_FUSED)) {{ ctx->pc = 0x{to:X}u; "
+                        tgt = f"gt6_{image}_spu_func_{to:08X}"
+                        out.append(f"        if ({fn}(ctx, GT6_HOOK_FUSED)) {{ ctx->pc = 0x{to:X}u; "
                                    f"__attribute__((musttail)) return {tgt}(ctx); }} {MARK}")
                     done.add(block)
         missing = [hex(b) for b, _ in want if b not in done]

@@ -15,15 +15,15 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 Get-ChildItem $dir -Filter *.png -ErrorAction SilentlyContinue | Remove-Item
 $sc = "$dir\shadercache_empty"
 if (Test-Path $sc) { Remove-Item -Recurse -Force $sc }
-$env:RSX_SHADER_CACHE = $sc; $env:GT5P_NO_SETTINGS = "1"; $env:PS3_VERBOSE = "0"; $env:FS_HIDE = "grim/file/contents"
-Remove-Item Env:PS3_HEADLESS, Env:GT5P_SHADER_INDICATOR -ErrorAction SilentlyContinue
-$p = Start-Process -FilePath "$root\build\gt5p.exe" -WorkingDirectory $root -PassThru `
+$env:RSX_SHADER_CACHE = $sc; $env:GT6_NO_SETTINGS = "1"; $env:PS3_VERBOSE = "0"; $env:FS_HIDE = "grim/file/contents"
+Remove-Item Env:PS3_HEADLESS, Env:GT6_SHADER_INDICATOR -ErrorAction SilentlyContinue
+$p = Start-Process -FilePath "$root\build\gt6.exe" -WorkingDirectory $root -PassThru `
     -RedirectStandardOutput "$dir\out.txt" -RedirectStandardError "$dir\err.txt"
 $n = 0
 try {
     for ($t = 0; $t -lt $Secs * 4; $t++) {
         Start-Sleep -Milliseconds 250
-        $h = [BW]::FindWindow("gt5p_shaderbusy", [NullString]::Value)
+        $h = [BW]::FindWindow("gt6_shaderbusy", [NullString]::Value)
         if ($h -ne [IntPtr]::Zero -and [BW]::IsWindowVisible($h) -and $n -lt 6) {
             $bmp = New-Object System.Drawing.Bitmap 236, 38
             $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
@@ -34,6 +34,6 @@ try {
     }
 } finally {
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-    Remove-Item Env:RSX_SHADER_CACHE, Env:GT5P_NO_SETTINGS, Env:FS_HIDE -ErrorAction SilentlyContinue
+    Remove-Item Env:RSX_SHADER_CACHE, Env:GT6_NO_SETTINGS, Env:FS_HIDE -ErrorAction SilentlyContinue
 }
 Select-String -Path "$dir\err.txt" -Pattern "shader-badge" | ForEach-Object { $_.Line }

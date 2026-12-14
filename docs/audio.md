@@ -34,13 +34,13 @@ then Inf/NaN after about 43 s on the menu. Two causes, both needed:
    which the SPU treats as a finite extended value, not IEEE Inf. The SPU
    also flushes zero/denormal operands, so `0 * extended` is 0 there; the
    host computed NaN and stored it in the DSP tables. The force-included
-   `src/gt5p_spu_audio_math.h` makes `fi`, `fm`, `fma`, `fms` and `fnms`
+   `src/gt6_spu_audio_math.h` makes `fi`, `fm`, `fma`, `fms` and `fnms`
    return the SPU's result for exactly that operand pair and interpolates
    `fi` on extended estimates. Ordinary operands keep the runtime's
    arithmetic, FMA dispatch included. It is not a full extended-range
    implementation. Applied to `audio_extended_zero_images` in
    `config/targets.json` (the four native audio images plus `j9804ABA8`);
-   render images are excluded. CMake `-DGT5P_AUDIO_EXTENDED_ZERO=OFF` is the
+   render images are excluded. CMake `-DGT6_AUDIO_EXTENDED_ZERO=OFF` is the
    build-time rollback.
 2. **Rounding of the filter coefficients.** SPU single precision truncates;
    the host rounds to nearest. The coefficient constructor at `0x4E8` in
@@ -51,7 +51,7 @@ then Inf/NaN after about 43 s on the menu. Two causes, both needed:
    sites; `scripts/spu_native_patch.py` (already a required post-SPU-lift
    step) wraps each in a round-toward-zero MXCSR scope and restores the
    caller's mode afterwards. Sample processing keeps its existing mode.
-   `GT5P_AUDIO_ROUND_ZERO=0` turns the scope off at run time.
+   `GT6_AUDIO_ROUND_ZERO=0` turns the scope off at run time.
 
 Fixing only one image, or only cause 1, left the failure in place: earlier
 partial attempts still produced the DC offset and NaNs.
@@ -99,7 +99,7 @@ in the EQ state poisoned its output once the race used that path.
 v104's fix covered only `0 x extended`. Running the whole image in
 round-toward-zero, or on the SPU interpreter, did not help.
 
-The fix is in `src/gt5p_spu_audio_math.h`, for the same
+The fix is in `src/gt6_spu_audio_math.h`, for the same
 `audio_extended_zero_images`:
 
 - `fa`, `fs`, `fm`, `fma`, `fms`, `fnms`, `fceq` and `fcgt` recompute, in
@@ -109,13 +109,13 @@ The fix is in `src/gt5p_spu_audio_math.h`, for the same
 - every other lane keeps the runtime's result, so ordinary arithmetic is
   unchanged;
 - an SSE test skips the slow path when no lane needs it;
-- `GT5P_AUDIO_EXTENDED_RANGE=0` turns it off. It is not exact for fused ops
+- `GT6_AUDIO_EXTENDED_RANGE=0` turns it off. It is not exact for fused ops
   at the rounding edge.
 
 Live, 2.11 High Speed Ring at 720p, scrubbing off (`AUDIO_NONFINITE_SCRUB=0`):
 
 - three default runs had 0 invalid-PCM reports, with peaks up to 0.36-0.38;
-- the same build with `GT5P_AUDIO_EXTENDED_RANGE=0` brought the NaNs back
+- the same build with `GT6_AUDIO_EXTENDED_RANGE=0` brought the NaNs back
   (peak 1.0);
 - extended values still pass between the EQ stages, as on the SPU, but the
   port output stays finite.
@@ -168,7 +168,7 @@ The "v104 race listen" owed above was not done before 0.1.6 shipped, and
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 0.1.5 | 2,250 | 0.38 ms | 84% | 6 | 0% |
 | 0.1.7 | 1,450 | 0.67 ms | 98% | ~360 | ~30% |
-| 0.1.7, `GT5P_AUDIO_EXTENDED_RANGE=0` | | | | 274 | 19% |
+| 0.1.7, `GT6_AUDIO_EXTENDED_RANGE=0` | | | | 274 | 19% |
 | 0.1.8 build, no range check | 2,251 | 0.36 ms | 80% | 11 | 0% |
 
 The lifted audio code was identical between the two releases. The check's
@@ -178,7 +178,7 @@ Undoing 0.1.6's other changes (`SPURS_LANE_RETRY=1`, `SPURS_LANE_JOIN=0`,
 `PS3_TLS_FROM_CRT=0`) changed nothing. Menus were unaffected.
 
 The check is now built only for targets with `"audio_extended_range": true`
-in `config/targets.json` (2.11), as `GT5P_AUDIO_EXTENDED_RANGE_BUILD=1`.
+in `config/targets.json` (2.11), as `GT6_AUDIO_EXTENDED_RANGE_BUILD=1`.
 Without it the header is 0.1.5's arithmetic (only `0 x extended = 0`).
 `audio_extended.py` runs every mode with and without the range build. 2.11
 keeps the cost; its race audio has not been measured for this.
@@ -209,9 +209,9 @@ storage and must not be committed.
   classification, byte-preservation of finite samples, valid movie audio
   mixed with a broken port, rollback, startup HRESULT/error-rate checks.
   No real device or game is opened.
-- `scripts/test/audio_live.ps1 -Exe <private gt5.exe> -Route menu|movie|race
+- `scripts/test/audio_live.ps1 -Exe <private gt6.exe> -Route menu|movie|race
   -Tag <unique name> -Native 0|1 -Scrub 0|1`: waits for the machine to be free
-  and delegates to the process-owned gt5boot runner. Uses PS3_VERBOSE=0,
+  and delegates to the process-owned gt6boot runner. Uses PS3_VERBOSE=0,
   AUDIO_RATE/AUDIO_PEAK and a scratch-only raw recording. It never moves or
   deletes shader caches. Coordinate with other test owners before starting
   a batch; a quiet-process check cannot reserve the next owner's turn.
@@ -230,7 +230,7 @@ The range check above ran in all five `audio_extended_zero_images`; only the
 EQ, `j0B07CA3D` (image 2, `socepdideq`), makes extended values. High Speed
 Ring race, 2.11, `AUDIO_RATE=1 SPURS_JC_STATS=1 AUDIO_NONFINITE_SCRUB=0`, two
 runs each (0.1.11's 2.11 objects relinked; the other four images and their
-FMA copies recompiled with `GT5P_AUDIO_EXTENDED_RANGE_BUILD=0`):
+FMA copies recompiled with `GT6_AUDIO_EXTENDED_RANGE_BUILD=0`):
 
 | Range check in | Underruns | Silent blocks | Per job | Chain busy | NaN samples |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -241,5 +241,5 @@ With scrubbing off, no invalid sample reached the port, and peaks were
 0.30-0.37 as in the NaN fix's runs: the EQ's output to the bus stays in
 range. `config/targets.json` `audio_extended_range_images` names the images
 that get the check (2.11: `["j0B07CA3D"]`); without the key every math image
-gets it, as before. CMake `-DGT5P_AUDIO_RANGE_ALL=ON` restores 0.1.11's
-build; `GT5P_AUDIO_EXTENDED_RANGE=0` still turns the check off at run time.
+gets it, as before. CMake `-DGT6_AUDIO_RANGE_ALL=ON` restores 0.1.11's
+build; `GT6_AUDIO_EXTENDED_RANGE=0` still turns the check off at run time.

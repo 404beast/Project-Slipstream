@@ -4,7 +4,7 @@
 
 Downloads the pinned official release from github.com/microsoft/DirectXShaderCompiler, checks its SHA-256, and
 extracts only bin/x64/dxcompiler.dll, bin/x64/dxil.dll and the three license files into third_party/dxc/
-(gitignored). The build copies the DLLs beside gt5.exe, and the licenses under licenses/dxc.
+(gitignored). The build copies the DLLs beside gt6.exe, and the licenses under licenses/dxc.
 Without the pair the engine falls back to FXC.
 """
 import argparse

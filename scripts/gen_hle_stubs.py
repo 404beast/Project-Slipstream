@@ -19,7 +19,7 @@ import struct
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(os.environ.get("PS3RECOMP_DIR", Path(__file__).resolve().parents[2] / "ps3recomp-tourline5")) / "tools"))
+sys.path.insert(0, str(Path(os.environ.get("PS3RECOMP_DIR", Path(__file__).resolve().parents[2] / "ps3recomp-slipstream")) / "tools"))
 from elf_parser import ELFFile, PRXImportEntry, vaddr_to_offset  # noqa: E402
 
 try:

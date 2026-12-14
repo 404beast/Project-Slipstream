@@ -1,13 +1,13 @@
-"""Profile-guided (PGO) builds of gt5.exe with clang-cl's IR instrumentation.
+"""Profile-guided (PGO) builds of gt6.exe with clang-cl's IR instrumentation.
 
 They live beside the normal build/, in build_pgo_gen/ and build_pgo_use/,
-configured like build/ (target, runtime, GT5P_* options) plus a compiler
+configured like build/ (target, runtime, GT6_* options) plus a compiler
 launcher (scripts/pgo/pgocc.py) that adds the profile flags. Ordinary build/
 also uses a local profile by default; ab explicitly disables it for its baseline.
 A profile comes from running the game, so it is derived data like the
 lift: it stays in scratch/pgo/ and is never committed.
 
-    pgo.py gen [--jobs 2]        instrumented build: build_pgo_gen/gt5.exe
+    pgo.py gen [--jobs 2]        instrumented build: build_pgo_gen/gt6.exe
     pgo.py play [--runs 1] [--routes hsr,rome,eiger,carlist] [NAME=VALUE ...]
                                  selected routes (High Speed Ring by default:
                                  boot, menus, car list, loading and racing)
@@ -15,11 +15,11 @@ lift: it stays in scratch/pgo/ and is never committed.
                                  build; counts go to scratch/pgo/profraw/ while
                                  it runs (continuous mode), so the scripted kill
                                  loses nothing
-    pgo.py merge                 scratch/pgo/profraw/*.profraw -> scratch/pgo/gt5.profdata
-    pgo.py use [--jobs 4]        optimised build: build_pgo_use/gt5.exe
+    pgo.py merge                 scratch/pgo/profraw/*.profraw -> scratch/pgo/gt6.profdata
+    pgo.py use [--jobs 4]        optimised build: build_pgo_use/gt6.exe
     pgo.py ab [--rounds 4] [--route hsr|rome|eiger|carlist]
-                               frame/CPU tests alternating build/gt5.exe and
-                                 build_pgo_use/gt5.exe (after bringing build/
+                               frame/CPU tests alternating build/gt6.exe and
+                                 build_pgo_use/gt6.exe (after bringing build/
                                  up to date), with a paired summary
     pgo.py clean-gen             delete build_pgo_gen/ (about 3 GB) once the
                                  profile is merged
@@ -45,7 +45,7 @@ PGO = ROOT / 'scratch' / 'pgo'
 NORMAL = ROOT / 'build'
 VCVARS = r'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat'
 LLVM = Path(r'C:\Program Files\LLVM\bin')
-CACHE_KEYS = re.compile(r'^(GT5P_[A-Z0-9_]+|PS3RECOMP_DIR|PS3RECOMP_RSX_VULKAN|PT5_[A-Z0-9_]+|'
+CACHE_KEYS = re.compile(r'^(GT6_[A-Z0-9_]+|PS3RECOMP_DIR|PS3RECOMP_RSX_VULKAN|SLIPSTREAM_[A-Z0-9_]+|'
                         r'CMAKE_BUILD_TYPE|CMAKE_(C|CXX)_COMPILER):(BOOL|STRING|PATH|FILEPATH|UNINITIALIZED)=(.*)$')
 
 
@@ -56,7 +56,7 @@ def say(msg):
 def normal_settings():
     cache = NORMAL / 'CMakeCache.txt'
     if not cache.is_file():
-        sys.exit(f'[pgo] no {cache}: build the normal way first (scripts\\build.cmd -DGT5P_TARGET=...)')
+        sys.exit(f'[pgo] no {cache}: build the normal way first (scripts\\build.cmd -DGT6_TARGET=...)')
     out = []
     for line in cache.read_text(errors='replace').splitlines():
         m = CACHE_KEYS.match(line)
@@ -94,7 +94,7 @@ def build(mode, arg, jobs):
         lines.append(f'set "_LINK_=/LIBPATH:"{lib}" /NODEFAULTLIB:libcmt.lib"')
     else:
         lines.append('set _LINK_=')
-    lines.append(f'cmake --build "{d}" --target gt5p --parallel {jobs} || exit /b 1')
+    lines.append(f'cmake --build "{d}" --target gt6 --parallel {jobs} || exit /b 1')
     say(f'building {d.name} ({jobs} jobs); log {d / "pgo_build.log"}')
     code = run_bat(d / 'pgo_build.bat', lines, d / 'pgo_build.log')
     if code:
@@ -103,7 +103,7 @@ def build(mode, arg, jobs):
             print('   ', l)
         sys.exit(f'[pgo] build in {d} failed')
     (d / 'pgo.arg').write_text(arg)
-    exe = d / 'gt5.exe'
+    exe = d / 'gt6.exe'
     if not exe.is_file():
         sys.exit(f'[pgo] no {exe}')
     say(f'built {exe}')
@@ -118,9 +118,9 @@ ROUTES = {
 }
 
 
-def gt5boot(tag, exe, extra=(), frame_test=True, settle=40, route='hsr', cpu=False):
+def gt6boot(tag, exe, extra=(), frame_test=True, settle=40, route='hsr', cpu=False):
     destination, navigation = ROUTES[route]
-    args = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'scripts/test/gt5boot.ps1'),
+    args = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'scripts/test/gt6boot.ps1'),
             '-Tag', tag, '-Route', destination, '-Settle', str(settle), '-Exe', str(exe)]
     if frame_test:
         args.append('-FrameTest')
@@ -161,19 +161,19 @@ def cmd_gen(a):
 
 
 def cmd_play(a):
-    exe = ROOT / 'build_pgo_gen/gt5.exe'
+    exe = ROOT / 'build_pgo_gen/gt6.exe'
     if not exe.is_file():
-        sys.exit('[pgo] no build_pgo_gen/gt5.exe: run gen first')
+        sys.exit('[pgo] no build_pgo_gen/gt6.exe: run gen first')
     raw = PGO / 'profraw'
     raw.mkdir(parents=True, exist_ok=True)
     # %p: a file per run; %c: continuous mode, counts written while it runs.
-    env = [f'LLVM_PROFILE_FILE={raw.as_posix()}/gt5-%p%c.profraw'] + a.vars
+    env = [f'LLVM_PROFILE_FILE={raw.as_posix()}/gt6-%p%c.profraw'] + a.vars
     routes = a.routes.split(',')
     if not routes or any(route not in ROUTES for route in routes):
         sys.exit('[pgo] --routes must be comma-separated hsr,rome,eiger,carlist')
     for i in range(a.runs):
         for route in routes:
-            out = gt5boot(f'pgo-play-{route}{i + 1}', exe, env, settle=a.settle, route=route)
+            out = gt6boot(f'pgo-play-{route}{i + 1}', exe, env, settle=a.settle, route=route)
             if 'FrameTest: frames ' not in out:
                 sys.exit(f'[pgo] {route} did not finish its training route; see scratch/pv/pgo-play-{route}{i + 1}.run.txt')
             say(f'run {i + 1} {route}: ' + ' | '.join(l for l in out.splitlines() if 'FrameTest' in l or 'RaceStart' in l))
@@ -185,7 +185,7 @@ def cmd_merge(a):
     files = sorted((PGO / 'profraw').glob('*.profraw'))
     if not files:
         sys.exit('[pgo] no profiles in scratch/pgo/profraw: run play first')
-    out = PGO / 'gt5.profdata'
+    out = PGO / 'gt6.profdata'
     subprocess.run([str(LLVM / 'llvm-profdata.exe'), 'merge', '-o', str(out)] + [str(f) for f in files], check=True)
     say(f'merged {len(files)} run(s) into {out} ({out.stat().st_size >> 20} MB); next: pgo.py use')
 
@@ -199,13 +199,13 @@ def profile_fit(log):
 
 
 def cmd_use(a):
-    prof = Path(a.profile) if a.profile else PGO / 'gt5.profdata'
+    prof = Path(a.profile) if a.profile else PGO / 'gt6.profdata'
     if not prof.is_file():
         sys.exit(f'[pgo] no profile at {prof}: run merge first')
     check_lift()
     # A copy named by content: a new profile is a new path, so ninja rebuilds.
     digest = hashlib.sha256(prof.read_bytes()).hexdigest()[:12]
-    use = PGO / 'use' / f'gt5-{digest}.profdata'
+    use = PGO / 'use' / f'gt6-{digest}.profdata'
     use.parent.mkdir(parents=True, exist_ok=True)
     if not use.is_file():
         shutil.copyfile(prof, use)
@@ -222,21 +222,21 @@ FRAMES = re.compile(r'frames (\d+) over [\d.]+ s: ([\d.]+) FPS; interval median 
 
 
 def cmd_ab(a):
-    pgo_exe = ROOT / 'build_pgo_use/gt5.exe'
+    pgo_exe = ROOT / 'build_pgo_use/gt6.exe'
     if not pgo_exe.is_file():
-        sys.exit('[pgo] no build_pgo_use/gt5.exe: run use first')
+        sys.exit('[pgo] no build_pgo_use/gt6.exe: run use first')
     say('bringing build/ up to date (same sources as the PGO build)')
     if run_bat(PGO / 'normal_build.bat', [f'set "CMAKE_BUILD_PARALLEL_LEVEL={a.jobs}"',
-               f'call "{ROOT / "scripts/build.cmd"}" -DGT5P_PGO_AUTO=OFF || exit /b 1'], PGO / 'normal_build.log'):
+               f'call "{ROOT / "scripts/build.cmd"}" -DGT6_PGO_AUTO=OFF || exit /b 1'], PGO / 'normal_build.log'):
         sys.exit(f'[pgo] normal build failed: {PGO / "normal_build.log"}')
-    sides = {'A': NORMAL / 'gt5.exe', 'B': pgo_exe}
+    sides = {'A': NORMAL / 'gt6.exe', 'B': pgo_exe}
     res = {'A': [], 'B': []}
     for r in range(a.rounds):
         order = 'AB' if r % 2 == 0 else 'BA'   # alternate, so drift falls on both sides
         for s in order:
             tag = f'pgoab-{a.route}-{s}{r + 1}'
             launch_ms = time.time_ns() // 1_000_000
-            out = gt5boot(tag, sides[s], settle=a.settle, route=a.route, cpu=True)
+            out = gt6boot(tag, sides[s], settle=a.settle, route=a.route, cpu=True)
             # A failed route must not reuse a previous run's files with this tag.
             m = FRAMES.search(out)
             if not m:

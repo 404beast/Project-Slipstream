@@ -23,17 +23,17 @@
 #include <thread>
 #include <mutex>
 #include <exception>
-#include "pt5_launcher_config.h"
+#include "slipstream_launcher_config.h"
 #include "storage_link.h"
-#include "../src/pt5_restart.h"
+#include "../src/slipstream_restart.h"
 #include "crash_report.h"
-#ifndef PT5_UPDATE_PACKAGES_HEADER
-#define PT5_UPDATE_PACKAGES_HEADER "update_packages.h"
+#ifndef SLIPSTREAM_UPDATE_PACKAGES_HEADER
+#define SLIPSTREAM_UPDATE_PACKAGES_HEADER "update_packages.h"
 #endif
-#include PT5_UPDATE_PACKAGES_HEADER
-#ifndef PT5_ELF_211_SHA256
-#define PT5_ELF_211_SHA256 L""
-#define PT5_ELF_211_BYTES 0ull
+#include SLIPSTREAM_UPDATE_PACKAGES_HEADER
+#ifndef SLIPSTREAM_ELF_211_SHA256
+#define SLIPSTREAM_ELF_211_SHA256 L""
+#define SLIPSTREAM_ELF_211_BYTES 0ull
 #endif
 
 namespace fs = std::filesystem;
@@ -51,8 +51,8 @@ static bool silent_errors = false;
 static bool easy_setup = false;
 struct Target { const wchar_t *id, *version, *sha256, *engine; uint64_t bytes; };
 static const Target targets[] = {
-    {L"BCUS98114-v104", L"01.04", PT5_ELF_SHA256, L"gt5.exe", PT5_ELF_BYTES},
-    {L"BCUS98114-v211", L"02.11", PT5_ELF_211_SHA256, L"gt5_211.exe", PT5_ELF_211_BYTES}
+    {L"BCUS98114-v104", L"01.04", SLIPSTREAM_ELF_SHA256, L"gt6.exe", SLIPSTREAM_ELF_BYTES},
+    {L"BCUS98114-v211", L"02.11", SLIPSTREAM_ELF_211_SHA256, L"gt6_211.exe", SLIPSTREAM_ELF_211_BYTES}
 };
 static const Target* target = &targets[0];
 static fs::path package_folder;
@@ -91,7 +91,7 @@ static void setenv(const wchar_t* key, const std::wstring& value) {
 }
 // Stable path for RecompLauncher's settings and folder buttons. Never blocks play.
 static void link_storage(const fs::path& home) {
-    if (env(L"PT5_STORAGE_LINK") == L"0") return;
+    if (env(L"SLIPSTREAM_STORAGE_LINK") == L"0") return;
     const auto problem = storage_link::sync(home, data == home ? fs::path{} : data);
     if (problem.empty()) return;
     fwprintf(stderr, L"%ls\n", problem.c_str());
@@ -125,13 +125,13 @@ static std::wstring hash_file(const fs::path& file, bool sha1, uint64_t omit);
 // One start checks the same engines and executables several times (selected
 // and other version, before and after setup): about 1.4 GB of SHA-256. A file
 // is hashed once per launcher run while its size and write time are unchanged.
-// PT5_HASH_MEMO=0: every check reads the file again.
+// SLIPSTREAM_HASH_MEMO=0: every check reads the file again.
 static std::wstring hash(const fs::path& file, bool sha1 = false, uint64_t omit = 0) {
     static std::vector<std::pair<std::wstring, std::wstring>> memo;
     std::error_code ec;
     const auto size = fs::file_size(file, ec);
     const auto time = ec ? 0 : fs::last_write_time(file, ec).time_since_epoch().count();
-    const bool use = !sha1 && !omit && !ec && env(L"PT5_HASH_MEMO") != L"0";
+    const bool use = !sha1 && !omit && !ec && env(L"SLIPSTREAM_HASH_MEMO") != L"0";
     const std::wstring key = fs::absolute(file).lexically_normal().wstring() + L"|" + std::to_wstring(size) + L"|" + std::to_wstring(time);
     if (use) for (const auto& [k, v] : memo) if (k == key) return v;
     const auto h = hash_file(file, sha1, omit);
@@ -320,11 +320,11 @@ static DWORD run(const fs::path& exe, const std::wstring& args, const fs::path& 
 }
 // After a crash, freeze or error exit: offer a report (crash_report.h). False
 // when there is nothing to report or reporting is off, so the caller keeps
-// its old message. Silent setups (PT5_SETUP_UI=0) save the ZIP without asking.
+// its old message. Silent setups (SLIPSTREAM_SETUP_UI=0) save the ZIP without asking.
 static bool offer_report(DWORD code, bool* restart = nullptr) {
     if (restart) *restart = false;
     const bool reports = crash_report::enabled();
-    if (!reports && code != pt5_restart::renderer_error) return false;
+    if (!reports && code != slipstream_restart::renderer_error) return false;
     const auto a = crash_report::analyze(code, crash_report::read_tail(data/L"logs/play.err", 32ull << 20));
     if (a.kind == crash_report::Kind::none) return false;
     const bool graphics = a.kind == crash_report::Kind::renderer;
@@ -333,7 +333,7 @@ static bool offer_report(DWORD code, bool* restart = nullptr) {
         else {
             const std::wstring message = L"The game " + crash_report::widen(a.what) +
                 L". Details are in logs\\play.err.\n\nRestart the game?";
-            if (MessageBoxW(nullptr, message.c_str(), L"Project Tourline 5 - graphics error",
+            if (MessageBoxW(nullptr, message.c_str(), L"Project Slipstream - graphics error",
                             MB_YESNO | MB_ICONERROR) == IDYES && restart) *restart = true;
         }
         return true;
@@ -342,7 +342,7 @@ static bool offer_report(DWORD code, bool* restart = nullptr) {
         try {
             const auto r = crash_report::write(data, a, target_data());
             fwprintf(stderr, L"The game %ls. Report saved: %ls\n", crash_report::widen(a.what).c_str(), r.zip.c_str());
-            if (const auto url_file = env(L"PT5_CRASH_REPORT_URL_FILE"); !url_file.empty())
+            if (const auto url_file = env(L"SLIPSTREAM_CRASH_REPORT_URL_FILE"); !url_file.empty())
                 std::ofstream(fs::path(url_file), std::ios::binary) << r.url;
         } catch (const std::exception&) { fwprintf(stderr, L"The game stopped; the report could not be saved.\n"); }
         return true;
@@ -363,7 +363,7 @@ static bool offer_report(DWORD code, bool* restart = nullptr) {
         {102, L"Save report and restart\nKeeps the diagnostics from this run, then starts the game again."}};
     TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
     td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
-    td.pszWindowTitle = L"Project Tourline 5 - problem report";
+    td.pszWindowTitle = L"Project Slipstream - problem report";
     td.pszMainInstruction = heading.c_str(); td.pszContent = body.c_str();
     td.cButtons = graphics ? 3 : 2; td.pButtons = buttons; td.dwCommonButtons = TDCBF_CLOSE_BUTTON; brand(td);
     int choice = IDCLOSE;
@@ -371,7 +371,7 @@ static bool offer_report(DWORD code, bool* restart = nullptr) {
         if (!graphics) return true;
         const std::wstring fallback = L"The game " + crash_report::widen(a.what) +
             L".\n\nSave a report and restart?\nYes: save and restart. No: save and close. Cancel: close without saving.";
-        const int answer = MessageBoxW(nullptr, fallback.c_str(), L"Project Tourline 5 - graphics error",
+        const int answer = MessageBoxW(nullptr, fallback.c_str(), L"Project Slipstream - graphics error",
                                        MB_YESNOCANCEL | MB_ICONERROR);
         choice = answer == IDYES ? 102 : answer == IDNO ? 101 : IDCLOSE;
     }
@@ -390,10 +390,10 @@ static bool offer_report(DWORD code, bool* restart = nullptr) {
 // When the player supplies only the disc, setup downloads one pinned official
 // RPCS3 build into <storage>/tools/rpcs3, uses it to install the disc's bundled
 // package and decrypt its executable, then removes it. RPCS3 holds the keys;
-// none are in this launcher. PT5_RPCS3_DOWNLOAD=0 turns this off,
-// PT5_RPCS3_ARCHIVE=<file> uses a local copy of the pinned archive instead of
-// downloading it, PT5_KEEP_RPCS3=1 keeps the tool after setup.
-static bool managed_rpcs3_enabled() { return env(L"PT5_RPCS3_DOWNLOAD") != L"0"; }
+// none are in this launcher. SLIPSTREAM_RPCS3_DOWNLOAD=0 turns this off,
+// SLIPSTREAM_RPCS3_ARCHIVE=<file> uses a local copy of the pinned archive instead of
+// downloading it, SLIPSTREAM_KEEP_RPCS3=1 keeps the tool after setup.
+static bool managed_rpcs3_enabled() { return env(L"SLIPSTREAM_RPCS3_DOWNLOAD") != L"0"; }
 static fs::path tools_root() { return data / (target == &targets[0] ? L"tools" : L"tools-v211"); }
 static void remove_tools() {
     const auto root = tools_root();
@@ -423,9 +423,9 @@ static void http_download(const std::wstring& url, const fs::path& destination, 
 #ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
 #define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
 #endif
-    Internet session(WinHttpOpen(L"ProjectTourline5-setup", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    Internet session(WinHttpOpen(L"ProjectSlipstream-setup", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
-    if (!session.h) session.h = WinHttpOpen(L"ProjectTourline5-setup", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+    if (!session.h) session.h = WinHttpOpen(L"ProjectSlipstream-setup", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                             WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     Internet connection(session.h ? WinHttpConnect(session.h, host.c_str(), parts.nPort, 0) : nullptr);
     Internet request(connection.h ? WinHttpOpenRequest(connection.h, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
@@ -458,7 +458,7 @@ static void http_download(const std::wstring& url, const fs::path& destination, 
         }
     }
 }
-// Download (or take PT5_RPCS3_ARCHIVE / an earlier download) and check the pinned identity.
+// Download (or take SLIPSTREAM_RPCS3_ARCHIVE / an earlier download) and check the pinned identity.
 static fs::path pinned_file(const std::wstring& url, const fs::path& destination, const std::wstring& sha256,
                             uint64_t bytes, const std::wstring& local_override, const wchar_t* what) {
     const fs::path local = local_override.empty() ? destination : fs::absolute(local_override);
@@ -480,26 +480,26 @@ static fs::path pinned_file(const std::wstring& url, const fs::path& destination
     return local;
 }
 static fs::path managed_rpcs3() {
-    const auto dir = tools_root() / L"rpcs3", exe = dir / L"rpcs3.exe", stamp = dir / L"pt5-rpcs3.txt";
+    const auto dir = tools_root() / L"rpcs3", exe = dir / L"rpcs3.exe", stamp = dir / L"slipstream-rpcs3.txt";
     if (fs::is_regular_file(exe) && fs::is_regular_file(stamp)) {
         std::wifstream in(stamp); std::wstring pinned; std::getline(in, pinned);
-        if (pinned == PT5_RPCS3_SHA256) { fs::create_directories(dir / L"log"); return exe; }
+        if (pinned == SLIPSTREAM_RPCS3_SHA256) { fs::create_directories(dir / L"log"); return exe; }
     }
     setup_progress(0.03, "Downloading RPCS3 (used only to unpack your disc's update)");
     if (fs::exists(dir)) remove_tools();
     fs::create_directories(dir);
-    const auto archive = pinned_file(PT5_RPCS3_URL, tools_root() / L"rpcs3.7z", PT5_RPCS3_SHA256, PT5_RPCS3_BYTES,
-                                     env(L"PT5_RPCS3_ARCHIVE"), L"RPCS3");
+    const auto archive = pinned_file(SLIPSTREAM_RPCS3_URL, tools_root() / L"rpcs3.7z", SLIPSTREAM_RPCS3_SHA256, SLIPSTREAM_RPCS3_BYTES,
+                                     env(L"SLIPSTREAM_RPCS3_ARCHIVE"), L"RPCS3");
     setup_progress(0.05, "Unpacking RPCS3");
     std::array<wchar_t, MAX_PATH> system{};
     const UINT length = GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size()));
     const fs::path tar = length ? fs::path(system.data()) / L"tar.exe" : fs::path{};
     // Windows 11's tar reads 7z; older Windows uses 7-Zip's own pinned extractor.
-    if (!tar.empty() && fs::is_regular_file(tar) && env(L"PT5_RPCS3_NO_TAR") != L"1")
+    if (!tar.empty() && fs::is_regular_file(tar) && env(L"SLIPSTREAM_RPCS3_NO_TAR") != L"1")
         run(tar, L"-xf " + quote(archive) + L" -C " + quote(dir), dir, L"unpack-rpcs3");
     if (!fs::is_regular_file(exe)) {
-        const auto sevenzip = pinned_file(PT5_SEVENZIP_URL, tools_root() / L"7zr.exe", PT5_SEVENZIP_SHA256,
-                                          PT5_SEVENZIP_BYTES, env(L"PT5_SEVENZIP_EXE"), L"7-Zip extractor");
+        const auto sevenzip = pinned_file(SLIPSTREAM_SEVENZIP_URL, tools_root() / L"7zr.exe", SLIPSTREAM_SEVENZIP_SHA256,
+                                          SLIPSTREAM_SEVENZIP_BYTES, env(L"SLIPSTREAM_SEVENZIP_EXE"), L"7-Zip extractor");
         run(sevenzip, L"x -y " + quote(L"-o" + dir.wstring()) + L" " + quote(archive), dir, L"unpack-rpcs3");
     }
     if (!fs::is_regular_file(exe)) fail(L"RPCS3 could not be unpacked. See logs\\unpack-rpcs3.err, then run setup again.");
@@ -511,7 +511,7 @@ static fs::path managed_rpcs3() {
     fs::create_directories(dir / L"log");
     std::ofstream(dir / L"GuiConfigs/CurrentSettings.ini", std::ios::binary)
         << "[main_window]\r\ninfoBoxEnabledWelcome=false\r\ninfoBoxEnabledInstallPUP=false\r\ninfoBoxEnabledInstallPKG=false\r\n";
-    std::wofstream(stamp) << PT5_RPCS3_SHA256 << L'\n';
+    std::wofstream(stamp) << SLIPSTREAM_RPCS3_SHA256 << L'\n';
     return exe;
 }
 // ---- Answering RPCS3's package dialog --------------------------------------
@@ -559,7 +559,7 @@ static bool press_install(IUIAutomation* uia, DWORD pid) {
     return false;
 }
 // The package's files are all present: the pinned count and total size.
-static bool package_installed(const fs::path& game, uint64_t expected_files = PT5_DISC_PKG_INSTALLED_FILES, uint64_t expected_bytes = PT5_DISC_PKG_INSTALLED_BYTES) {
+static bool package_installed(const fs::path& game, uint64_t expected_files = SLIPSTREAM_DISC_PKG_INSTALLED_FILES, uint64_t expected_bytes = SLIPSTREAM_DISC_PKG_INSTALLED_BYTES) {
     if (!fs::is_regular_file(game / L"PARAM.SFO")) return false;
     uint64_t files = 0, bytes = 0; std::error_code error;
     for (fs::recursive_directory_iterator it(game, error), end; !error && it != end; it.increment(error))
@@ -574,8 +574,8 @@ static BOOL CALLBACK close_window(HWND window, LPARAM pid) {
 }
 static CopyState* package_progress = nullptr;
 // Opens RPCS3's installer, answers it, and closes RPCS3 once every file is in
-// place. A player can also click Install themselves (PT5_RPCS3_AUTOCLICK=0).
-static DWORD install_package(const fs::path& rpcs3, const std::wstring& args, const fs::path& game, uint64_t expected_files = PT5_DISC_PKG_INSTALLED_FILES, uint64_t expected_bytes = PT5_DISC_PKG_INSTALLED_BYTES) {
+// place. A player can also click Install themselves (SLIPSTREAM_RPCS3_AUTOCLICK=0).
+static DWORD install_package(const fs::path& rpcs3, const std::wstring& args, const fs::path& game, uint64_t expected_files = SLIPSTREAM_DISC_PKG_INSTALLED_FILES, uint64_t expected_bytes = SLIPSTREAM_DISC_PKG_INSTALLED_BYTES) {
     Handle job(INVALID_HANDLE_VALUE), process(INVALID_HANDLE_VALUE); DWORD pid = 0;
     const bool headless = package_progress != nullptr;
     start_child(rpcs3, (headless ? L"--headless " : L"") + args, rpcs3.parent_path(), L"install-package", job, process, &pid);
@@ -599,14 +599,14 @@ static DWORD install_package(const fs::path& rpcs3, const std::wstring& args, co
         if (code != 0 || !installed) {
             std::ofstream f(data/L"logs/install-package.err", std::ios::binary | std::ios::app);
             char diag[128];
-            snprintf(diag, sizeof diag, "\n[pt5-launcher] headless RPCS3 exited with code 0x%08lX (installed=%d)\n",
+            snprintf(diag, sizeof diag, "\n[slipstream-launcher] headless RPCS3 exited with code 0x%08lX (installed=%d)\n",
                      (unsigned long)code, installed ? 1 : 0);
             f << diag;
         }
         return code == 0 && installed ? 0 : (code ? code : 1);
     }
     Com<IUIAutomation> uia;
-    if (env(L"PT5_RPCS3_AUTOCLICK") != L"0")
+    if (env(L"SLIPSTREAM_RPCS3_AUTOCLICK") != L"0")
         CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(uia.put()));
     bool pressed = false, complete = false; int stable = 0;
     const ULONGLONG deadline = GetTickCount64() + 15ull * 60 * 1000;
@@ -657,7 +657,7 @@ static fs::path executable_for(const fs::path& installed, const fs::path& tempor
     TASKDIALOG_BUTTON buttons[] = {{100,L"Select my decrypted executable"}, {101,L"Decrypt it using my installed RPCS3"}};
     TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
     td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
-    td.pszWindowTitle = L"Project Tourline 5 - game executable";
+    td.pszWindowTitle = L"Project Slipstream - game executable";
     td.pszMainInstruction = L"Select the matching GT5 update executable";
     td.pszContent = L"Choose the decrypted EBOOT.elf from your installed GT5 update 1.04, or let your installed RPCS3 decrypt a temporary copy of EBOOT.BIN. The original files are left unchanged. No game files, keys or RPCS3 are included.";
     td.cButtons = 2; td.pButtons = buttons; td.dwCommonButtons = TDCBF_CANCEL_BUTTON; brand(td);
@@ -693,12 +693,12 @@ static fs::path disc_update(const fs::path& disc, const fs::path& rpcs3, bool ma
     const auto package = disc/L"INSDIR/DATA000.PKG";
     if (!fs::is_regular_file(package) || !fs::file_size(package))
         fail(L"Your disc dump is missing PS3_GAME\\INSDIR\\DATA000.PKG, which contains the required 01.04 files. Restore the INSDIR folder from your supported BCUS98114 v02.00 disc, or import an existing 01.04 installation. No separate update download is needed for this disc.");
-    if (fs::file_size(package) != PT5_DISC_PKG_BYTES || hash(package) != PT5_DISC_PKG_SHA256)
+    if (fs::file_size(package) != SLIPSTREAM_DISC_PKG_BYTES || hash(package) != SLIPSTREAM_DISC_PKG_SHA256)
         fail(L"The disc's DATA000.PKG does not match the supported BCUS98114 v02.00 package. Check your dump, or import matching installed 01.04 data. RPCS3 has not been started.");
     if (!silent_errors && !managed) {
         TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
         td.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
-        td.pszWindowTitle = L"Project Tourline 5 - prepare from disc";
+        td.pszWindowTitle = L"Project Slipstream - prepare from disc";
         td.pszMainInstruction = L"Install the files already on your disc";
         td.pszContent = L"Close any running RPCS3 window first. Setup will open your disc's bundled package in your RPCS3, press Install, and close RPCS3 when the files are in place. Leave its window alone until it closes. You do not need to boot GT5 or download an update.\n\nRPCS3 installs the package into its own game-data folder. Setup then imports a verified copy and decrypts a temporary copy of its executable.";
         td.dwCommonButtons = TDCBF_OK_BUTTON | TDCBF_CANCEL_BUTTON; brand(td);
@@ -731,7 +731,7 @@ static void verify_packages(const fs::path& folder) {
 }
 static fs::path install_updates(const fs::path& disc, fs::path& executable) {
     verify_packages(package_folder);
-    if (!managed_rpcs3_enabled()) fail(L"2.11 package installation requires setup's isolated RPCS3. Enable it, supply its pinned archive with PT5_RPCS3_ARCHIVE, or import an existing 2.11 installation.");
+    if (!managed_rpcs3_enabled()) fail(L"2.11 package installation requires setup's isolated RPCS3. Enable it, supply its pinned archive with SLIPSTREAM_RPCS3_ARCHIVE, or import an existing 2.11 installation.");
     if (fs::space(data).available < 2ull * update_packages[std::size(update_packages)-1].installed_bytes + (512ull<<20))
         fail(L"GT5 2.11 setup needs about 8.3 GiB free for its isolated installation and verified import. Free some space and retry.");
     const auto rpc = managed_rpcs3();
@@ -782,9 +782,9 @@ enum class DiscCheck { setup, play, verify };
 // Checks the disc folder (disc_check.h). Every file is read once; later checks
 // reuse the stored results. Setup refuses a copy with problems (the player may
 // continue in the dialog); play warns with Play anyway / Quit. Returns the
-// status line the engine and crash reports carry (GT5P_DISC_CHECK).
+// status line the engine and crash reports carry (GT6_DISC_CHECK).
 static std::wstring check_disc(const fs::path& game, DiscCheck mode) {
-    if (!disc_check::enabled()) return L"not checked (PT5_DISC_CHECK=0)";
+    if (!disc_check::enabled()) return L"not checked (SLIPSTREAM_DISC_CHECK=0)";
     const auto cache = data / L"disc-check.ini";
     const bool refresh = mode == DiscCheck::verify;
     CopyState state; state.total = 1000;
@@ -815,7 +815,7 @@ static std::wstring check_disc(const fs::path& game, DiscCheck mode) {
     if (result.problems.empty()) {
         if (result.complete) { std::error_code ec; fs::remove(data/L"logs/disc-check.txt", ec); }
         if (mode == DiscCheck::verify && !silent_errors)
-            MessageBoxW(nullptr, L"Your Gran Turismo 5 disc files match the retail disc.", L"Project Tourline 5", MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(nullptr, L"Your Gran Turismo 5 disc files match the retail disc.", L"Project Slipstream", MB_OK | MB_ICONINFORMATION);
         return status;
     }
     const std::wstring text = L"Your copy of the Gran Turismo 5 disc does not match the retail disc (BCUS98114, disc version 02.00):\n\n" +
@@ -842,7 +842,7 @@ static std::wstring check_disc(const fs::path& game, DiscCheck mode) {
         {101, mode == DiscCheck::setup ? L"Cancel setup\nFix the disc copy first." : L"Quit\nFix the disc copy first."}};
     TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
     td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
-    td.pszWindowTitle = L"Project Tourline 5 - game copy check";
+    td.pszWindowTitle = L"Project Slipstream - game copy check";
     td.pszMainIcon = TD_WARNING_ICON;
     td.pszMainInstruction = L"Your game disc copy has problems";
     td.pszContent = text.c_str();
@@ -870,7 +870,7 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
         TASKDIALOG_BUTTON buttons[] = {{100,L"Install my 01.05-2.11 update packages"}, {101,L"Import my existing 2.11 installation"}};
         TASKDIALOGCONFIG td{}; td.cbSize=sizeof td;
         td.dwFlags=static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS|TDF_ALLOW_DIALOG_CANCELLATION);
-        td.pszWindowTitle=L"Project Tourline 5 - GT5 2.11 setup";
+        td.pszWindowTitle=L"Project Slipstream - GT5 2.11 setup";
         td.pszMainInstruction=L"Set up GT5 2.11 (experimental)";
         td.pszContent=L"2.11 keeps separate game data, saves and shaders. Your 01.04 progression is retained. Supply the full official update chain; no game files are downloaded.";
         td.pButtons=buttons;td.cButtons=2;td.dwCommonButtons=TDCBF_CANCEL_BUTTON;brand(td);
@@ -893,7 +893,7 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
             {101, L"Import an existing 01.04 installation\nSelect installed GT5 data or an RPCS3 folder."}};
         TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
         td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
-        td.pszWindowTitle = L"Project Tourline 5 - game setup";
+        td.pszWindowTitle = L"Project Slipstream - game setup";
         td.pszMainInstruction = L"Prepare Gran Turismo 5";
         td.cButtons = automatic ? 3 : 2; td.pButtons = automatic ? buttons : buttons + 1;
         td.dwCommonButtons = TDCBF_CANCEL_BUTTON; brand(td);
@@ -973,7 +973,7 @@ static void configure(fs::path disc, fs::path installed, fs::path executable) {
         throw;
     }
     // Setup's RPCS3 and its install have served their purpose; a failed setup keeps them for the retry.
-    if (managed && env(L"PT5_KEEP_RPCS3") != L"1") {
+    if (managed && env(L"SLIPSTREAM_KEEP_RPCS3") != L"1") {
         setup_progress(0.97, "Removing setup's temporary RPCS3");
         try { remove_tools(); } catch (...) {} // Leftovers are harmless and reused next time.
     }
@@ -982,28 +982,28 @@ static fs::path storage_picker() {
     TASKDIALOG_BUTTON buttons[] = {{100,L"Keep the current storage folder"}, {101,L"Choose a folder (including an external SSD)"}};
     TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
     td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
-    td.pszWindowTitle = L"Project Tourline 5 - storage location";
-    td.pszMainInstruction = L"Where should Project Tourline 5 store its files?";
+    td.pszWindowTitle = L"Project Slipstream - storage location";
+    td.pszMainInstruction = L"Where should Project Slipstream store its files?";
     const auto content = L"Saves, settings, shaders and an imported copy of the installed game data will be stored here:\n\n" + data.wstring() +
         L"\n\nYour disc dump stays where it is. The launcher stays where you extracted it. Changing storage copies existing data and keeps the original as a backup.";
     td.pszContent = content.c_str(); td.cButtons = 2; td.pButtons = buttons; td.dwCommonButtons = TDCBF_CANCEL_BUTTON; brand(td);
     int choice = IDCANCEL;
     if (FAILED(TaskDialogIndirect(&td, &choice, nullptr, nullptr))) fail(L"Could not open storage selection.");
     if (choice == IDCANCEL) throw Cancelled{};
-    return choice == 100 ? data : pick(true, L"Choose an empty folder for Project Tourline 5 storage");
+    return choice == 100 ? data : pick(true, L"Choose an empty folder for Project Slipstream storage");
 }
 static void validate_setup() {
-    if (profile(target_data()/L"setup.ini", L"game", L"target") != target->id) fail(L"Setup is missing. Run tourline5.exe --setup.");
+    if (profile(target_data()/L"setup.ini", L"game", L"target") != target->id) fail(L"Setup is missing. Run slipstream.exe --setup.");
     game_folder(profile(target_data()/L"setup.ini", L"game", L"directory"));
     installed_folder(target_data()/L"gamedata/dev_hdd0/game/BCUS98114");
     const auto elf = target_data()/L"input/EMAIN.ELF";
     if (!fs::is_regular_file(elf) || fs::file_size(elf) != target->bytes || hash(elf) != target->sha256)
-        fail(L"The imported executable is missing or changed. Run tourline5.exe --setup.");
+        fail(L"The imported executable is missing or changed. Run slipstream.exe --setup.");
 }
 // Virtual install after the game's own first-boot install (or any other new
 // copies): records replace verified copies of GT.VOL ranges (volmap.h). Runs
 // only when the installed files changed since the last pass; a cancelled pass
-// is not offered again until they change. PT5_VOLMAP=0 off.
+// is not offered again until they change. SLIPSTREAM_VOLMAP=0 off.
 static void link_installed_data(const fs::path& disc) {
     const auto pdipfs = target_data()/L"gamedata/dev_hdd0/game/BCUS98114/USRDIR/PDIPFS";
     const auto volume = disc/L"USRDIR/GT.VOL";
@@ -1011,7 +1011,7 @@ static void link_installed_data(const fs::path& disc) {
     const auto ini = target_data()/L"volmap.ini";
     const auto stored = profile(ini, L"game", L"signature"), now = volmap::signature(pdipfs);
     // pass: when the last completed pass started (file-time ticks). Only files
-    // written later are candidates next time. PT5_VOLMAP_ALL=1: every file.
+    // written later are candidates next time. SLIPSTREAM_VOLMAP_ALL=1: every file.
     const auto pass_now = std::to_wstring(fs::file_time_type::clock::now().time_since_epoch().count());
     const auto stored_pass = profile(ini, L"game", L"pass");
     if (stored == now) {
@@ -1020,7 +1020,7 @@ static void link_installed_data(const fs::path& disc) {
         if (stored_pass.empty() && !stored.empty()) setting(ini, L"pass", pass_now);
         return;
     }
-    const long long since = env(L"PT5_VOLMAP_ALL") == L"1" || stored_pass.empty() ? 0 : _wtoi64(stored_pass.c_str());
+    const long long since = env(L"SLIPSTREAM_VOLMAP_ALL") == L"1" || stored_pass.empty() ? 0 : _wtoi64(stored_pass.c_str());
     // Stored by an older launcher (every file opened): compare that way once,
     // then keep the listing-only signature.
     if (!stored.empty() && stored.rfind(L"v2:", 0) != 0 && now.rfind(L"v2:", 0) == 0 &&
@@ -1043,7 +1043,7 @@ static void link_installed_data(const fs::path& disc) {
              result.cancelled ? L"; cancelled" : L"");
 }
 static fs::path validate_engine() {
-    const auto release = install/L"pt5-release.ini";
+    const auto release = install/L"slipstream-release.ini";
     const auto engine = fs::is_regular_file(install/target->engine) ? install/target->engine : install/L"runtime"/target->engine;
     auto expected = profile(release, target->id, L"engine_sha256");
     if (expected.empty() && profile(release, L"game", L"target") == target->id)
@@ -1068,14 +1068,14 @@ static void report(const std::wstring& message) {
             std::ofstream(data/L"logs/setup.err") << utf8 << '\n';
         }
     } catch (...) {}
-    if (!quiet && !silent_errors) MessageBoxW(nullptr, message.c_str(), L"Project Tourline 5", MB_OK|MB_ICONERROR);
+    if (!quiet && !silent_errors) MessageBoxW(nullptr, message.c_str(), L"Project Slipstream", MB_OK|MB_ICONERROR);
 }
 /* Copy 01.04's GT5 save into 2.11's own storage, so a player starting 2.11 can
  * carry their progress over. Each version keeps its own saves; 2.11 reads an
  * 01.04 save as the console's update does (checked: it loads it, writes its
  * backup save, menus and Arcade work). The 01.04 save is only read. Whatever
  * 2.11 already has in those folders moves to backups/ first.
- * PT5_SAVE_COPY=0: never offer; =1: copy without asking (tests, silent runs). */
+ * SLIPSTREAM_SAVE_COPY=0: never offer; =1: copy without asking (tests, silent runs). */
 static const wchar_t* const save_dirs[] = {L"BCUS98114-GAME", L"BCUS98114-BKUP"};
 static fs::path save_home(const Target& t) {
     return (&t == &targets[0] ? data : data/L"targets"/t.id) / L"gamedata/dev_hdd0/home";
@@ -1118,7 +1118,7 @@ static void copy_104_save() {
 /* Before 2.11 starts: once, if 2.11 has no save of its own and 01.04 has one. */
 static void offer_104_save() {
     if (target != &targets[1]) return;
-    const auto mode = env(L"PT5_SAVE_COPY");
+    const auto mode = env(L"SLIPSTREAM_SAVE_COPY");
     const auto answered = data/L"targets"/targets[1].id/L"save-copy.ini";
     if (mode == L"0" || fs::exists(answered) || has_211_save() || users_with_104_save().empty()) return;
     bool copy = mode == L"1";
@@ -1126,10 +1126,10 @@ static void offer_104_save() {
         if (silent_errors || quiet) return;   // ask on the next interactive launch
         TASKDIALOG_BUTTON buttons[] = {
             {100, L"Copy my 01.04 progress\nYour garage, credits and progress continue in 2.11. Your 01.04 save is not changed; from then on the two versions progress separately."},
-            {101, L"Start 2.11 with a new save\nYou can copy it later with tourline5.exe --copy-104-save."}};
+            {101, L"Start 2.11 with a new save\nYou can copy it later with slipstream.exe --copy-104-save."}};
         TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
         td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
-        td.pszWindowTitle = L"Project Tourline 5 - GT5 2.11";
+        td.pszWindowTitle = L"Project Slipstream - GT5 2.11";
         td.pszMainInstruction = L"Continue your 01.04 progress in 2.11?";
         td.pszContent = L"GT5 2.11 has no save yet. It can start from a copy of your 01.04 save, as the console's update would. "
                         L"Once 2.11 saves, do not copy that save back to 01.04.";
@@ -1146,21 +1146,21 @@ static void offer_104_save() {
 static void copy_104_save_command() {
     if (users_with_104_save().empty()) fail(L"No GT5 01.04 save was found to copy.");
     if (!fs::is_directory(data/L"targets"/targets[1].id/L"gamedata"))
-        fail(L"GT5 2.11 is not set up in this storage. Set it up first: F1 > Game > Set up 2.11, or tourline5.exe --setup.");
+        fail(L"GT5 2.11 is not set up in this storage. Set it up first: F1 > Game > Set up 2.11, or slipstream.exe --setup.");
     if (!silent_errors && has_211_save() &&
         MessageBoxW(nullptr, L"Replace your GT5 2.11 save with a copy of your 01.04 save?\n\n"
                              L"Your current 2.11 save is moved to the backups folder in your storage, and your 01.04 save is not changed.",
-                    L"Project Tourline 5 - copy 01.04 save", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+                    L"Project Slipstream - copy 01.04 save", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         throw Cancelled{};
     copy_104_save();
     atomic_ini(data/L"targets"/targets[1].id/L"save-copy.ini", {{L"save_copy", L"copied"}});
-    if (!silent_errors) MessageBoxW(nullptr, L"Your 01.04 save was copied to GT5 2.11.", L"Project Tourline 5", MB_OK | MB_ICONINFORMATION);
+    if (!silent_errors) MessageBoxW(nullptr, L"Your 01.04 save was copied to GT5 2.11.", L"Project Slipstream", MB_OK | MB_ICONINFORMATION);
 }
 #include "mods.h"
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     struct Com { HRESULT result; ~Com() { if (SUCCEEDED(result)) CoUninitialize(); } } apartment{com};
-    silent_errors = env(L"PT5_SETUP_UI") == L"0";
+    silent_errors = env(L"SLIPSTREAM_SETUP_UI") == L"0";
     try {
         bool force = false, open = false, change_storage = false, configure_only = false, copy_save = false, mods_ui = false, verify_disc = false;
         fs::path storage, disc, installed, elf, mod_zip;
@@ -1222,17 +1222,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         install = fs::canonical(fs::path(module.data()).parent_path()); runtime_path(install);
         PWSTR local = nullptr;
         if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) fail(L"Could not locate Local AppData.");
-        const auto home = fs::weakly_canonical(env(L"PT5_LAUNCHER_HOME").empty() ? fs::path(local)/L"ProjectTourline5" : fs::absolute(env(L"PT5_LAUNCHER_HOME")));
+        const auto home = fs::weakly_canonical(env(L"SLIPSTREAM_LAUNCHER_HOME").empty() ? fs::path(local)/L"ProjectSlipstream" : fs::absolute(env(L"SLIPSTREAM_LAUNCHER_HOME")));
         CoTaskMemFree(local);
-        const bool override_data = !env(L"PT5_USER_DIR").empty();
-        data = override_data ? fs::weakly_canonical(fs::absolute(env(L"PT5_USER_DIR"))) : home;
-        if (override_data && (change_storage || !storage.empty())) fail(L"Unset PT5_USER_DIR before changing remembered storage.");
+        const bool override_data = !env(L"SLIPSTREAM_USER_DIR").empty();
+        data = override_data ? fs::weakly_canonical(fs::absolute(env(L"SLIPSTREAM_USER_DIR"))) : home;
+        if (override_data && (change_storage || !storage.empty())) fail(L"Unset SLIPSTREAM_USER_DIR before changing remembered storage.");
         if (!override_data) {
             const auto saved = profile(home/L"storage.ini", L"game", L"directory");
             if (!saved.empty()) {
                 data = saved;
                 if (!data.is_absolute() || !fs::is_directory(data))
-                    fail(L"Your selected Project Tourline 5 storage is unavailable:\n\n" + saved + L"\n\nReconnect the drive. Your saved selection has been kept.");
+                    fail(L"Your selected Project Slipstream storage is unavailable:\n\n" + saved + L"\n\nReconnect the drive. Your saved selection has been kept.");
                 data = fs::canonical(data);
             }
         }
@@ -1266,7 +1266,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         Handle home_lock(CreateFileW((home/L"storage.lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, 0, nullptr));
         Handle data_lock(CreateFileW((data/L"launcher.lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, 0, nullptr));
         if (home_lock.h == INVALID_HANDLE_VALUE || data_lock.h == INVALID_HANDLE_VALUE)
-            fail(L"Project Tourline 5 is already running, or this storage is not writable.");
+            fail(L"Project Slipstream is already running, or this storage is not writable.");
         if (!override_data) link_storage(home);
         if (copy_save) { copy_104_save_command(); return 0; }
         if (verify_disc) {   // "Verify game files": reads every disc file again
@@ -1275,14 +1275,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             return 0;
         }
         if (mods_ui || !mod_zip.empty() || !mod_remove.empty()) {
-            if (!mods::enabled()) fail(L"Mods are turned off (PT5_MODS=0).");
+            if (!mods::enabled()) fail(L"Mods are turned off (SLIPSTREAM_MODS=0).");
             validate_setup();
             if (!mod_zip.empty()) mods::install(mod_zip);
             else if (!mod_remove.empty()) mods::remove(mod_remove);
             else mods::manage();
             return 0;
         }
-        const bool first = !fs::exists(data/L"setup.ini") && !fs::exists(data/L"selection.ini") && !override_data && !configure_only && env(L"PT5_STORAGE_PICKER") != L"0" && !silent_errors;
+        const bool first = !fs::exists(data/L"setup.ini") && !fs::exists(data/L"selection.ini") && !override_data && !configure_only && env(L"SLIPSTREAM_STORAGE_PICKER") != L"0" && !silent_errors;
         if (!override_data && (change_storage || !storage.empty() || first)) {
             auto selected = storage.empty() ? storage_picker() : storage;
             if (selected.empty()) throw Cancelled{};
@@ -1298,7 +1298,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (force && !configure_only && !explicit_target && !silent_errors) {
             TASKDIALOG_BUTTON buttons[]={{104,L"GT5 01.04 - prepare from disc or import"},{211,L"GT5 2.11 (experimental) - update packages or import"}};
             TASKDIALOGCONFIG td{};td.cbSize=sizeof td;td.dwFlags=static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS|TDF_ALLOW_DIALOG_CANCELLATION);
-            td.pszWindowTitle=L"Project Tourline 5 - game setup";td.pszMainInstruction=L"Choose the game version to set up";
+            td.pszWindowTitle=L"Project Slipstream - game setup";td.pszMainInstruction=L"Choose the game version to set up";
             td.pszContent=L"Each version keeps separate game data and saves. Your current installation is retained.";
             td.pButtons=buttons;td.cButtons=2;td.dwCommonButtons=TDCBF_CANCEL_BUTTON;brand(td);int choice=IDCANCEL;
             if(FAILED(TaskDialogIndirect(&td,&choice,nullptr,nullptr))) fail(L"Could not open version selection.");
@@ -1309,7 +1309,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         bool valid = false;
         if (!force) { try { validate_setup(); valid = true; } catch (const Failure&) {} catch (const fs::filesystem_error&) {} }
         if (!valid) {
-            if (silent_errors && !configure_only) fail(L"Setup is missing or invalid. Run tourline5.exe --setup.");
+            if (silent_errors && !configure_only) fail(L"Setup is missing or invalid. Run slipstream.exe --setup.");
             if (disc.empty() && target == &targets[1]) disc=profile(data/L"setup.ini", L"game", L"directory");
             configure(disc, installed, elf);
             validate_setup();
@@ -1329,23 +1329,23 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         start_status::step(L"Copying button art");
         fs::create_directories(target_data()/L"assets");
         fs::copy(install/L"assets/glyphs", target_data()/L"assets/glyphs", fs::copy_options::recursive|fs::copy_options::overwrite_existing);
-        const auto settings = data/L"gt5p_settings.toml";
+        const auto settings = data/L"gt6_settings.toml";
         if (!fs::exists(settings)) {
             std::ofstream f(settings);
             // Keep in step with config.new in launcher/recomplauncher.json.
-            f << "# Project Tourline 5 first-run preset. F1 opens settings.\n[video]\nresolution = \"720p\"\nmsaa = 2\nshader_compiler = \"dxc\"\nshader_warmup = true\n";
+            f << "# Project Slipstream first-run preset. F1 opens settings.\n[video]\nresolution = \"720p\"\nmsaa = 2\nshader_compiler = \"dxc\"\nshader_warmup = true\n";
             if (!f) fail(L"Could not write initial settings.");
         }
-        setenv(L"GT5P_ROOT", target_data().wstring()); setenv(L"PS3_VFS_ROOT", target_data().wstring());
-        setenv(L"GT5P_SETTINGS", settings.wstring());
+        setenv(L"GT6_ROOT", target_data().wstring()); setenv(L"PS3_VFS_ROOT", target_data().wstring());
+        setenv(L"GT6_SETTINGS", settings.wstring());
         start_status::step(L"Checking your game folder");
         const auto selected_game = game_folder(profile(target_data()/L"setup.ini", L"game", L"directory"));
-        setenv(L"GT5P_GAME_DIR", selected_game.wstring()+L"/");
+        setenv(L"GT6_GAME_DIR", selected_game.wstring()+L"/");
         // Once per launcher run and disc folder; a version change keeps the result.
         static fs::path disc_checked;
         if (disc_checked != selected_game) {
             start_status::step(L"Checking your game disc");
-            setenv(L"GT5P_DISC_CHECK", check_disc(selected_game, DiscCheck::play));
+            setenv(L"GT6_DISC_CHECK", check_disc(selected_game, DiscCheck::play));
             disc_checked = selected_game;
         }
         start_status::step(L"Checking installed game data");
@@ -1356,12 +1356,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         catch (const Failure& f) { report(L"Your 01.04 save was not copied; 2.11 starts with its own save.\n\n" + f.message); }
         catch (const fs::filesystem_error&) { report(L"Your 01.04 save could not be copied (check free space and folder access); 2.11 starts with its own save."); }
         setenv(L"RSX_SHADER_CACHE", cache_override.empty() ? (target_data()/L"shadercache").wstring() : cache_override);
-        setenv(L"GT5P_GAME_VERSION", target->version);
+        setenv(L"GT6_GAME_VERSION", target->version);
         start_status::step(L"Checking both game versions");
-        setenv(L"GT5P_VERSION_211_SUPPORTED", target_ready(targets[1], false) ? L"1" : L"0");
-        setenv(L"GT5P_VERSION_104_READY", target_ready(targets[0]) ? L"1" : L"0");
-        setenv(L"GT5P_VERSION_211_READY", target_ready(targets[1]) ? L"1" : L"0");
-        setenv(L"GT5P_LAUNCHER_RESTART", L"1");
+        setenv(L"GT6_VERSION_211_SUPPORTED", target_ready(targets[1], false) ? L"1" : L"0");
+        setenv(L"GT6_VERSION_104_READY", target_ready(targets[0]) ? L"1" : L"0");
+        setenv(L"GT6_VERSION_211_READY", target_ready(targets[1]) ? L"1" : L"0");
+        setenv(L"GT6_LAUNCHER_RESTART", L"1");
         if (env(L"PS3_VERBOSE").empty()) setenv(L"PS3_VERBOSE", L"0");
         bool version_change = false;
         for (;;) {
@@ -1369,22 +1369,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             if (start_status::active()) start_status::step(L"Starting the game");
             else start_status::begin(L"Starting the game");   // F1 restarts and mod changes
             const auto code = run(engine, quote(target_data()/L"input/EMAIN.ELF"), target_data(), L"play");
-            if (code == pt5_restart::exit_code) continue;
-            if (code == pt5_restart::mods_manage || (code & pt5_restart::mod_select_mask) == pt5_restart::mod_select) {
+            if (code == slipstream_restart::exit_code) continue;
+            if (code == slipstream_restart::mods_manage || (code & slipstream_restart::mod_select_mask) == slipstream_restart::mod_select) {
                 try {
-                    if (code == pt5_restart::mods_manage) mods::manage();
-                    else mods::select(code & ~pt5_restart::mod_select_mask);
+                    if (code == slipstream_restart::mods_manage) mods::manage();
+                    else mods::select(code & ~slipstream_restart::mod_select_mask);
                 } catch (const Cancelled&) {}
                   catch (const Failure& f) { report(f.message); }
                   catch (const fs::filesystem_error&) { report(L"A mod file operation failed. Check free space and folder access. Your installed game data is unchanged."); }
                 continue;
             }
-            if (code == pt5_restart::version_104 || code == pt5_restart::version_211 || code == pt5_restart::setup_211) {
+            if (code == slipstream_restart::version_104 || code == slipstream_restart::version_211 || code == slipstream_restart::setup_211) {
                 const Target* previous=target;
-                target = code == pt5_restart::version_104 ? &targets[0] : &targets[1];
+                target = code == slipstream_restart::version_104 ? &targets[0] : &targets[1];
                 try {
                     validate_engine();
-                    if (code == pt5_restart::setup_211) configure(selected_game, {}, {});
+                    if (code == slipstream_restart::setup_211) configure(selected_game, {}, {});
                     validate_setup();
                     atomic_ini(data/L"selection.ini", {{L"target",target->id}});
                 } catch (const Cancelled&) { target=previous; }
@@ -1403,6 +1403,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     } catch (const Cancelled&) { return 0; }
       catch (const DiscRefused&) { return disc_refused_exit; }
       catch (const Failure& e) { report(e.message); }
-      catch (const std::exception&) { report(L"A file operation failed. Check free space and folder access, then run tourline5.exe --setup again. Your original game files are unchanged."); }
+      catch (const std::exception&) { report(L"A file operation failed. Check free space and folder access, then run slipstream.exe --setup again. Your original game files are unchanged."); }
     return 1;
 }

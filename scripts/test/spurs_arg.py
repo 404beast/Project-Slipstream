@@ -4,13 +4,13 @@ import os
 import subprocess
 import tempfile
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5'))
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream'))
 (root/'scratch').mkdir(exist_ok=True)
 folder = Path(tempfile.mkdtemp(prefix='spurs-arg-',dir=root/'scratch'))
 source = (root/'generated/spu_lifted/wwsjob/spu_recomp.c').read_text(encoding='utf-8')
-pieces = ['void gt5p_wwsjob_spu_func_000028B0(spu_context*);']
+pieces = ['void gt6_wwsjob_spu_func_000028B0(spu_context*);']
 for address in ('00002720','00002850','000028B0'):
-    a = source.index('void gt5p_wwsjob_spu_func_'+address+'(')
+    a = source.index('void gt6_wwsjob_spu_func_'+address+'(')
     b = source.index('\nvoid ',a+1)
     pieces.append(source[a:b])
 (folder/'profile_attach.inc').write_text('\n'.join(pieces),encoding='utf-8')

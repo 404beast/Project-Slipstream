@@ -10,11 +10,11 @@ From the repository root:
 
 ```powershell
 .venv\Scripts\python scripts/get_dxc.py
-scripts\build.cmd -DGT5P_TARGET=BCUS98114-v104
+scripts\build.cmd -DGT6_TARGET=BCUS98114-v104
 ```
 
 The fetcher verifies the official **v1.8.2502** archive and each extracted file
-by SHA-256. CMake copies `dxcompiler.dll` and `dxil.dll` beside `build/gt5.exe`
+by SHA-256. CMake copies `dxcompiler.dll` and `dxil.dll` beside `build/gt6.exe`
 and their notices to `build/licenses/dxc`. Binaries stay gitignored. Downloads
 are explicit; a build does not download dependencies. `--zip FILE` supports a
 previously downloaded pinned archive.
@@ -28,7 +28,7 @@ shader_compiler = "fxc"
 ```
 
 `RSX_SHADER_COMPILER=fxc` (or `dxc`) overrides the file; with neither set,
-DXC is used, also for test runs with `GT5P_NO_SETTINGS=1`. An existing
+DXC is used, also for test runs with `GT6_NO_SETTINGS=1`. An existing
 settings file that already says `"fxc"` keeps FXC. Unknown environment
 selections use FXC. Missing
 compiler/validator DLLs or a device without shader model 6.0 also select FXC

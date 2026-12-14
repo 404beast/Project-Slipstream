@@ -143,16 +143,16 @@ def main() -> int:
         by_addr = {p["addr"]: p for p in jp["patches"]}
         assert by_addr["0x00010000"]["orig"] == "0x38600001"
         assert by_addr["0x00010000"]["new"] == "0x60000000"
-        assert by_addr["0x00010000"]["guard"] == "g_gt5_patch_disable_bloom"
+        assert by_addr["0x00010000"]["guard"] == "g_gt6_patch_disable_bloom"
         # Sub-word be16 at 0x00010006 cleared low 16 bits of 0x38800002 -> 0x38800000
         assert by_addr["0x00010004"]["orig"] == "0x38800002"
         assert by_addr["0x00010004"]["new"] == "0x38800000"
         assert by_addr["0x00010008"]["new"] == "0x4E800020"
-        assert by_addr["0x00010008"]["guard"] == "g_gt5_patch_hybrid_patch"
+        assert by_addr["0x00010008"]["guard"] == "g_gt6_patch_hybrid_patch"
 
         inc = (out / "BCUS98114-v104_patches.inc").read_text(encoding="utf-8")
-        assert "int g_gt5_patch_disable_bloom = 0;" in inc
-        assert "GT5_PATCH_TUNE_CAMERA_FLOAT" in inc
+        assert "int g_gt6_patch_disable_bloom = 0;" in inc
+        assert "GT6_PATCH_TUNE_CAMERA_FLOAT" in inc
         assert "0x01200000u, 4u" in inc
         assert "\\x3F\\xC0\\x00\\x00" in inc  # 1.5f BE
 
@@ -167,7 +167,7 @@ def main() -> int:
 
         # 3. End-to-end ppu_lifter.py --insn-patches on the synthetic ELF
         import os
-        runtime = Path(os.environ.get("PS3RECOMP_DIR") or (ROOT.parent / "ps3recomp-tourline5"))
+        runtime = Path(os.environ.get("PS3RECOMP_DIR") or (ROOT.parent / "ps3recomp-slipstream"))
         lifter = runtime / "tools" / "ppu_lifter.py"
         if lifter.exists():
             funcs_json = td_p / "funcs.json"
@@ -181,11 +181,11 @@ def main() -> int:
             )
             hdr = (lift_out / "ppu_recomp.h").read_text(encoding="utf-8")
             src = (lift_out / "ppu_recomp.c").read_text(encoding="utf-8")
-            assert "extern int g_gt5_patch_disable_bloom;" in hdr, hdr
-            assert "extern int g_gt5_patch_hybrid_patch;" in hdr, hdr
-            assert "if (__builtin_expect(!g_gt5_patch_disable_bloom, 1))" in src, src
-            assert "if (__builtin_expect(g_gt5_patch_disable_bloom, 0))" in src, src
-            assert "if (__builtin_expect(g_gt5_patch_hybrid_patch, 0)) { return; }" in src, src
+            assert "extern int g_gt6_patch_disable_bloom;" in hdr, hdr
+            assert "extern int g_gt6_patch_hybrid_patch;" in hdr, hdr
+            assert "if (__builtin_expect(!g_gt6_patch_disable_bloom, 1))" in src, src
+            assert "if (__builtin_expect(g_gt6_patch_disable_bloom, 0))" in src, src
+            assert "if (__builtin_expect(g_gt6_patch_hybrid_patch, 0)) { return; }" in src, src
 
     print("rpcs3_patches: all assertions passed")
     return 0

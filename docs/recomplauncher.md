@@ -1,11 +1,11 @@
 # RecompLauncher integration
 
 `launcher/recomplauncher.json` follows Tourline Prologue's integration at
-`7d0ab12`, adapted to Project Tourline 5. Both source-build staging and the
-release packager put it beside `tourline5.exe` at the player folder's root.
+`7d0ab12`, adapted to Project Slipstream. Both source-build staging and the
+release packager put it beside `slipstream.exe` at the player folder's root.
 See RecompLauncher's [developer guide](https://github.com/elripalda/RecompLauncher/blob/main/docs/DEVELOPERS.md).
 
-Play starts **tourline5.exe**, preserving GT5's disc/update selection, identity
+Play starts **slipstream.exe**, preserving GT5's disc/update selection, identity
 checks, storage locks and managed F1 restarts. Easy Setup uses named `inputs`
 and a `prepare` hook. Direct launches without RecompLauncher
 still open the built-in storage/game-file dialogs when setup is needed.
@@ -44,14 +44,14 @@ and verified ELF. An existing different GT5 version or VFS configuration is
 left unchanged; use a separate default-layout RPCS3 folder or explicit import.
 Keep the disc folder available for play.
 
-RecompLauncher runs `tourline5.exe --recomplauncher-prepare --game DISC
+RecompLauncher runs `slipstream.exe --recomplauncher-prepare --game DISC
 [--game-data=UPDATE] [--executable=ELF_OR_RPCS3] [--updates=PKG_FOLDER]` before Play. This uses the
 same staged copy, executable hash and commit/rollback checks as built-in
 setup. It uses default or remembered storage without a picker, emits
 `progress` lines while importing/verifying and exits without starting the
 game. Missing or invalid inputs fail with stderr and `logs/setup.err`;
 they never open another launcher setup dialog. The 01.04 disc-only route answers RPCS3's installer window automatically. The
-2.11 chain uses its headless installer behind one Tourline 5 progress window. The preparation timeout is four hours
+2.11 chain uses its headless installer behind one Project Slipstream progress window. The preparation timeout is four hours
 to allow large imports on slower drives. No shared key or file destinations
 are declared in the manifest: RecompLauncher passes selected paths directly.
 
@@ -60,7 +60,7 @@ Preparation also checks the disc copy against the retail disc (see
 wrong-sized file fails preparation with the list in stderr and
 `logs/setup.err`. RecompLauncher has no verify hook or program action (its
 actions only open or clear folders, and its only content check is a CRC32
-badge for single-file copies), so the check lives in `tourline5.exe`. At Play,
+badge for single-file copies), so the check lives in `slipstream.exe`. At Play,
 an install from before the check is read once; if the player chooses Quit at
 the warning, the launcher exits with code 3, which the manifest's
 `exit_codes` turns into a message pointing at `logs/disc-check.txt`.
@@ -71,7 +71,7 @@ RecompLauncher reruns preparation when setup inputs or the installed version
 change. Older RecompLauncher versions that do not support named inputs can
 still use the built-in setup on Play.
 
-The settings page edits `gt5p_settings.toml`: resolution, aspect, window mode,
+The settings page edits `gt6_settings.toml`: resolution, aspect, window mode,
 MSAA, V-Sync, filtering, smooth colour, shader preload/compiler, skip movie,
 button prompts, trigger response/dead zone and the three optional feedback
 settings. Changes apply on the next launch; F1 edits remain in the same file.
@@ -84,7 +84,7 @@ hook and its defaults-version migration are not used here.
 
 RecompLauncher cannot read the selected path from `storage.ini`. As in Prologue,
 the native launcher maintains a directory junction at
-`%LOCALAPPDATA%\ProjectTourline5\selected-storage`. The manifest selects settings,
+`%LOCALAPPDATA%\ProjectSlipstream\selected-storage`. The manifest selects settings,
 logs and storage through it when present, otherwise the default folder.
 
 Normal launches and setup/storage changes repair the junction while holding
@@ -93,7 +93,7 @@ storage removes it. Only the link is removed, never its target. Real folders
 and other reparse-point types are preserved. A disconnected target can be
 retargeted after reconnection. Network targets are unsupported by junctions.
 Link failures are logged to the selected storage's `logs/storage-link.err` and
-do not stop play. `PT5_STORAGE_LINK=0` leaves the link alone. `PT5_USER_DIR`
+do not stop play. `SLIPSTREAM_STORAGE_LINK=0` leaves the link alone. `SLIPSTREAM_USER_DIR`
 runs never change it; `--check` remains read-only.
 
 For an existing relocated profile, run the updated native launcher once before

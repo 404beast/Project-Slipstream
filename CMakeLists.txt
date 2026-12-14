@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
-project(gt5p_recompiled
+project(gt6_recompiled
     VERSION 0.3.3
-    DESCRIPTION "Gran Turismo 5 Prologue - Static Recompilation for PC"
+    DESCRIPTION "Gran Turismo 6 - Static Recompilation for PC"
     LANGUAGES C CXX
 )
 
@@ -16,12 +16,12 @@ include(cmake/LocalPGO.cmake)
 # =============================================================================
 # ps3recomp runtime
 # =============================================================================
-set(PS3RECOMP_DIR "${CMAKE_SOURCE_DIR}/../ps3recomp-tourline5" CACHE PATH "Path to ps3recomp")
+set(PS3RECOMP_DIR "${CMAKE_SOURCE_DIR}/../ps3recomp-slipstream" CACHE PATH "Path to ps3recomp")
 
 if(NOT EXISTS "${PS3RECOMP_DIR}/CMakeLists.txt")
     message(FATAL_ERROR
         "ps3recomp not found at ${PS3RECOMP_DIR}\n"
-        "Prepare the pinned GT5 runtime with: python scripts/setup_runtime.py\n"
+        "Prepare the pinned runtime with: python scripts/setup_runtime.py\n"
         "Clone it from https://github.com/sp00nznet/ps3recomp\n"
         "Or set -DPS3RECOMP_DIR=/path/to/ps3recomp")
 endif()
@@ -29,9 +29,9 @@ endif()
 # FFmpeg decodes the title's movies (PAMF: H.264 and ATRAC3plus). Its DLLs
 # are loaded at run time; scripts/get_ffmpeg.ps1 fetches headers and DLLs into
 # third_party/ffmpeg (gitignored). Without them movies play black and silent.
-set(GT5P_FFMPEG_DIR "${CMAKE_SOURCE_DIR}/third_party/ffmpeg")
-if(EXISTS "${GT5P_FFMPEG_DIR}/include/libavcodec/avcodec.h")
-    set(PS3RECOMP_FFMPEG_INCLUDE "${GT5P_FFMPEG_DIR}/include")
+set(GT6_FFMPEG_DIR "${CMAKE_SOURCE_DIR}/third_party/ffmpeg")
+if(EXISTS "${GT6_FFMPEG_DIR}/include/libavcodec/avcodec.h")
+    set(PS3RECOMP_FFMPEG_INCLUDE "${GT6_FFMPEG_DIR}/include")
 endif()
 
 add_subdirectory(${PS3RECOMP_DIR} ps3recomp EXCLUDE_FROM_ALL)
@@ -41,108 +41,108 @@ add_subdirectory(${PS3RECOMP_DIR} ps3recomp EXCLUDE_FROM_ALL)
 # =============================================================================
 # Addresses and boot settings belong to one executable. They are read from
 # config/targets.json, the same file the scripts use (scripts/target.py).
-set(GT5P_TARGET "NPUA80075" CACHE STRING "Title id of the build in input/EMAIN.ELF")
-file(READ "${CMAKE_SOURCE_DIR}/config/targets.json" GT5P_TARGETS_JSON)
-string(JSON GT5P_T ERROR_VARIABLE GT5P_T_ERR GET "${GT5P_TARGETS_JSON}" "${GT5P_TARGET}")
-if(GT5P_T_ERR)
-    message(FATAL_ERROR "GT5P_TARGET=${GT5P_TARGET} is not in config/targets.json")
+set(GT6_TARGET "BCUS98296" CACHE STRING "Title id of the build in input/EMAIN.ELF")
+file(READ "${CMAKE_SOURCE_DIR}/config/targets.json" GT6_TARGETS_JSON)
+string(JSON GT6_T ERROR_VARIABLE GT6_T_ERR GET "${GT6_TARGETS_JSON}" "${GT6_TARGET}")
+if(GT6_T_ERR)
+    message(FATAL_ERROR "GT6_TARGET=${GT6_TARGET} is not in config/targets.json")
 endif()
-string(JSON GT5P_CODE_END     GET "${GT5P_T}" code_end)
+string(JSON GT6_CODE_END     GET "${GT6_T}" code_end)
 # The game's title id, when the target key is not one (BCUS98114-v104 is the
 # 01.04 update executable of BCUS98114).
-string(JSON GT5P_TITLE ERROR_VARIABLE GT5P_TITLE_ERR GET "${GT5P_T}" title_id)
-if(GT5P_TITLE_ERR)
-    set(GT5P_TITLE "${GT5P_TARGET}")
+string(JSON GT6_TITLE ERROR_VARIABLE GT6_TITLE_ERR GET "${GT6_T}" title_id)
+if(GT6_TITLE_ERR)
+    set(GT6_TITLE "${GT6_TARGET}")
 endif()
-string(JSON GT5P_EXE_NAME     ERROR_VARIABLE GT5P_EXE_NAME_ERR GET "${GT5P_T}" exe_name)
-if(GT5P_EXE_NAME_ERR)
-    set(GT5P_EXE_NAME "gt5p")
+string(JSON GT6_EXE_NAME     ERROR_VARIABLE GT6_EXE_NAME_ERR GET "${GT6_T}" exe_name)
+if(GT6_EXE_NAME_ERR)
+    set(GT6_EXE_NAME "gt6")
 endif()
-string(JSON GT5P_BOOT_FROM    GET "${GT5P_T}" boot_from)
-string(JSON GT5P_HDD_TITLE    GET "${GT5P_T}" hdd_title)
-string(JSON GT5P_SPU_REGISTRY GET "${GT5P_T}" spu_registry)
-string(JSON GT5P_SYNTH_DONE   GET "${GT5P_T}" spurs_synth_job_done)
+string(JSON GT6_BOOT_FROM    GET "${GT6_T}" boot_from)
+string(JSON GT6_HDD_TITLE    GET "${GT6_T}" hdd_title)
+string(JSON GT6_SPU_REGISTRY GET "${GT6_T}" spu_registry)
+string(JSON GT6_SYNTH_DONE   GET "${GT6_T}" spurs_synth_job_done)
 # Ticks the DMA-list stall-and-notify interrupt is held off (GT5 Phase 19); absent: 0.
-string(JSON GT5P_SN_DEFER ERROR_VARIABLE GT5P_SN_DEFER_ERR GET "${GT5P_T}" spu_sn_defer)
-if(GT5P_SN_DEFER_ERR)
-    set(GT5P_SN_DEFER 0)
+string(JSON GT6_SN_DEFER ERROR_VARIABLE GT6_SN_DEFER_ERR GET "${GT6_T}" spu_sn_defer)
+if(GT6_SN_DEFER_ERR)
+    set(GT6_SN_DEFER 0)
 endif()
-string(JSON GT5P_GCM_CTRL_BASE GET "${GT5P_T}" gcm_ctrl_base)
+string(JSON GT6_GCM_CTRL_BASE GET "${GT6_T}" gcm_ctrl_base)
 # Return address of the title's frame-pacer sleep (Phase 106); absent: none.
-string(JSON GT5P_PACER_LR ERROR_VARIABLE GT5P_PACER_LR_ERR GET "${GT5P_T}" frame_pacer_sleep_lr)
-if(GT5P_PACER_LR_ERR)
-    set(GT5P_PACER_LR "")
+string(JSON GT6_PACER_LR ERROR_VARIABLE GT6_PACER_LR_ERR GET "${GT6_T}" frame_pacer_sleep_lr)
+if(GT6_PACER_LR_ERR)
+    set(GT6_PACER_LR "")
 endif()
 # Screens of a title without .gpb scripts: files that mark them (cellPad
 # PAD_MILESTONE_FILES) and which of those start a race load or are a menu
 # (backend RSX_SCOPE_LABELS). Measured per executable; absent: none.
-string(JSON GT5P_SCREEN_FILES ERROR_VARIABLE GT5P_SCREEN_FILES_ERR GET "${GT5P_T}" screen_files)
-if(GT5P_SCREEN_FILES_ERR)
-    set(GT5P_SCREEN_FILES "")
+string(JSON GT6_SCREEN_FILES ERROR_VARIABLE GT6_SCREEN_FILES_ERR GET "${GT6_T}" screen_files)
+if(GT6_SCREEN_FILES_ERR)
+    set(GT6_SCREEN_FILES "")
 endif()
-string(JSON GT5P_SCOPE_LABELS ERROR_VARIABLE GT5P_SCOPE_LABELS_ERR GET "${GT5P_T}" scope_labels)
-if(GT5P_SCOPE_LABELS_ERR)
-    set(GT5P_SCOPE_LABELS "")
+string(JSON GT6_SCOPE_LABELS ERROR_VARIABLE GT6_SCOPE_LABELS_ERR GET "${GT6_T}" scope_labels)
+if(GT6_SCOPE_LABELS_ERR)
+    set(GT6_SCOPE_LABELS "")
 endif()
 # The settings page's roles for those labels, and the opening movie's label.
-string(JSON GT5P_SCREEN_ROLES ERROR_VARIABLE GT5P_SCREEN_ROLES_ERR GET "${GT5P_T}" screen_roles)
-if(GT5P_SCREEN_ROLES_ERR)
-    set(GT5P_SCREEN_ROLES "")
+string(JSON GT6_SCREEN_ROLES ERROR_VARIABLE GT6_SCREEN_ROLES_ERR GET "${GT6_T}" screen_roles)
+if(GT6_SCREEN_ROLES_ERR)
+    set(GT6_SCREEN_ROLES "")
 endif()
-string(JSON GT5P_MOVIE_SCREEN ERROR_VARIABLE GT5P_MOVIE_SCREEN_ERR GET "${GT5P_T}" movie_screen)
-if(GT5P_MOVIE_SCREEN_ERR)
-    set(GT5P_MOVIE_SCREEN "")
+string(JSON GT6_MOVIE_SCREEN ERROR_VARIABLE GT6_MOVIE_SCREEN_ERR GET "${GT6_T}" movie_screen)
+if(GT6_MOVIE_SCREEN_ERR)
+    set(GT6_MOVIE_SCREEN "")
 endif()
-string(JSON GT5P_INSTALL_PROMPT_FILE ERROR_VARIABLE GT5P_INSTALL_PROMPT_FILE_ERR GET "${GT5P_T}" install_prompt_file)
-if(GT5P_INSTALL_PROMPT_FILE_ERR)
-    set(GT5P_INSTALL_PROMPT_FILE "")
+string(JSON GT6_INSTALL_PROMPT_FILE ERROR_VARIABLE GT6_INSTALL_PROMPT_FILE_ERR GET "${GT6_T}" install_prompt_file)
+if(GT6_INSTALL_PROMPT_FILE_ERR)
+    set(GT6_INSTALL_PROMPT_FILE "")
 endif()
-string(JSON GT5P_ARGV_BASE ERROR_VARIABLE GT5P_ARGV_BASE_ERR GET "${GT5P_T}" argv_base)
-if(GT5P_ARGV_BASE_ERR)
-    set(GT5P_ARGV_BASE "0x00F00000")
+string(JSON GT6_ARGV_BASE ERROR_VARIABLE GT6_ARGV_BASE_ERR GET "${GT6_T}" argv_base)
+if(GT6_ARGV_BASE_ERR)
+    set(GT6_ARGV_BASE "0x00F00000")
 endif()
-string(JSON GT5P_TOP_MENU_WORD ERROR_VARIABLE GT5P_TOP_MENU_WORD_ERR GET "${GT5P_T}" top_menu_word)
-if(GT5P_TOP_MENU_WORD_ERR)
-    set(GT5P_TOP_MENU_WORD "")
+string(JSON GT6_TOP_MENU_WORD ERROR_VARIABLE GT6_TOP_MENU_WORD_ERR GET "${GT6_T}" top_menu_word)
+if(GT6_TOP_MENU_WORD_ERR)
+    set(GT6_TOP_MENU_WORD "")
 endif()
-string(JSON GT5P_OPTIONS_WORD ERROR_VARIABLE GT5P_OPTIONS_WORD_ERR GET "${GT5P_T}" options_word)
-if(GT5P_OPTIONS_WORD_ERR)
-    set(GT5P_OPTIONS_WORD "")
+string(JSON GT6_OPTIONS_WORD ERROR_VARIABLE GT6_OPTIONS_WORD_ERR GET "${GT6_T}" options_word)
+if(GT6_OPTIONS_WORD_ERR)
+    set(GT6_OPTIONS_WORD "")
 endif()
 # vtable of the title's mListBox widget: the settings page finds the race
 # pause bar by it (Phase 117); absent: none.
-string(JSON GT5P_ASPECT_ADDR ERROR_VARIABLE GT5P_ASPECT_ADDR_ERR GET "${GT5P_T}" aspect_16_9_float)
-if(GT5P_ASPECT_ADDR_ERR)
-    set(GT5P_ASPECT_ADDR "")
+string(JSON GT6_ASPECT_ADDR ERROR_VARIABLE GT6_ASPECT_ADDR_ERR GET "${GT6_T}" aspect_16_9_float)
+if(GT6_ASPECT_ADDR_ERR)
+    set(GT6_ASPECT_ADDR "")
 endif()
-string(JSON GT5P_UI_ASPECT_ADDR ERROR_VARIABLE GT5P_UI_ASPECT_ADDR_ERR GET "${GT5P_T}" ui_aspect_16_9_float)
-if(GT5P_UI_ASPECT_ADDR_ERR)
-    set(GT5P_UI_ASPECT_ADDR "")
+string(JSON GT6_UI_ASPECT_ADDR ERROR_VARIABLE GT6_UI_ASPECT_ADDR_ERR GET "${GT6_T}" ui_aspect_16_9_float)
+if(GT6_UI_ASPECT_ADDR_ERR)
+    set(GT6_UI_ASPECT_ADDR "")
 endif()
-string(JSON GT5P_CAM_ASPECT_ADDR ERROR_VARIABLE GT5P_CAM_ASPECT_ADDR_ERR GET "${GT5P_T}" scene_camera_aspect_16_9_float)
-if(GT5P_CAM_ASPECT_ADDR_ERR)
-    set(GT5P_CAM_ASPECT_ADDR "")
+string(JSON GT6_CAM_ASPECT_ADDR ERROR_VARIABLE GT6_CAM_ASPECT_ADDR_ERR GET "${GT6_T}" scene_camera_aspect_16_9_float)
+if(GT6_CAM_ASPECT_ADDR_ERR)
+    set(GT6_CAM_ASPECT_ADDR "")
 endif()
-string(JSON GT5P_LISTBOX_VT ERROR_VARIABLE GT5P_LISTBOX_VT_ERR GET "${GT5P_T}" menu_listbox_vtable)
-if(GT5P_LISTBOX_VT_ERR)
-    set(GT5P_LISTBOX_VT "")
+string(JSON GT6_LISTBOX_VT ERROR_VARIABLE GT6_LISTBOX_VT_ERR GET "${GT6_T}" menu_listbox_vtable)
+if(GT6_LISTBOX_VT_ERR)
+    set(GT6_LISTBOX_VT "")
 endif()
 # Where those objects live (the guest heap); absent: the settings page's default.
-string(JSON GT5P_LISTBOX_RANGE ERROR_VARIABLE GT5P_LISTBOX_RANGE_ERR GET "${GT5P_T}" menu_listbox_range)
-if(GT5P_LISTBOX_RANGE_ERR)
-    set(GT5P_LISTBOX_RANGE "")
+string(JSON GT6_LISTBOX_RANGE ERROR_VARIABLE GT6_LISTBOX_RANGE_ERR GET "${GT6_T}" menu_listbox_range)
+if(GT6_LISTBOX_RANGE_ERR)
+    set(GT6_LISTBOX_RANGE "")
 endif()
-string(JSON GT5P_CHASE_CAM_BSS ERROR_VARIABLE GT5P_CHASE_CAM_BSS_ERR GET "${GT5P_T}" chase_cam_bss)
-if(GT5P_CHASE_CAM_BSS_ERR)
-    set(GT5P_CHASE_CAM_BSS "0")
+string(JSON GT6_CHASE_CAM_BSS ERROR_VARIABLE GT6_CHASE_CAM_BSS_ERR GET "${GT6_T}" chase_cam_bss)
+if(GT6_CHASE_CAM_BSS_ERR)
+    set(GT6_CHASE_CAM_BSS "0")
 endif()
-string(JSON GT5P_CHASE_CAM_V211 ERROR_VARIABLE GT5P_CHASE_CAM_V211_ERR GET "${GT5P_T}" chase_cam_v211)
-if(GT5P_CHASE_CAM_V211_ERR OR NOT GT5P_CHASE_CAM_V211)
-    set(GT5P_CHASE_CAM_V211 0)
+string(JSON GT6_CHASE_CAM_V211 ERROR_VARIABLE GT6_CHASE_CAM_V211_ERR GET "${GT6_T}" chase_cam_v211)
+if(GT6_CHASE_CAM_V211_ERR OR NOT GT6_CHASE_CAM_V211)
+    set(GT6_CHASE_CAM_V211 0)
 else()
-    set(GT5P_CHASE_CAM_V211 1)
+    set(GT6_CHASE_CAM_V211 1)
 endif()
-message(STATUS "game build: ${GT5P_TARGET} (code end ${GT5P_CODE_END}, boot_from=${GT5P_BOOT_FROM})")
+message(STATUS "game build: ${GT6_TARGET} (code end ${GT6_CODE_END}, boot_from=${GT6_BOOT_FROM})")
 
 # =============================================================================
 # Lifted PPU code
@@ -167,16 +167,16 @@ message(STATUS "lifted PPU chunks: ${N_CHUNKS}")
 # all the chunks: set CMAKE_BUILD_PARALLEL_LEVEL=4 first.
 # On by default since Phase 107: out-of-line accessors were about 65% of the
 # race render thread's CPU (14.1 -> 5.8 ms a frame inline). The exe is about
-# 176 MB instead of 97. -DGT5P_VM_INLINE=OFF builds the old way.
-option(GT5P_VM_INLINE "Inline guest memory access in the lifted PPU code" ON)
-if(GT5P_VM_INLINE)
-    set(GT5P_VM_INLINE_H "${PS3RECOMP_DIR}/runtime/ppu/ppu_vm_inline.h")
+# 176 MB instead of 97. -DGT6_VM_INLINE=OFF builds the old way.
+option(GT6_VM_INLINE "Inline guest memory access in the lifted PPU code" ON)
+if(GT6_VM_INLINE)
+    set(GT6_VM_INLINE_H "${PS3RECOMP_DIR}/runtime/ppu/ppu_vm_inline.h")
     if(MSVC)
         set_source_files_properties(${GENERATED_SOURCES} PROPERTIES
-            COMPILE_OPTIONS "/FI${GT5P_VM_INLINE_H}")
+            COMPILE_OPTIONS "/FI${GT6_VM_INLINE_H}")
     else()
         set_source_files_properties(${GENERATED_SOURCES} PROPERTIES
-            COMPILE_OPTIONS "SHELL:-include ${GT5P_VM_INLINE_H}")
+            COMPILE_OPTIONS "SHELL:-include ${GT6_VM_INLINE_H}")
     endif()
     message(STATUS "lifted PPU chunks: guest memory access inline")
 endif()
@@ -185,8 +185,8 @@ endif()
 # (runtime/ppu/ppu_vshuf.h) instead of sixteen-step byte loops, and the
 # per-lane byte swaps of the vector float ops vectorise. Same results bit for
 # bit (scripts/test/ppu_vshuf.py). OFF builds the scalar forms.
-option(GT5P_PPU_SSE41 "Build the lifted PPU code with SSE4.1" ON)
-if(GT5P_PPU_SSE41 AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+option(GT6_PPU_SSE41 "Build the lifted PPU code with SSE4.1" ON)
+if(GT6_PPU_SSE41 AND CMAKE_C_COMPILER_ID MATCHES "Clang")
     set_property(SOURCE ${GENERATED_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-msse4.1")
 endif()
 
@@ -203,16 +203,16 @@ set(PS3RECOMP_PPU_SOURCES
 # Lifted SPU images. All four of this title's SPURS workloads carry the same
 # policy module (the WWS job manager), embedded in EMAIN.ELF rather than loaded
 # from a data file -- see src/gen/spu_workloads.c.
-option(GT5P_ENABLE_SPU "Compile and register the lifted SPU images" ON)
-set(GT5P_SPU_GENERATED_DIR "${CMAKE_SOURCE_DIR}/generated/spu_lifted" CACHE PATH
+option(GT6_ENABLE_SPU "Compile and register the lifted SPU images" ON)
+set(GT6_SPU_GENERATED_DIR "${CMAKE_SOURCE_DIR}/generated/spu_lifted" CACHE PATH
     "Lifted SPU source directory (private codegen experiments may override)")
-option(GT5P_SPU_CODEGEN_HELPERS "Integer SIMD SPU helpers (OFF for rollback)" ON)
-option(GT5P_SPU_SHUFB_OR "Experimental SPU shuffle final OR" OFF)
-if(GT5P_ENABLE_SPU AND GT5P_SPU_CODEGEN_HELPERS AND
+option(GT6_SPU_CODEGEN_HELPERS "Integer SIMD SPU helpers (OFF for rollback)" ON)
+option(GT6_SPU_SHUFB_OR "Experimental SPU shuffle final OR" OFF)
+if(GT6_ENABLE_SPU AND GT6_SPU_CODEGEN_HELPERS AND
    NOT EXISTS "${PS3RECOMP_DIR}/runtime/spu/spu_codegen_helpers.h")
     message(FATAL_ERROR "SPU SIMD helpers require the current runtime patch; see docs/spu-codegen.md")
 endif()
-if(GT5P_ENABLE_SPU AND GT5P_SPU_SHUFB_OR)
+if(GT6_ENABLE_SPU AND GT6_SPU_SHUFB_OR)
     file(READ "${PS3RECOMP_DIR}/runtime/spu/spu_helpers.h" spu_helper_text)
     if(NOT spu_helper_text MATCHES "SPU_SHUFB_OR")
         message(FATAL_ERROR "Shuffle OR requires the private candidate runtime; see docs/spu-codegen.md")
@@ -220,133 +220,133 @@ if(GT5P_ENABLE_SPU AND GT5P_SPU_SHUFB_OR)
 endif()
 # Native replacements hooked into lifted SPU blocks (scripts/spu_native_patch.py).
 # These are always compiled (add_executable below), so their include path must
-# not depend on GT5P_ENABLE_SPU: with SPU off they failed on spu_context.h.
-set_source_files_properties(src/gt5p_spu_native.c PROPERTIES
+# not depend on GT6_ENABLE_SPU: with SPU off they failed on spu_context.h.
+set_source_files_properties(src/gt6_spu_native.c PROPERTIES
     INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu")
 # The car render job's triangle loop as native code (jump hook at b0196FF40 0xAF88,
 # spu_native_hooks); its AVX2 code is chosen at run time.
-set_source_files_properties(src/gt5p_native_cull.c PROPERTIES
+set_source_files_properties(src/gt6_native_cull.c PROPERTIES
     INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
-set_source_files_properties(src/gt5p_native_eiger.c PROPERTIES
+set_source_files_properties(src/gt6_native_eiger.c PROPERTIES
     INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu" COMPILE_OPTIONS "-msse4.1")
-if(GT5P_ENABLE_SPU)
-    file(GLOB GT5P_SPU_LIFTED CONFIGURE_DEPENDS
-        "${GT5P_SPU_GENERATED_DIR}/*/spu_recomp.c")
-    list(LENGTH GT5P_SPU_LIFTED N_SPU)
+if(GT6_ENABLE_SPU)
+    file(GLOB GT6_SPU_LIFTED CONFIGURE_DEPENDS
+        "${GT6_SPU_GENERATED_DIR}/*/spu_recomp.c")
+    list(LENGTH GT6_SPU_LIFTED N_SPU)
     message(STATUS "lifted SPU images: ${N_SPU}")
-    set(GT5P_SPU_SOURCES "${CMAKE_SOURCE_DIR}/${GT5P_SPU_REGISTRY}" ${GT5P_SPU_LIFTED})
+    set(GT6_SPU_SOURCES "${CMAKE_SOURCE_DIR}/${GT6_SPU_REGISTRY}" ${GT6_SPU_LIFTED})
     # The lifted sources include "spu_context.h" relative to the runtime; scope
     # the include to these TUs so the huge PPU chunks keep their cached command.
-    set_source_files_properties(${GT5P_SPU_SOURCES} PROPERTIES
+    set_source_files_properties(${GT6_SPU_SOURCES} PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu")
     # SSE4.1 for the lifted SPU code only. Its helpers (spu_shufb above all)
     # have a vector form behind __SSE4_1__ and fall back to a byte loop without
     # it; that loop was a sixth of the sound job thread. Any CPU with a D3D12
     # GPU has it.
     if(CMAKE_C_COMPILER_ID MATCHES "Clang")
-        set_source_files_properties(${GT5P_SPU_LIFTED} PROPERTIES COMPILE_OPTIONS "-msse4.1")
+        set_source_files_properties(${GT6_SPU_LIFTED} PROPERTIES COMPILE_OPTIONS "-msse4.1")
     endif()
     # The lifted job code without the local-store debug probes (SPU_LS_LOWREAD,
     # the LS watch, SPU_SMC_WATCH, the WWS policy-module probes): every LS
     # access tested them. 1.09-1.13x on the hottest render-job loop (Phase 59).
-    # The runtime and interpreter keep them. GT5P_SPU_PROBES=ON restores them
+    # The runtime and interpreter keep them. GT6_SPU_PROBES=ON restores them
     # in the lifted code too.
-    option(GT5P_SPU_PROBES "Keep the local-store debug probes in lifted SPU code" OFF)
-    if(NOT GT5P_SPU_PROBES)
-        set_source_files_properties(${GT5P_SPU_LIFTED} PROPERTIES COMPILE_DEFINITIONS "SPU_LS_NO_PROBES")
+    option(GT6_SPU_PROBES "Keep the local-store debug probes in lifted SPU code" OFF)
+    if(NOT GT6_SPU_PROBES)
+        set_source_files_properties(${GT6_SPU_LIFTED} PROPERTIES COMPILE_DEFINITIONS "SPU_LS_NO_PROBES")
     endif()
 else()
-    set(GT5P_SPU_SOURCES "")
+    set(GT6_SPU_SOURCES "")
 endif()
-if(GT5P_ENABLE_SPU)
-    foreach(spu_source IN LISTS GT5P_SPU_LIFTED)
-        if(GT5P_SPU_CODEGEN_HELPERS)
+if(GT6_ENABLE_SPU)
+    foreach(spu_source IN LISTS GT6_SPU_LIFTED)
+        if(GT6_SPU_CODEGEN_HELPERS)
             set_property(SOURCE "${spu_source}" APPEND PROPERTY COMPILE_DEFINITIONS SPU_CODEGEN_HELPERS)
         endif()
-        if(GT5P_SPU_SHUFB_OR)
+        if(GT6_SPU_SHUFB_OR)
             set_property(SOURCE "${spu_source}" APPEND PROPERTY COMPILE_DEFINITIONS SPU_SHUFB_OR)
         endif()
     endforeach()
     # Images whose maths relies on the SPU's own float range: exponent 255 is an
     # ordinary large number there (1/0 is one, and 0 times it is 0), where the
     # host reads NaN/Inf. Costs a lane check per float op, so only where needed.
-    string(JSON ext_images ERROR_VARIABLE ext_images_err GET "${GT5P_T}" spu_extended_range_images)
+    string(JSON ext_images ERROR_VARIABLE ext_images_err GET "${GT6_T}" spu_extended_range_images)
     if(NOT ext_images_err AND CMAKE_C_COMPILER_ID MATCHES "Clang")
         string(JSON ext_count LENGTH "${ext_images}")
         math(EXPR ext_last "${ext_count} - 1")
         foreach(i RANGE ${ext_last})
             string(JSON image GET "${ext_images}" ${i})
-            set(ext_source "${GT5P_SPU_GENERATED_DIR}/${image}/spu_recomp.c")
+            set(ext_source "${GT6_SPU_GENERATED_DIR}/${image}/spu_recomp.c")
             if(NOT EXISTS "${ext_source}")
                 message(FATAL_ERROR "spu_extended_range_images: ${image} is not a lifted image")
             endif()
             set_property(SOURCE "${ext_source}" APPEND PROPERTY COMPILE_OPTIONS
-                "/FI${CMAKE_SOURCE_DIR}/src/gt5p_spu_audio_math.h")
+                "/FI${CMAKE_SOURCE_DIR}/src/gt6_spu_audio_math.h")
             set_property(SOURCE "${ext_source}" APPEND PROPERTY COMPILE_DEFINITIONS
-                GT5P_AUDIO_EXTENDED_ZERO=1 GT5P_AUDIO_EXTENDED_RANGE_BUILD=1)
+                GT6_AUDIO_EXTENDED_ZERO=1 GT6_AUDIO_EXTENDED_RANGE_BUILD=1)
         endforeach()
     endif()
     # spu_extended_zero_images: the cheap half only, 0 x extended = 0. For audio
     # images that receive such products but do not make extended values.
-    string(JSON zero_images ERROR_VARIABLE zero_images_err GET "${GT5P_T}" spu_extended_zero_images)
+    string(JSON zero_images ERROR_VARIABLE zero_images_err GET "${GT6_T}" spu_extended_zero_images)
     if(NOT zero_images_err AND CMAKE_C_COMPILER_ID MATCHES "Clang")
         string(JSON zero_count LENGTH "${zero_images}")
         math(EXPR zero_last "${zero_count} - 1")
         foreach(i RANGE ${zero_last})
             string(JSON image GET "${zero_images}" ${i})
-            set(zero_source "${GT5P_SPU_GENERATED_DIR}/${image}/spu_recomp.c")
+            set(zero_source "${GT6_SPU_GENERATED_DIR}/${image}/spu_recomp.c")
             if(NOT EXISTS "${zero_source}")
                 message(FATAL_ERROR "spu_extended_zero_images: ${image} is not a lifted image")
             endif()
             set_property(SOURCE "${zero_source}" APPEND PROPERTY COMPILE_OPTIONS
-                "/FI${CMAKE_SOURCE_DIR}/src/gt5p_spu_audio_math.h")
+                "/FI${CMAKE_SOURCE_DIR}/src/gt6_spu_audio_math.h")
             set_property(SOURCE "${zero_source}" APPEND PROPERTY COMPILE_DEFINITIONS
-                GT5P_AUDIO_EXTENDED_ZERO=1 GT5P_AUDIO_EXTENDED_RANGE_BUILD=0)
+                GT6_AUDIO_EXTENDED_ZERO=1 GT6_AUDIO_EXTENDED_RANGE_BUILD=0)
         endforeach()
     endif()
 endif()
 
 
-add_executable(gt5p
+add_executable(gt6
     src/main.cpp
-    src/gt5p_present.cpp
-    src/gt5p_audio_native.cpp
-    src/gt5p_spin.cpp
-    src/gt5p_script_error.cpp
-    src/gt5p_uifix.cpp
-    src/gt5p_spu_native.c
-    src/gt5p_native_cull.c
-    src/gt5p_native_eiger.c
-    src/gt5p_settings.cpp
-    src/gt5p_patches.cpp
-    src/gt5p_controls.cpp
-    src/gt5p_profview.cpp
-    src/gt5p_debug_export.cpp
-    src/gt5p_settings_ui.cpp
-    src/gt5p_shaderbusy.cpp
-    src/gt5p_glyphs.cpp
-    src/gt5p_keymap.cpp
-    src/gt5p_allocwatch.cpp
-    src/gt5p_bbcount.cpp
-    src/gt5p_longjmp.cpp
-    src/gt5p_guest_eh.cpp
-    ${GT5P_SPU_SOURCES}
+    src/gt6_present.cpp
+    src/gt6_audio_native.cpp
+    src/gt6_spin.cpp
+    src/gt6_script_error.cpp
+    src/gt6_uifix.cpp
+    src/gt6_spu_native.c
+    src/gt6_native_cull.c
+    src/gt6_native_eiger.c
+    src/gt6_settings.cpp
+    src/gt6_patches.cpp
+    src/gt6_controls.cpp
+    src/gt6_profview.cpp
+    src/gt6_debug_export.cpp
+    src/gt6_settings_ui.cpp
+    src/gt6_shaderbusy.cpp
+    src/gt6_glyphs.cpp
+    src/gt6_keymap.cpp
+    src/gt6_allocwatch.cpp
+    src/gt6_bbcount.cpp
+    src/gt6_longjmp.cpp
+    src/gt6_guest_eh.cpp
+    ${GT6_SPU_SOURCES}
     src/gen/ppu_hle_nids.cpp    # generated: NID -> ps3recomp lib handler
     ${PS3RECOMP_PPU_SOURCES}
     ${GENERATED_SOURCES}
 )
-set_target_properties(gt5p PROPERTIES OUTPUT_NAME "${GT5P_EXE_NAME}")
+set_target_properties(gt6 PROPERTIES OUTPUT_NAME "${GT6_EXE_NAME}")
 # Keep main.cpp's code at the start of .text in profile-guided builds: lld-link's
 # call-graph sort put hot renderer/lifted functions there instead, and
 # Bitdefender's Gen:Variant.Lazy scores the start of .text (every PGO release
 # 0.1.4-0.1.10 was flagged; docs/release-av.md). pgocc.py also compiles
-# main.cpp without the profile. Rollback: -DGT5P_PGO_CG_SORT=ON.
-option(GT5P_PGO_CG_SORT "lld-link call-graph profile sort (moves main.cpp off the start of .text)" OFF)
-if(NOT GT5P_PGO_CG_SORT AND CMAKE_LINKER MATCHES "lld-link")
-    target_link_options(gt5p PRIVATE /call-graph-profile-sort:no)
+# main.cpp without the profile. Rollback: -DGT6_PGO_CG_SORT=ON.
+option(GT6_PGO_CG_SORT "lld-link call-graph profile sort (moves main.cpp off the start of .text)" OFF)
+if(NOT GT6_PGO_CG_SORT AND CMAKE_LINKER MATCHES "lld-link")
+    target_link_options(gt6 PRIVATE /call-graph-profile-sort:no)
 endif()
 
-target_include_directories(gt5p PRIVATE
+target_include_directories(gt6 PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/src/compat      # <dirent.h>/<unistd.h> shims for ppu_fs.cpp
     ${CMAKE_SOURCE_DIR}/generated       # ppu_recomp.h
@@ -362,113 +362,113 @@ target_include_directories(gt5p PRIVATE
 # before its own tag (0.1.4's reports said v0.1.3-66-...).
 execute_process(COMMAND git rev-parse --short=12 HEAD
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    OUTPUT_VARIABLE GT5P_REPORT_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    OUTPUT_VARIABLE GT6_REPORT_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 execute_process(COMMAND git status --porcelain --untracked-files=no
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    OUTPUT_VARIABLE GT5P_REPORT_DIRTY OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-if(NOT GT5P_REPORT_COMMIT)
-    set(GT5P_REPORT_COMMIT "unknown")
+    OUTPUT_VARIABLE GT6_REPORT_DIRTY OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT GT6_REPORT_COMMIT)
+    set(GT6_REPORT_COMMIT "unknown")
 endif()
-if(GT5P_REPORT_DIRTY)
-    string(APPEND GT5P_REPORT_COMMIT "-modified")
+if(GT6_REPORT_DIRTY)
+    string(APPEND GT6_REPORT_COMMIT "-modified")
 endif()
-set(GT5P_REPORT_REVISION "v${PROJECT_VERSION} (commit ${GT5P_REPORT_COMMIT})")
-configure_file(src/gt5p_build_info.h.in gt5p_build_info.h @ONLY)
-set_source_files_properties(src/gt5p_debug_export.cpp src/gt5p_present.cpp PROPERTIES
+set(GT6_REPORT_REVISION "v${PROJECT_VERSION} (commit ${GT6_REPORT_COMMIT})")
+configure_file(src/gt6_build_info.h.in gt6_build_info.h @ONLY)
+set_source_files_properties(src/gt6_debug_export.cpp src/gt6_present.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}")
 
 # Scoped to main.cpp, the only file that reads them. On the whole target, any
 # change to one of these recompiles every lifted chunk -- ten files of ~35 MB
 # each, enough at once to exhaust memory.
-set(GT5P_MAIN_DEFS
-    "GT5P_TITLE_ID=\"${GT5P_TITLE}\""
-    "GT5P_CODE_END=${GT5P_CODE_END}u"
-    "GT5P_BOOT_FROM=\"${GT5P_BOOT_FROM}\""
-    "GT5P_GCM_CTRL_BASE=${GT5P_GCM_CTRL_BASE}u"
-    "GT5P_PACER_LR=\"${GT5P_PACER_LR}\""
-    "GT5P_SCREEN_FILES=\"${GT5P_SCREEN_FILES}\""
-    "GT5P_SCOPE_LABELS=\"${GT5P_SCOPE_LABELS}\""
-    "GT5P_SCREEN_ROLES=\"${GT5P_SCREEN_ROLES}\""
-    "GT5P_MOVIE_SCREEN=\"${GT5P_MOVIE_SCREEN}\""
-    "GT5P_INSTALL_PROMPT_FILE=\"${GT5P_INSTALL_PROMPT_FILE}\""
-    "GT5P_ARGV_BASE=${GT5P_ARGV_BASE}u"
-    "GT5P_TOP_MENU_WORD=\"${GT5P_TOP_MENU_WORD}\""
-    "GT5P_OPTIONS_WORD=\"${GT5P_OPTIONS_WORD}\""
-    "GT5P_LISTBOX_VT=\"${GT5P_LISTBOX_VT}\""
-    "GT5P_LISTBOX_RANGE=\"${GT5P_LISTBOX_RANGE}\""
-    "GT5P_ASPECT_ADDR=\"${GT5P_ASPECT_ADDR}\""
-    "GT5P_UI_ASPECT_ADDR=\"${GT5P_UI_ASPECT_ADDR}\""
-    "GT5P_CAM_ASPECT_ADDR=\"${GT5P_CAM_ASPECT_ADDR}\"")
-if(GT5P_HDD_TITLE)
-    list(APPEND GT5P_MAIN_DEFS "GT5P_HDD_TITLE=1")
+set(GT6_MAIN_DEFS
+    "GT6_TITLE_ID=\"${GT6_TITLE}\""
+    "GT6_CODE_END=${GT6_CODE_END}u"
+    "GT6_BOOT_FROM=\"${GT6_BOOT_FROM}\""
+    "GT6_GCM_CTRL_BASE=${GT6_GCM_CTRL_BASE}u"
+    "GT6_PACER_LR=\"${GT6_PACER_LR}\""
+    "GT6_SCREEN_FILES=\"${GT6_SCREEN_FILES}\""
+    "GT6_SCOPE_LABELS=\"${GT6_SCOPE_LABELS}\""
+    "GT6_SCREEN_ROLES=\"${GT6_SCREEN_ROLES}\""
+    "GT6_MOVIE_SCREEN=\"${GT6_MOVIE_SCREEN}\""
+    "GT6_INSTALL_PROMPT_FILE=\"${GT6_INSTALL_PROMPT_FILE}\""
+    "GT6_ARGV_BASE=${GT6_ARGV_BASE}u"
+    "GT6_TOP_MENU_WORD=\"${GT6_TOP_MENU_WORD}\""
+    "GT6_OPTIONS_WORD=\"${GT6_OPTIONS_WORD}\""
+    "GT6_LISTBOX_VT=\"${GT6_LISTBOX_VT}\""
+    "GT6_LISTBOX_RANGE=\"${GT6_LISTBOX_RANGE}\""
+    "GT6_ASPECT_ADDR=\"${GT6_ASPECT_ADDR}\""
+    "GT6_UI_ASPECT_ADDR=\"${GT6_UI_ASPECT_ADDR}\""
+    "GT6_CAM_ASPECT_ADDR=\"${GT6_CAM_ASPECT_ADDR}\"")
+if(GT6_HDD_TITLE)
+    list(APPEND GT6_MAIN_DEFS "GT6_HDD_TITLE=1")
 endif()
-if(GT5P_SYNTH_DONE)
-    list(APPEND GT5P_MAIN_DEFS "GT5P_SPURS_SYNTH_DONE=1")
+if(GT6_SYNTH_DONE)
+    list(APPEND GT6_MAIN_DEFS "GT6_SPURS_SYNTH_DONE=1")
 else()
-    list(APPEND GT5P_MAIN_DEFS "GT5P_SPURS_SYNTH_DONE=0")
+    list(APPEND GT6_MAIN_DEFS "GT6_SPURS_SYNTH_DONE=0")
 endif()
-list(APPEND GT5P_MAIN_DEFS "GT5P_SPU_SN_DEFER=${GT5P_SN_DEFER}")
+list(APPEND GT6_MAIN_DEFS "GT6_SPU_SN_DEFER=${GT6_SN_DEFER}")
 # Without SPU the registry (spu_registry) is not compiled, so main.cpp must not
-# call gt5p_spu_register_all (it failed to link with GT5P_ENABLE_SPU=OFF).
-if(GT5P_ENABLE_SPU)
-    list(APPEND GT5P_MAIN_DEFS "GT5P_ENABLE_SPU=1")
+# call gt6_spu_register_all (it failed to link with GT6_ENABLE_SPU=OFF).
+if(GT6_ENABLE_SPU)
+    list(APPEND GT6_MAIN_DEFS "GT6_ENABLE_SPU=1")
 else()
-    list(APPEND GT5P_MAIN_DEFS "GT5P_ENABLE_SPU=0")
+    list(APPEND GT6_MAIN_DEFS "GT6_ENABLE_SPU=0")
 endif()
-set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_MAIN_DEFS}")
+set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS "${GT6_MAIN_DEFS}")
 # Native controller facts belong to this executable, never to another target.
-set(GT5P_CONTROLS_DEFS "")
+set(GT6_CONTROLS_DEFS "")
 foreach(key IN ITEMS core vtable get set load save)
-    string(JSON value ERROR_VARIABLE missing GET "${GT5P_T}" "controls_${key}")
+    string(JSON value ERROR_VARIABLE missing GET "${GT6_T}" "controls_${key}")
     if(missing)
         set(value 0)
     endif()
     string(TOUPPER "${key}" upper)
-    list(APPEND GT5P_CONTROLS_DEFS "GT5P_CONTROLS_${upper}=${value}u")
+    list(APPEND GT6_CONTROLS_DEFS "GT6_CONTROLS_${upper}=${value}u")
 endforeach()
-set_source_files_properties(src/gt5p_controls.cpp PROPERTIES COMPILE_DEFINITIONS "${GT5P_CONTROLS_DEFS}")
-set_source_files_properties(src/gt5p_patches.cpp PROPERTIES COMPILE_DEFINITIONS
-    "GT5P_CHASE_CAM_BSS=${GT5P_CHASE_CAM_BSS}u;GT5P_CHASE_CAM_V211=${GT5P_CHASE_CAM_V211}")
+set_source_files_properties(src/gt6_controls.cpp PROPERTIES COMPILE_DEFINITIONS "${GT6_CONTROLS_DEFS}")
+set_source_files_properties(src/gt6_patches.cpp PROPERTIES COMPILE_DEFINITIONS
+    "GT6_CHASE_CAM_BSS=${GT6_CHASE_CAM_BSS}u;GT6_CHASE_CAM_V211=${GT6_CHASE_CAM_V211}")
 
-if(GT5P_TITLE STREQUAL "BCUS98114")
-    set_source_files_properties(src/gt5p_present.cpp PROPERTIES
-        COMPILE_DEFINITIONS "GT5P_DEFAULT_WINDOW_TITLE=\"Gran Turismo 5 (ps3recomp)\"")
+if(GT6_TITLE STREQUAL "BCUS98114")
+    set_source_files_properties(src/gt6_present.cpp PROPERTIES
+        COMPILE_DEFINITIONS "GT6_DEFAULT_WINDOW_TITLE=\"Gran Turismo 6 (ps3recomp)\"")
 endif()
-# toml++ (MIT, external/tomlplusplus, v3.4.0) for gt5p_settings.toml. Scoped to
+# toml++ (MIT, external/tomlplusplus, v3.4.0) for gt6_settings.toml. Scoped to
 # the one file that uses it, like the definitions above, so adding it does not
 # change the lifted chunks' command lines and rebuild them.
-set_source_files_properties(src/gt5p_settings.cpp PROPERTIES
+set_source_files_properties(src/gt6_settings.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/external/tomlplusplus")
 
-target_link_libraries(gt5p PRIVATE ps3recomp_runtime)
+target_link_libraries(gt6 PRIVATE ps3recomp_runtime)
 
 # Private CPU-specific copies of target-specific audio and profiled render images.
 # Derived aliases and lifted source stay under build/; baseline SSE images remain available.
-string(JSON GT5P_AUDIO_IMAGES ERROR_VARIABLE GT5P_AUDIO_IMAGES_ERR GET "${GT5P_T}" audio_native_images)
-option(GT5P_AUDIO_EXTENDED_ZERO "Fix SPU extended/zero arithmetic in audio images" ON)
-option(GT5P_NATIVE_SPU_HOOKS "Native fast blocks in the FMA copies of audio images (audio_native_hooks)" ON)
-if(GT5P_ENABLE_SPU AND NOT GT5P_AUDIO_IMAGES_ERR AND WIN32 AND CMAKE_C_COMPILER_ID MATCHES "Clang")
-    string(JSON image_count LENGTH "${GT5P_AUDIO_IMAGES}")
+string(JSON GT6_AUDIO_IMAGES ERROR_VARIABLE GT6_AUDIO_IMAGES_ERR GET "${GT6_T}" audio_native_images)
+option(GT6_AUDIO_EXTENDED_ZERO "Fix SPU extended/zero arithmetic in audio images" ON)
+option(GT6_NATIVE_SPU_HOOKS "Native fast blocks in the FMA copies of audio images (audio_native_hooks)" ON)
+if(GT6_ENABLE_SPU AND NOT GT6_AUDIO_IMAGES_ERR AND WIN32 AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+    string(JSON image_count LENGTH "${GT6_AUDIO_IMAGES}")
     math(EXPR image_last "${image_count} - 1")
     set(audio_images "")
     set(audio_math_images "")
-    string(JSON math_images ERROR_VARIABLE math_images_err GET "${GT5P_T}" audio_extended_zero_images)
+    string(JSON math_images ERROR_VARIABLE math_images_err GET "${GT6_T}" audio_extended_zero_images)
     # Extended-range recomputation in those images: only where a target's
     # audio needs it (2.11); it costs every float op a lane check.
-    string(JSON audio_range ERROR_VARIABLE audio_range_err GET "${GT5P_T}" audio_extended_range)
-    set(audio_range_def "GT5P_AUDIO_EXTENDED_RANGE_BUILD=0")
+    string(JSON audio_range ERROR_VARIABLE audio_range_err GET "${GT6_T}" audio_extended_range)
+    set(audio_range_def "GT6_AUDIO_EXTENDED_RANGE_BUILD=0")
     if(NOT audio_range_err AND audio_range)
-        set(audio_range_def "GT5P_AUDIO_EXTENDED_RANGE_BUILD=1")
+        set(audio_range_def "GT6_AUDIO_EXTENDED_RANGE_BUILD=1")
     endif()
     # audio_extended_range_images: only these images get the range check (2.11:
     # the EQ, j0B07CA3D, which makes the extended values). In every image it
     # doubled the audio job time and the chain underran (482-511 underruns,
     # 39-53% silent in a race); EQ only: 1 underrun, no NaN with scrubbing off.
-    # -DGT5P_AUDIO_RANGE_ALL=ON: every audio_extended_zero_images entry, as 0.1.11.
-    option(GT5P_AUDIO_RANGE_ALL "Extended-range check in every audio math image" OFF)
-    string(JSON audio_range_images ERROR_VARIABLE audio_range_images_err GET "${GT5P_T}" audio_extended_range_images)
+    # -DGT6_AUDIO_RANGE_ALL=ON: every audio_extended_zero_images entry, as 0.1.11.
+    option(GT6_AUDIO_RANGE_ALL "Extended-range check in every audio math image" OFF)
+    string(JSON audio_range_images ERROR_VARIABLE audio_range_images_err GET "${GT6_T}" audio_extended_range_images)
     set(audio_range_list "")
-    if(NOT audio_range_images_err AND NOT GT5P_AUDIO_RANGE_ALL)
+    if(NOT audio_range_images_err AND NOT GT6_AUDIO_RANGE_ALL)
         string(JSON range_count LENGTH "${audio_range_images}")
         math(EXPR range_last "${range_count} - 1")
         foreach(i RANGE ${range_last})
@@ -477,10 +477,10 @@ if(GT5P_ENABLE_SPU AND NOT GT5P_AUDIO_IMAGES_ERR AND WIN32 AND CMAKE_C_COMPILER_
         endforeach()
     endif()
     # The range define for one image: the target's, narrowed to the list when one is given.
-    function(gt5p_audio_range_def image out)
+    function(gt6_audio_range_def image out)
         set(def "${audio_range_def}")
         if(audio_range_list AND NOT image IN_LIST audio_range_list)
-            set(def "GT5P_AUDIO_EXTENDED_RANGE_BUILD=0")
+            set(def "GT6_AUDIO_EXTENDED_RANGE_BUILD=0")
         endif()
         set(${out} "${def}" PARENT_SCOPE)
     endfunction()
@@ -490,23 +490,23 @@ if(GT5P_ENABLE_SPU AND NOT GT5P_AUDIO_IMAGES_ERR AND WIN32 AND CMAKE_C_COMPILER_
         foreach(i RANGE ${math_last})
             string(JSON image GET "${math_images}" ${i})
             list(APPEND audio_math_images "${image}")
-            set_property(SOURCE "${GT5P_SPU_GENERATED_DIR}/${image}/spu_recomp.c"
+            set_property(SOURCE "${GT6_SPU_GENERATED_DIR}/${image}/spu_recomp.c"
                 APPEND PROPERTY COMPILE_OPTIONS
-                "/FI${CMAKE_SOURCE_DIR}/src/gt5p_spu_audio_math.h")
-            gt5p_audio_range_def("${image}" image_range_def)
-            set_property(SOURCE "${GT5P_SPU_GENERATED_DIR}/${image}/spu_recomp.c"
-                APPEND PROPERTY COMPILE_DEFINITIONS "GT5P_AUDIO_EXTENDED_ZERO=$<BOOL:${GT5P_AUDIO_EXTENDED_ZERO}>" "${image_range_def}")
+                "/FI${CMAKE_SOURCE_DIR}/src/gt6_spu_audio_math.h")
+            gt6_audio_range_def("${image}" image_range_def)
+            set_property(SOURCE "${GT6_SPU_GENERATED_DIR}/${image}/spu_recomp.c"
+                APPEND PROPERTY COMPILE_DEFINITIONS "GT6_AUDIO_EXTENDED_ZERO=$<BOOL:${GT6_AUDIO_EXTENDED_ZERO}>" "${image_range_def}")
         endforeach()
     endif()
     set(audio_manifest "/* Target-specific identities; generated from targets.json. */\n")
     foreach(i RANGE ${image_last})
-        string(JSON image GET "${GT5P_AUDIO_IMAGES}" ${i} 0)
-        string(JSON fingerprint GET "${GT5P_AUDIO_IMAGES}" ${i} 1)
-        string(JSON image_id GET "${GT5P_AUDIO_IMAGES}" ${i} 2)
+        string(JSON image GET "${GT6_AUDIO_IMAGES}" ${i} 0)
+        string(JSON fingerprint GET "${GT6_AUDIO_IMAGES}" ${i} 1)
+        string(JSON image_id GET "${GT6_AUDIO_IMAGES}" ${i} 2)
         list(APPEND audio_images "${image}")
         string(APPEND audio_manifest "AUDIO_IMAGE(${image}, ${fingerprint}ULL, ${image_id})\n")
     endforeach()
-    string(JSON spu_images ERROR_VARIABLE spu_images_err GET "${GT5P_T}" spu_fma_images)
+    string(JSON spu_images ERROR_VARIABLE spu_images_err GET "${GT6_T}" spu_fma_images)
     if(NOT spu_images_err)
         string(JSON spu_count LENGTH "${spu_images}")
         math(EXPR spu_last "${spu_count} - 1")
@@ -520,45 +520,45 @@ if(GT5P_ENABLE_SPU AND NOT GT5P_AUDIO_IMAGES_ERR AND WIN32 AND CMAKE_C_COMPILER_
             string(APPEND audio_manifest "SPU_IMAGE(${image}, ${fingerprint}ULL, ${image_id}, ${ea}, ${span})\n")
         endforeach()
     endif()
-    set(GT5P_AUDIO_NATIVE_AVAILABLE TRUE)
+    set(GT6_AUDIO_NATIVE_AVAILABLE TRUE)
     foreach(image IN LISTS audio_images)
-        set(image_dir "${GT5P_SPU_GENERATED_DIR}/${image}")
+        set(image_dir "${GT6_SPU_GENERATED_DIR}/${image}")
         if(NOT EXISTS "${image_dir}/spu_recomp.c" OR NOT EXISTS "${image_dir}/spu_recomp.h")
-            set(GT5P_AUDIO_NATIVE_AVAILABLE FALSE)
+            set(GT6_AUDIO_NATIVE_AVAILABLE FALSE)
         endif()
     endforeach()
-    if(GT5P_AUDIO_NATIVE_AVAILABLE)
-        file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/gt5p_audio_images.inc" CONTENT "${audio_manifest}" @ONLY)
+    if(GT6_AUDIO_NATIVE_AVAILABLE)
+        file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/gt6_audio_images.inc" CONTENT "${audio_manifest}" @ONLY)
         foreach(image IN LISTS audio_images)
-            set(image_dir "${GT5P_SPU_GENERATED_DIR}/${image}")
+            set(image_dir "${GT6_SPU_GENERATED_DIR}/${image}")
             file(READ "${image_dir}/spu_recomp.h" image_header)
-            string(REGEX MATCHALL "gt5p_${image}_[A-Za-z0-9_]+" image_symbols "${image_header}")
+            string(REGEX MATCHALL "gt6_${image}_[A-Za-z0-9_]+" image_symbols "${image_header}")
             list(REMOVE_DUPLICATES image_symbols)
-            set(wrapper "#define spu_register_function gt5p_audio_register_function\n")
+            set(wrapper "#define spu_register_function gt6_audio_register_function\n")
             foreach(sym IN LISTS image_symbols)
-                string(REPLACE "gt5p_" "gt5p_audio_" alternate "${sym}")
+                string(REPLACE "gt6_" "gt6_audio_" alternate "${sym}")
                 string(APPEND wrapper "#define ${sym} ${alternate}\n")
             endforeach()
             # Native fast blocks for this image (audio_native_hooks in
-            # config/targets.json; GT5P_NATIVE_SPU_HOOKS=OFF builds none): the
+            # config/targets.json; GT6_NATIVE_SPU_HOOKS=OFF builds none): the
             # FMA copy is compiled from a copy of the lifted file in which the
             # hooked definitions are renamed ..._orig, and the native source
             # defines the original names, so lifted callers and the registry
             # reach it. The portable copy is never hooked.
             set(hook_source "")
             set(hook_functions "")
-            if(GT5P_NATIVE_SPU_HOOKS)
-                string(JSON n_hooks ERROR_VARIABLE hooks_err LENGTH "${GT5P_T}" audio_native_hooks)
+            if(GT6_NATIVE_SPU_HOOKS)
+                string(JSON n_hooks ERROR_VARIABLE hooks_err LENGTH "${GT6_T}" audio_native_hooks)
                 if(NOT hooks_err AND n_hooks GREATER 0)
                     math(EXPR last_hook "${n_hooks} - 1")
                     foreach(h RANGE ${last_hook})
-                        string(JSON hook_image GET "${GT5P_T}" audio_native_hooks ${h} 0)
+                        string(JSON hook_image GET "${GT6_T}" audio_native_hooks ${h} 0)
                         if(hook_image STREQUAL image)
-                            string(JSON hook_source GET "${GT5P_T}" audio_native_hooks ${h} 1)
-                            string(JSON n_fn LENGTH "${GT5P_T}" audio_native_hooks ${h} 2)
+                            string(JSON hook_source GET "${GT6_T}" audio_native_hooks ${h} 1)
+                            string(JSON n_fn LENGTH "${GT6_T}" audio_native_hooks ${h} 2)
                             math(EXPR last_fn "${n_fn} - 1")
                             foreach(f RANGE ${last_fn})
-                                string(JSON fn GET "${GT5P_T}" audio_native_hooks ${h} 2 ${f})
+                                string(JSON fn GET "${GT6_T}" audio_native_hooks ${h} 2 ${f})
                                 list(APPEND hook_functions "${fn}")
                             endforeach()
                         endif()
@@ -568,24 +568,24 @@ if(GT5P_ENABLE_SPU AND NOT GT5P_AUDIO_IMAGES_ERR AND WIN32 AND CMAKE_C_COMPILER_
             if(hook_source)
                 file(READ "${image_dir}/spu_recomp.c" hooked_text)
                 foreach(fn IN LISTS hook_functions)
-                    set(def "void gt5p_${image}_spu_func_${fn}(spu_context* ctx) {")
+                    set(def "void gt6_${image}_spu_func_${fn}(spu_context* ctx) {")
                     string(FIND "${hooked_text}" "${def}" at)
                     if(at LESS 0)
                         message(FATAL_ERROR "audio_native_hooks: ${image} has no lifted function ${fn} (re-lift?)")
                     endif()
-                    string(REPLACE "${def}" "void gt5p_${image}_spu_func_${fn}_orig(spu_context* ctx) {" hooked_text "${hooked_text}")
-                    string(APPEND wrapper "#define gt5p_${image}_spu_func_${fn}_orig gt5p_audio_${image}_spu_func_${fn}_orig\n")
+                    string(REPLACE "${def}" "void gt6_${image}_spu_func_${fn}_orig(spu_context* ctx) {" hooked_text "${hooked_text}")
+                    string(APPEND wrapper "#define gt6_${image}_spu_func_${fn}_orig gt6_audio_${image}_spu_func_${fn}_orig\n")
                 endforeach()
                 file(WRITE "${CMAKE_BINARY_DIR}/hooked_${image}.c.tmp" "${hooked_text}")
                 configure_file("${CMAKE_BINARY_DIR}/hooked_${image}.c.tmp" "${CMAKE_BINARY_DIR}/hooked_${image}.c" COPYONLY)
                 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${image_dir}/spu_recomp.c")
                 string(APPEND wrapper "#include \"${CMAKE_BINARY_DIR}/hooked_${image}.c\"\n")
                 set(hook_native "${CMAKE_SOURCE_DIR}/${hook_source}")
-                target_sources(gt5p PRIVATE "${hook_native}")
+                target_sources(gt6 PRIVATE "${hook_native}")
                 set_source_files_properties("${hook_native}" PROPERTIES
                     COMPILE_OPTIONS "-msse4.1;-mfma"
                     INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu;${image_dir}")
-                if(NOT GT5P_SPU_PROBES)
+                if(NOT GT6_SPU_PROBES)
                     set_property(SOURCE "${hook_native}" APPEND PROPERTY COMPILE_DEFINITIONS "SPU_LS_NO_PROBES")
                 endif()
                 message(STATUS "audio image ${image}: native hooks ${hook_functions} (${hook_source})")
@@ -594,17 +594,17 @@ if(GT5P_ENABLE_SPU AND NOT GT5P_AUDIO_IMAGES_ERR AND WIN32 AND CMAKE_C_COMPILER_
             endif()
             set(native_source "${CMAKE_BINARY_DIR}/audio_native_${image}.c")
             file(CONFIGURE OUTPUT "${native_source}" CONTENT "${wrapper}" @ONLY)
-            target_sources(gt5p PRIVATE "${native_source}")
-            if(GT5P_SPU_CODEGEN_HELPERS)
+            target_sources(gt6 PRIVATE "${native_source}")
+            if(GT6_SPU_CODEGEN_HELPERS)
                 set_property(SOURCE "${native_source}" APPEND PROPERTY COMPILE_DEFINITIONS SPU_CODEGEN_HELPERS)
             endif()
-            if(GT5P_SPU_SHUFB_OR)
+            if(GT6_SPU_SHUFB_OR)
                 set_property(SOURCE "${native_source}" APPEND PROPERTY COMPILE_DEFINITIONS SPU_SHUFB_OR)
             endif()
             set_source_files_properties("${native_source}" PROPERTIES
                 COMPILE_OPTIONS "-msse4.1;-mfma"
                 INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu;${image_dir}")
-            if(NOT GT5P_SPU_PROBES)
+            if(NOT GT6_SPU_PROBES)
                 set_property(SOURCE "${native_source}" APPEND PROPERTY COMPILE_DEFINITIONS "SPU_LS_NO_PROBES")
             endif()
             if(image IN_LIST audio_math_images)
@@ -613,138 +613,138 @@ if(GT5P_ENABLE_SPU AND NOT GT5P_AUDIO_IMAGES_ERR AND WIN32 AND CMAKE_C_COMPILER_
                 # Render images sharing this native-build loop are excluded.
                 set_property(SOURCE "${native_source}"
                     APPEND PROPERTY COMPILE_OPTIONS
-                    "/FI${CMAKE_SOURCE_DIR}/src/gt5p_spu_audio_math.h")
-                gt5p_audio_range_def("${image}" image_range_def)
+                    "/FI${CMAKE_SOURCE_DIR}/src/gt6_spu_audio_math.h")
+                gt6_audio_range_def("${image}" image_range_def)
                 set_property(SOURCE "${native_source}" APPEND PROPERTY COMPILE_DEFINITIONS
-                    "GT5P_AUDIO_EXTENDED_ZERO=$<BOOL:${GT5P_AUDIO_EXTENDED_ZERO}>" "${image_range_def}")
+                    "GT6_AUDIO_EXTENDED_ZERO=$<BOOL:${GT6_AUDIO_EXTENDED_ZERO}>" "${image_range_def}")
             endif()
         endforeach()
-        set_source_files_properties(src/gt5p_audio_native.cpp PROPERTIES
-            COMPILE_DEFINITIONS "GT5P_HAVE_AUDIO_NATIVE=1"
+        set_source_files_properties(src/gt6_audio_native.cpp PROPERTIES
+            COMPILE_DEFINITIONS "GT6_HAVE_AUDIO_NATIVE=1"
             INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu;${CMAKE_BINARY_DIR}")
     endif()
 endif()
 
 if(WIN32)
     enable_language(RC)
-    configure_file(src/pt5.rc.in "${CMAKE_CURRENT_BINARY_DIR}/pt5.rc" @ONLY)
-    target_sources(gt5p PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/pt5.rc")
-    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/pt5.rc" PROPERTIES
-        OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/assets/branding/pt5.ico")
-    if(GT5P_TARGET STREQUAL "BCUS98114-v104" OR GT5P_TARGET STREQUAL "BCUS98114-v211")
-        file(READ "${CMAKE_SOURCE_DIR}/config/pt5-player.json" PT5_PLAYER)
-        string(JSON PT5_ELF_SHA256 GET "${PT5_PLAYER}" elf_sha256)
-        string(JSON PT5_ELF_BYTES GET "${PT5_PLAYER}" elf_bytes)
-        string(JSON PT5_ELF_211_SHA256 GET "${PT5_PLAYER}" targets BCUS98114-v211 elf_sha256)
-        string(JSON PT5_ELF_211_BYTES GET "${PT5_PLAYER}" targets BCUS98114-v211 elf_bytes)
-        string(JSON PT5_DISC_PKG_SHA256 GET "${PT5_PLAYER}" disc_pkg_sha256)
-        string(JSON PT5_DISC_PKG_BYTES GET "${PT5_PLAYER}" disc_pkg_bytes)
-        string(JSON PT5_DISC_PKG_INSTALLED_FILES GET "${PT5_PLAYER}" disc_pkg_installed_files)
-        string(JSON PT5_DISC_PKG_INSTALLED_BYTES GET "${PT5_PLAYER}" disc_pkg_installed_bytes)
-        string(JSON PT5_RPCS3_URL GET "${PT5_PLAYER}" rpcs3_url)
-        string(JSON PT5_RPCS3_SHA256 GET "${PT5_PLAYER}" rpcs3_sha256)
-        string(JSON PT5_RPCS3_BYTES GET "${PT5_PLAYER}" rpcs3_bytes)
-        string(JSON PT5_SEVENZIP_URL GET "${PT5_PLAYER}" sevenzip_url)
-        string(JSON PT5_SEVENZIP_SHA256 GET "${PT5_PLAYER}" sevenzip_sha256)
-        string(JSON PT5_SEVENZIP_BYTES GET "${PT5_PLAYER}" sevenzip_bytes)
+    configure_file(src/slipstream.rc.in "${CMAKE_CURRENT_BINARY_DIR}/slipstream.rc" @ONLY)
+    target_sources(gt6 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/slipstream.rc")
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/slipstream.rc" PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/assets/branding/slipstream.ico")
+    if(GT6_TARGET STREQUAL "BCUS98114-v104" OR GT6_TARGET STREQUAL "BCUS98114-v211")
+        file(READ "${CMAKE_SOURCE_DIR}/config/slipstream-player.json" SLIPSTREAM_PLAYER)
+        string(JSON SLIPSTREAM_ELF_SHA256 GET "${SLIPSTREAM_PLAYER}" elf_sha256)
+        string(JSON SLIPSTREAM_ELF_BYTES GET "${SLIPSTREAM_PLAYER}" elf_bytes)
+        string(JSON SLIPSTREAM_ELF_211_SHA256 GET "${SLIPSTREAM_PLAYER}" targets BCUS98114-v211 elf_sha256)
+        string(JSON SLIPSTREAM_ELF_211_BYTES GET "${SLIPSTREAM_PLAYER}" targets BCUS98114-v211 elf_bytes)
+        string(JSON SLIPSTREAM_DISC_PKG_SHA256 GET "${SLIPSTREAM_PLAYER}" disc_pkg_sha256)
+        string(JSON SLIPSTREAM_DISC_PKG_BYTES GET "${SLIPSTREAM_PLAYER}" disc_pkg_bytes)
+        string(JSON SLIPSTREAM_DISC_PKG_INSTALLED_FILES GET "${SLIPSTREAM_PLAYER}" disc_pkg_installed_files)
+        string(JSON SLIPSTREAM_DISC_PKG_INSTALLED_BYTES GET "${SLIPSTREAM_PLAYER}" disc_pkg_installed_bytes)
+        string(JSON SLIPSTREAM_RPCS3_URL GET "${SLIPSTREAM_PLAYER}" rpcs3_url)
+        string(JSON SLIPSTREAM_RPCS3_SHA256 GET "${SLIPSTREAM_PLAYER}" rpcs3_sha256)
+        string(JSON SLIPSTREAM_RPCS3_BYTES GET "${SLIPSTREAM_PLAYER}" rpcs3_bytes)
+        string(JSON SLIPSTREAM_SEVENZIP_URL GET "${SLIPSTREAM_PLAYER}" sevenzip_url)
+        string(JSON SLIPSTREAM_SEVENZIP_SHA256 GET "${SLIPSTREAM_PLAYER}" sevenzip_sha256)
+        string(JSON SLIPSTREAM_SEVENZIP_BYTES GET "${SLIPSTREAM_PLAYER}" sevenzip_bytes)
         # Where the launcher's crash report opens a new issue (launcher/crash_report.h).
-        set(PT5_ISSUES_URL "https://github.com/mathewdouglas/Project-Tourline-5/issues/new"
+        set(SLIPSTREAM_ISSUES_URL "https://github.com/404beast/Project-Slipstream/issues/new"
             CACHE STRING "New-issue page the crash report opens")
-        configure_file(launcher/pt5_launcher_config.h.in pt5_launcher_config.h @ONLY)
-        configure_file(launcher/launcher.rc.in pt5_launcher.rc @ONLY)
-        set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/pt5_launcher.rc" PROPERTIES
-            OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/assets/branding/pt5.ico;${CMAKE_SOURCE_DIR}/launcher/launcher.manifest")
-        add_executable(pt5_launcher WIN32 launcher/launcher.cpp "${CMAKE_CURRENT_BINARY_DIR}/pt5_launcher.rc")
-        set_target_properties(pt5_launcher PROPERTIES OUTPUT_NAME "tourline5")
-        target_include_directories(pt5_launcher PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-        target_compile_definitions(pt5_launcher PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0601 _CRT_SECURE_NO_WARNINGS)
-        target_compile_options(pt5_launcher PRIVATE /EHsc /utf-8)
-        target_link_options(pt5_launcher PRIVATE /MANIFEST:NO)
-        target_link_libraries(pt5_launcher PRIVATE shell32 ole32 oleaut32 comctl32 bcrypt uuid user32 winhttp)
-        add_custom_target(pt5_player_files ALL
-            COMMAND ${CMAKE_COMMAND} "-DPT5_ENGINE=$<TARGET_FILE:gt5p>" "-DPT5_TARGET=${GT5P_TARGET}" "-DPT5_DEST=$<TARGET_FILE_DIR:gt5p>"
-                "-DPT5_SOURCE=${CMAKE_SOURCE_DIR}" -P "${CMAKE_SOURCE_DIR}/scripts/stage_player.cmake"
-            DEPENDS gt5p pt5_launcher VERBATIM)
+        configure_file(launcher/slipstream_launcher_config.h.in slipstream_launcher_config.h @ONLY)
+        configure_file(launcher/launcher.rc.in slipstream_launcher.rc @ONLY)
+        set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/slipstream_launcher.rc" PROPERTIES
+            OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/assets/branding/slipstream.ico;${CMAKE_SOURCE_DIR}/launcher/launcher.manifest")
+        add_executable(slipstream_launcher WIN32 launcher/launcher.cpp "${CMAKE_CURRENT_BINARY_DIR}/slipstream_launcher.rc")
+        set_target_properties(slipstream_launcher PROPERTIES OUTPUT_NAME "slipstream")
+        target_include_directories(slipstream_launcher PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+        target_compile_definitions(slipstream_launcher PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0601 _CRT_SECURE_NO_WARNINGS)
+        target_compile_options(slipstream_launcher PRIVATE /EHsc /utf-8)
+        target_link_options(slipstream_launcher PRIVATE /MANIFEST:NO)
+        target_link_libraries(slipstream_launcher PRIVATE shell32 ole32 oleaut32 comctl32 bcrypt uuid user32 winhttp)
+        add_custom_target(slipstream_player_files ALL
+            COMMAND ${CMAKE_COMMAND} "-DSLIPSTREAM_ENGINE=$<TARGET_FILE:gt6>" "-DSLIPSTREAM_TARGET=${GT6_TARGET}" "-DSLIPSTREAM_DEST=$<TARGET_FILE_DIR:gt6>"
+                "-DSLIPSTREAM_SOURCE=${CMAKE_SOURCE_DIR}" -P "${CMAKE_SOURCE_DIR}/scripts/stage_player.cmake"
+            DEPENDS gt6 slipstream_launcher VERBATIM)
     endif()
-    target_link_libraries(gt5p PRIVATE
+    target_link_libraries(gt6 PRIVATE
         ws2_32 xinput ole32 bcrypt shell32
         d3d12 dxgi dxguid d3dcompiler)
     # Optional pinned compiler/validator pair; missing files select FXC at startup.
     # An ALL target copies dependencies even when the executable is up to date.
-    set(GT5P_DXC_DIR "${CMAKE_SOURCE_DIR}/third_party/dxc")
-    if(EXISTS "${GT5P_DXC_DIR}/dxcompiler.dll" AND EXISTS "${GT5P_DXC_DIR}/dxil.dll")
-        add_custom_target(gt5p_dxc ALL
-            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:gt5p>/licenses/dxc"
+    set(GT6_DXC_DIR "${CMAKE_SOURCE_DIR}/third_party/dxc")
+    if(EXISTS "${GT6_DXC_DIR}/dxcompiler.dll" AND EXISTS "${GT6_DXC_DIR}/dxil.dll")
+        add_custom_target(gt6_dxc ALL
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:gt6>/licenses/dxc"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${GT5P_DXC_DIR}/dxcompiler.dll" "${GT5P_DXC_DIR}/dxil.dll" "$<TARGET_FILE_DIR:gt5p>"
+                "${GT6_DXC_DIR}/dxcompiler.dll" "${GT6_DXC_DIR}/dxil.dll" "$<TARGET_FILE_DIR:gt6>"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${GT5P_DXC_DIR}/LICENSE-LLVM.txt" "${GT5P_DXC_DIR}/LICENSE-MIT.txt"
-                "${GT5P_DXC_DIR}/LICENSE-MS.txt" "${GT5P_DXC_DIR}/VERSION.txt"
-                "$<TARGET_FILE_DIR:gt5p>/licenses/dxc")
-        add_dependencies(gt5p gt5p_dxc)
+                "${GT6_DXC_DIR}/LICENSE-LLVM.txt" "${GT6_DXC_DIR}/LICENSE-MIT.txt"
+                "${GT6_DXC_DIR}/LICENSE-MS.txt" "${GT6_DXC_DIR}/VERSION.txt"
+                "$<TARGET_FILE_DIR:gt6>/licenses/dxc")
+        add_dependencies(gt6 gt6_dxc)
     endif()
-    # Optional NVIDIA DLSS/DLAA plug-in (pt5_upscale_dlss.dll). Built only when
-    # the NVIDIA DLSS SDK is present under third_party/dlss (gitignored); gt5.exe
+    # Optional NVIDIA DLSS/DLAA plug-in (slipstream_upscale_dlss.dll). Built only when
+    # the NVIDIA DLSS SDK is present under third_party/dlss (gitignored); gt6.exe
     # itself has zero compile-time or link-time dependency on the SDK and loads
     # the plug-in dynamically at run time when RSX_AA is enabled.
-    set(GT5P_DLSS_DIR "${CMAKE_SOURCE_DIR}/third_party/dlss")
-    if(EXISTS "${GT5P_DLSS_DIR}/include/nvsdk_ngx.h" AND EXISTS "${GT5P_DLSS_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
-        add_library(pt5_upscale_dlss SHARED src/pt5_upscale_dlss.cpp)
-        target_include_directories(pt5_upscale_dlss PRIVATE
-            "${GT5P_DLSS_DIR}/include"
+    set(GT6_DLSS_DIR "${CMAKE_SOURCE_DIR}/third_party/dlss")
+    if(EXISTS "${GT6_DLSS_DIR}/include/nvsdk_ngx.h" AND EXISTS "${GT6_DLSS_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
+        add_library(slipstream_upscale_dlss SHARED src/slipstream_upscale_dlss.cpp)
+        target_include_directories(slipstream_upscale_dlss PRIVATE
+            "${GT6_DLSS_DIR}/include"
             "${PS3RECOMP_DIR}/libs/video")
-        target_compile_definitions(pt5_upscale_dlss PRIVATE _CRT_SECURE_NO_WARNINGS)
-        target_compile_options(pt5_upscale_dlss PRIVATE /EHsc /utf-8)
-        target_link_libraries(pt5_upscale_dlss PRIVATE
-            "${GT5P_DLSS_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib"
+        target_compile_definitions(slipstream_upscale_dlss PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_compile_options(slipstream_upscale_dlss PRIVATE /EHsc /utf-8)
+        target_link_libraries(slipstream_upscale_dlss PRIVATE
+            "${GT6_DLSS_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib"
             d3d12 gdi32)
-        if(EXISTS "${GT5P_DLSS_DIR}/lib/Windows_x86_64/rel/nvngx_dlss.dll")
-            add_custom_command(TARGET pt5_upscale_dlss POST_BUILD
+        if(EXISTS "${GT6_DLSS_DIR}/lib/Windows_x86_64/rel/nvngx_dlss.dll")
+            add_custom_command(TARGET slipstream_upscale_dlss POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${GT5P_DLSS_DIR}/lib/Windows_x86_64/rel/nvngx_dlss.dll"
-                    "$<TARGET_FILE_DIR:pt5_upscale_dlss>/nvngx_dlss.dll")
+                    "${GT6_DLSS_DIR}/lib/Windows_x86_64/rel/nvngx_dlss.dll"
+                    "$<TARGET_FILE_DIR:slipstream_upscale_dlss>/nvngx_dlss.dll")
         endif()
-        if(EXISTS "${GT5P_DLSS_DIR}/lib/Windows_x86_64/rel/nvngx_dlssg.dll")
-            add_custom_command(TARGET pt5_upscale_dlss POST_BUILD
+        if(EXISTS "${GT6_DLSS_DIR}/lib/Windows_x86_64/rel/nvngx_dlssg.dll")
+            add_custom_command(TARGET slipstream_upscale_dlss POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${GT5P_DLSS_DIR}/lib/Windows_x86_64/rel/nvngx_dlssg.dll"
-                    "$<TARGET_FILE_DIR:pt5_upscale_dlss>/nvngx_dlssg.dll")
+                    "${GT6_DLSS_DIR}/lib/Windows_x86_64/rel/nvngx_dlssg.dll"
+                    "$<TARGET_FILE_DIR:slipstream_upscale_dlss>/nvngx_dlssg.dll")
         endif()
     endif()
     # SDL2.dll is loaded at run time, if present, to read controllers XInput
     # does not know. scripts/get_sdl2.ps1 fetches it into third_party/.
     if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/SDL2.dll")
-        add_custom_command(TARGET gt5p POST_BUILD
+        add_custom_command(TARGET gt6 POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_SOURCE_DIR}/third_party/SDL2.dll" "$<TARGET_FILE_DIR:gt5p>/SDL2.dll")
+                "${CMAKE_SOURCE_DIR}/third_party/SDL2.dll" "$<TARGET_FILE_DIR:gt6>/SDL2.dll")
     endif()
-    file(GLOB GT5P_FFMPEG_DLLS "${GT5P_FFMPEG_DIR}/bin/*.dll")
-    foreach(dll ${GT5P_FFMPEG_DLLS})
+    file(GLOB GT6_FFMPEG_DLLS "${GT6_FFMPEG_DIR}/bin/*.dll")
+    foreach(dll ${GT6_FFMPEG_DLLS})
         get_filename_component(dll_name "${dll}" NAME)
-        add_custom_command(TARGET gt5p POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" "$<TARGET_FILE_DIR:gt5p>/${dll_name}")
+        add_custom_command(TARGET gt6 POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" "$<TARGET_FILE_DIR:gt6>/${dll_name}")
     endforeach()
 else()
-    target_link_libraries(gt5p PRIVATE pthread m)
+    target_link_libraries(gt6 PRIVATE pthread m)
 endif()
 
 # =============================================================================
 # Compiler settings
 # =============================================================================
 if(MSVC)
-    target_compile_options(gt5p PRIVATE
+    target_compile_options(gt6 PRIVATE
         /W3
         /MP          # parallel compilation -- the lifted chunks are ~35 MB each
         /bigobj
         /utf-8
         # noise from generated code
         /wd4244 /wd4267 /wd4146 /wd4305 /wd4018)
-    target_compile_definitions(gt5p PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(gt6 PRIVATE _CRT_SECURE_NO_WARNINGS)
 else()
-    target_compile_options(gt5p PRIVATE
+    target_compile_options(gt6 PRIVATE
         -Wall
         -Wno-unused-variable -Wno-unused-function
         -Wno-sign-compare -Wno-parentheses -Wno-unused-but-set-variable)
 endif()
 
-install(TARGETS gt5p RUNTIME DESTINATION bin)
+install(TARGETS gt6 RUNTIME DESTINATION bin)

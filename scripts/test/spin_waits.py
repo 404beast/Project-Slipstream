@@ -8,7 +8,7 @@ import target
 # check the other loops call. Measured; never carried across executables.
 SHAPES={'BCUS98114-v104':('00D1B930','func_00D1AB10(ctx)'),
         'BCUS98114-v211':('00B99648','func_00B98828(ctx)')}
-assert target.NAME in SHAPES, 'select GT5P_TARGET=' + ' or '.join(SHAPES)
+assert target.NAME in SHAPES, 'select GT6_TARGET=' + ' or '.join(SHAPES)
 inline_func,check_call=SHAPES[target.NAME]
 for func_s,label_s in target.TARGET['spin_waits']:
  func,label=f'{int(func_s,16):08X}',f'{int(label_s,16):08X}'
@@ -25,7 +25,7 @@ for func_s,label_s in target.TARGET['spin_waits']:
  print(f'{func} -> {label}: one read-only progress-wait back edge; patch/restore exact')
 
 root=Path(__file__).resolve().parents[2]
-runtime=Path(os.environ.get('PS3RECOMP_DIR',root.parent/'ps3recomp-tourline5')).resolve()
+runtime=Path(os.environ.get('PS3RECOMP_DIR',root.parent/'ps3recomp-slipstream')).resolve()
 folder=Path(tempfile.mkdtemp(prefix='spin-pause-',dir=root/'scratch'))
 batch=folder/'build.cmd'
 batch.write_text('@echo off\nset "PATH=C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer;%PATH%"\n'
@@ -34,6 +34,6 @@ batch.write_text('@echo off\nset "PATH=C:\\Program Files (x86)\\Microsoft Visual
  + f'/I"{runtime}/include" /Fo"{folder}/" /Fe"{folder}/test.exe" "{root}/scripts/test/spin_pause.cpp"\n')
 subprocess.run(['cmd','/c',str(batch)],check=True)
 for mode in ('0','1','default'):
- env=os.environ.copy();env.pop('GT5P_SPIN_YIELD',None);env.pop('GT5P_SPIN_SLEEP_US',None)
- if mode!='default':env['GT5P_SPIN_YIELD']=mode
+ env=os.environ.copy();env.pop('GT6_SPIN_YIELD',None);env.pop('GT6_SPIN_SLEEP_US',None)
+ if mode!='default':env['GT6_SPIN_YIELD']=mode
  subprocess.run([str(folder/'test.exe'),'0' if mode=='0' else '1'],env=env,check=True,timeout=10)

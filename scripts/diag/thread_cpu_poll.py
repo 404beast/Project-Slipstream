@@ -1,8 +1,8 @@
-"""Per-thread CPU of gt5.exe in short steps, while a command (a test route) runs.
+"""Per-thread CPU of gt6.exe in short steps, while a command (a test route) runs.
 
     python scripts/diag/thread_cpu_poll.py <out.csv> [--step-ms 50] -- <command...>
 
-Finds the first gt5.exe started after this script, then every step writes one row per thread that used
+Finds the first gt6.exe started after this script, then every step writes one row per thread that used
 CPU in that step: unix_ms, host thread id, CPU ms in the step (kernel + user), host priority, and the logical
 CPU it last ran on. Thread names come from the run log afterwards ("[THREAD n] ... hosttid=", "[hostthread]
 <name> hosttid="). Read-only: it opens threads with THREAD_QUERY_LIMITED_INFORMATION and never suspends them.
@@ -53,7 +53,7 @@ def games():
     e = PE(); e.dwSize = ctypes.sizeof(PE); out = set()
     ok = k.Process32FirstW(snap, ctypes.byref(e))
     while ok:
-        if e.exe.lower() == 'gt5.exe':
+        if e.exe.lower() == 'gt6.exe':
             out.add(e.pid)
         ok = k.Process32NextW(snap, ctypes.byref(e))
     k.CloseHandle(snap)

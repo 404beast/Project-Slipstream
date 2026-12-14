@@ -12,7 +12,7 @@
     "hdd_title": true,
     "spurs_synth_job_done": true,
     "gcm_ctrl_base": "0x03000000",
-    "gt5p_allocwatch": true
+    "gt6_allocwatch": true
   },
   "BCUS98158": {
     "description": "US disc, v03.00",
@@ -25,14 +25,14 @@
     "wws_job_bodies": [["0x011A4100", 3344, "0x4000"], ["0x011A4E80", 9968, "0x4000"], ["0x01376080", 75008, "0x4000"], ["0x01371A00", 17936, "0x4000"], ["0x0133A300", 944, "0x4000"], ["0x0133A700", 98640, "0x4000"], ["0x01360100", 57600, "0x4000"]],
     "wws_job_pm_size": 11648,
     "spin_waits": [["0x00BAB5C8", "0x00BAB5F0"], ["0x00BA97B0", "0x00BA9830"]],
-    "spu_native_hooks": [["b0133A700", "0x43E8", "gt5p_spu_sorted_walk"], ["b0133A700", "0x4420", "gt5p_spu_sorted_walk_end"]],
+    "spu_native_hooks": [["b0133A700", "0x43E8", "gt6_spu_sorted_walk"], ["b0133A700", "0x4420", "gt6_spu_sorted_walk_end"]],
     "audio_native_images": [["j307E5DC7", "0x307E5DC790A6786D", 4], ["j65DD2F53", "0x65DD2F533DE508CB", 7], ["j8AAB90A4", "0x8AAB90A4679785DA", 9]],
     "spu_registry": "src/gen/spu_workloads_bcus98158.c",
     "boot_from": "bdvd",
     "hdd_title": false,
     "spurs_synth_job_done": false,
     "gcm_ctrl_base": "0x03000000",
-    "gt5p_allocwatch": true,
+    "gt6_allocwatch": true,
     "frame_pacer_sleep_lr": "0x00B24AF4",
     "menu_listbox_vtable": "0x0124C290",
     "aspect_16_9_float": "0x01287DD0",
@@ -42,7 +42,7 @@
   },
   "BCUS98114": {
     "description": "US disc, Gran Turismo 5 v02.00",
-    "exe_name": "gt5",
+    "exe_name": "gt6",
     "code_end": "0x0111C684",
     "seeds": "config/extra_seeds_bcus98114.json",
     "setjmp": "0x00D00D74",
@@ -56,7 +56,7 @@
     "hdd_title": false,
     "spurs_synth_job_done": true,
     "gcm_ctrl_base": "0x03000000",
-    "gt5p_allocwatch": false
+    "gt6_allocwatch": false
   },
   "BCUS98114-v104": {
     "controls_core": "0x019AFEC0",
@@ -67,7 +67,7 @@
     "controls_save": "0x00099F44",
     "description": "US disc, Gran Turismo 5, update 01.04 executable (disc INSDIR/DATA000.PKG; consoles run this one)",
     "title_id": "BCUS98114",
-    "exe_name": "gt5",
+    "exe_name": "gt6",
     "code_end": "0x011752A4",
     "screen_files": "installed00.dat,OpeningMovie=MOVIE/tv_451_120285132.pam,Arcade=9/HV/GE,TrackList=9/7B/M3,CarList=9/9U/4I,Transmission=5B/PF,RaceLoad=5K/E1,RaceAssets=9/OC/B7,RaceGrid=9/RA/HH,RaceStart=55/04,Options=9/7T/AN,GTLife=9/UC/F0",
     "screen_roles": "RaceStart:race,RaceGrid:screen,RaceLoad:screen,Arcade:screen,TrackList:screen,CarList:screen,Options:options,GTLife:screen",
@@ -85,7 +85,7 @@
     "wws_job_pm_extra_funcs": "0xA2C",
     "wws_job_bodies": [["0x0165A700", 56624, "0x4000"], ["0x01673D80", 16320, "0x4000"], ["0x0167A280", 71616, "0x4000"], ["0x0168E680", 18864, "0x4000"], ["0x01693980", 14128, "0x4000"], ["0x01697100", 31936, "0x4000"], ["0x0169EE80", 15024, "0x4000"], ["0x016A3A00", 19664, "0x4000"], ["0x016A8780", 12608, "0x4000"], ["0x016AC100", 5552, "0x4000"], ["0x016AD700", 31408, "0x4000"], ["0x016B5B00", 92752, "0x4000"], ["0x016CC680", 15792, "0x4000"], ["0x016D0480", 8752, "0x4000"], ["0x016D2700", 62240, "0x4000"], ["0x016E1B00", 6448, "0x4000"], ["0x01708680", 24160, "0x4000"], ["0x01711A80", 25696, "0x4000"], ["0x01719A00", 12720, "0x4000"], ["0x0171D980", 12624, "0x4000"], ["0x0173BF00", 144288, "0x4000"], ["0x01764200", 4656, "0x4000"], ["0x01765480", 12464, "0x4000"], ["0x01768580", 2608, "0x4000"], ["0x01769000", 5808, "0x4000"], ["0x01775500", 10032, "0x4000"], ["0x01777C80", 5552, "0x4000"], ["0x01779280", 17936, "0x4000"], ["0x0177D900", 2992, "0x4000"], ["0x0177E500", 19344, "0x4000"], ["0x01783080", 23952, "0x4000"], ["0x01788E00", 26464, "0x4000"], ["0x017C1D80", 25312, "0x4000"], ["0x017C8900", 3648, "0x4000"], ["0x01968CC0", 29232, "0x4000"], ["0x0196FF40", 55488, "0x4000"]],
     "audio_native_images": [["jD58063CD", "0xD58063CD2A0236B5", 11], ["jEB79FDFC", "0xEB79FDFCD7112702", 12], ["jF523F26F", "0xF523F26F69764538", 13], ["jFDFFAAC1", "0xFDFFAAC1BCD5352E", 14]],
-    "audio_native_hooks": [["jD58063CD", "src/gt5p_native_mixer.c", ["00004720", "00004C80", "000044CC", "00004E58", "00001908"]], ["jEB79FDFC", "src/gt5p_native_eq.c", ["00003C6C", "00003ADC", "00004158", "00004008", "00003D80", "000043C0"]]],
+    "audio_native_hooks": [["jD58063CD", "src/gt6_native_mixer.c", ["00004720", "00004C80", "000044CC", "00004E58", "00001908"]], ["jEB79FDFC", "src/gt6_native_eq.c", ["00003C6C", "00003ADC", "00004158", "00004008", "00003D80", "000043C0"]]],
     "audio_extended_zero_images": ["j9804ABA8", "jD58063CD", "jEB79FDFC", "jF523F26F", "jFDFFAAC1"],
     "spu_audio_round_zero_calls": [["j9804ABA8", "0x4E8", 5]],
     "spu_registry": "src/gen/spu_workloads_bcus98114_v104.c",
@@ -93,14 +93,14 @@
     "spin_waits": [["0x00D1B930", "0x00D1B9B0"], ["0x00D1DE20", "0x00D1DE48"], ["0x00C34BDC", "0x00C34BDC"], ["0x00C350C0", "0x00C350C0"], ["0x00C35254", "0x00C35254"], ["0x00C357FC", "0x00C357FC"]],
     "spu_regions": [["b01697100", ["0x8298", "0x83C8", "0x83D8", "0x860C", "0x8800", "0x88A0", "0x890C", "0x891C"]], ["b01697100", ["0x7E58", "0x7F10", "0x7FC4"]]],
     "spu_fma_images": [["b0196FF40", "0x76FF30204F3B9A9E", 51, "0x0196FF40", 55488], ["b01697100", "0xB486E73B279C6736", 21, "0x01697100", 31936], ["b016B5B00", "0x55DB259533AE5E94", 27, "0x016B5B00", 92752], ["b016D2700", "0x9A7889F594D8CC96", 30, "0x016D2700", 62240]],
-    "spu_native_hooks": [["b0196FF40", "0x4C14", "gt5p_spu_clear_words"], ["b0196FF40", "0xA3C0", "gt5p_cull_a3c0", "RET"], ["b0196FF40", "0xAB00", "gt5p_cull_ab00"], ["b0196FF40", "0xAD30", "gt5p_cull_ad30", "0xAEB4"], ["b0196FF40", "0xAF88", "gt5p_cull_af88", "0xB4E0"], ["b0196FF40", "0xB210", "gt5p_cull_b210", "0xB4E0"], ["b0196FF40", "0xC440", "gt5p_cull_c440", "RET"], ["b0196FF40", "0xF970", "gt5p_cull_f970", "0xFA78"], ["b01697100", "0x5BA8", "gt5p_spu_fill_lines"], ["b01697100", "0x8298", "gt5p_eiger_8298", "0x8934"], ["b016B5B00", "0xA220", "gt5p_rain_a220", "RET"]],
+    "spu_native_hooks": [["b0196FF40", "0x4C14", "gt6_spu_clear_words"], ["b0196FF40", "0xA3C0", "gt6_cull_a3c0", "RET"], ["b0196FF40", "0xAB00", "gt6_cull_ab00"], ["b0196FF40", "0xAD30", "gt6_cull_ad30", "0xAEB4"], ["b0196FF40", "0xAF88", "gt6_cull_af88", "0xB4E0"], ["b0196FF40", "0xB210", "gt6_cull_b210", "0xB4E0"], ["b0196FF40", "0xC440", "gt6_cull_c440", "RET"], ["b0196FF40", "0xF970", "gt6_cull_f970", "0xFA78"], ["b01697100", "0x5BA8", "gt6_spu_fill_lines"], ["b01697100", "0x8298", "gt6_eiger_8298", "0x8934"], ["b016B5B00", "0xA220", "gt6_rain_a220", "RET"]],
     "spu_regpromo": [["b0196FF40", ["0xB240", "0xAD30", "0xF970", "0xC5E0", "0xA408", "0x96A0", "0x9500", "0xC324", "0xBB18", "0x9E10", "0xC35C", "0xFD60", "0xFA78", "0xC318"]]],
     "boot_from": "bdvd",
     "hdd_title": false,
     "spurs_synth_job_done": false,
     "spu_sn_defer": 4,
     "gcm_ctrl_base": "0x03000000",
-    "gt5p_allocwatch": false,
+    "gt6_allocwatch": false,
     "aspect_16_9_float": "0x019133B0",
     "ui_aspect_16_9_float": "0x01914A48",
     "scene_camera_aspect_16_9_float": "0x018EB70C",
@@ -119,7 +119,7 @@
     "controls_save": "0x0009AC64",
     "description": "US disc, Gran Turismo 5, update 02.11 executable (the 01.05-02.11 update chain; base of the master mod). Bring-up: measured lift inputs only; 01.04's hooks and screen addresses are not carried over",
     "title_id": "BCUS98114",
-    "exe_name": "gt5_211",
+    "exe_name": "gt6_211",
     "code_end": "0x00FA63A0",
     "install_prompt_file": "installed00.dat",
     "seeds": "config/extra_seeds_bcus98114_v211.json",
@@ -144,7 +144,7 @@
     "script_error_compose_ret": "0x009C3098",
     "guest_eh": {"raise_func": "0x00BE414C", "eh_frame": "0x00FA63A0", "eh_frame_size": "0x300DAC", "si_typeinfo_vtable": "0x0171D288", "catch_sites": [{"func": "0x009DA95C", "call": "0x009DAC90", "pad": "0x009DAC9C", "pad_after": "goto loc_009DB094;", "pad_check": "ctx->gpr[4]; int64_t b = (int64_t)4;"}, {"func": "0x009F67A4", "call": "0x009F683C", "pad": "0x009F6850", "pad_body": ["ctx->gpr[28] = ctx->gpr[3] | ctx->gpr[3];", "ctx->gpr[3] = ctx->gpr[30] | ctx->gpr[30];", "ctx->lr = 0x009F685C; func_009BE4EC(ctx); DRAIN_TRAMPOLINE(ctx);", "ctx->gpr[3] = ctx->gpr[31] | ctx->gpr[31];", "ctx->lr = 0x009F686C; func_00A5A744(ctx); DRAIN_TRAMPOLINE(ctx);", "ctx->gpr[3] = ctx->gpr[27] | ctx->gpr[27];", "ctx->lr = 0x009F6888; func_009BE4EC(ctx); DRAIN_TRAMPOLINE(ctx);", "ctx->gpr[3] = ppc_rldicl(ctx->gpr[28], 0, 32);", "ctx->lr = 0x009F68A4; func_00BE8A64(ctx); DRAIN_TRAMPOLINE(ctx);", "ctx->lr = 0x009F68A8; func_00BE8964(ctx); DRAIN_TRAMPOLINE(ctx);", "ctx->gpr[3] = ppc_rldicl(ctx->gpr[26], 0, 63);", "ctx->gpr[1] = ctx->gpr[1] + (int64_t)(0xF0);", "{ g_trampoline_fn = (void(*)(void*))func_00BFB000; return; }"]}]},
     "spin_waits": [["0x00B99648", "0x00B996C8"], ["0x00B9BB90", "0x00B9BBB8"]],
-    "spu_native_hooks": [["b017BD780", "0x4C14", "gt5p_spu_clear_words"], ["b017BD780", "0xA3C0", "gt5p_cull_a3c0", "RET"], ["b017BD780", "0xAB00", "gt5p_cull_ab00"], ["b017BD780", "0xAD30", "gt5p_cull_ad30", "0xAEB4"], ["b017BD780", "0xAF88", "gt5p_cull_af88", "0xB4E0"], ["b017BD780", "0xB210", "gt5p_cull_b210", "0xB4E0"], ["b017BD780", "0xC440", "gt5p_cull_c440", "RET"], ["b017BD780", "0xF970", "gt5p_cull_f970", "0xFA78"]],
+    "spu_native_hooks": [["b017BD780", "0x4C14", "gt6_spu_clear_words"], ["b017BD780", "0xA3C0", "gt6_cull_a3c0", "RET"], ["b017BD780", "0xAB00", "gt6_cull_ab00"], ["b017BD780", "0xAD30", "gt6_cull_ad30", "0xAEB4"], ["b017BD780", "0xAF88", "gt6_cull_af88", "0xB4E0"], ["b017BD780", "0xB210", "gt6_cull_b210", "0xB4E0"], ["b017BD780", "0xC440", "gt6_cull_c440", "RET"], ["b017BD780", "0xF970", "gt6_cull_f970", "0xFA78"]],
     "spu_regpromo": [["b017BD780", ["0xB240", "0xAD30", "0xF970", "0xC5E0", "0xA408", "0x96A0", "0x9500", "0xC324", "0xBB18", "0x9E10", "0xC35C", "0xFD60", "0xFA78", "0xC318"]]],
     "spu_regions": [["b014FBC00", ["0x8248", "0x8378", "0x8388", "0x85BC", "0x87B0", "0x8850", "0x88BC", "0x88CC"]], ["b014FBC00", ["0x7E08", "0x7EC0", "0x7F74"]]],
     "spu_fma_images": [["b017BD780", "0x76FF30204F3B9A9E", 57, "0x017BD780", 55488], ["b014FBC00", "0x40F55DE5716DE646", 25, "0x014FBC00", 31808], ["b0151A400", "0xA1494E54C341A3EE", 31, "0x0151A400", 92624], ["b01538880", "0x503B6D604728DC45", 34, "0x01538880", 62032]],
@@ -164,7 +164,7 @@
     "insn_patches": "config/patches_bcus98114_v211.json",
     "chase_cam_bss": "0x017FDF40",
     "chase_cam_v211": true,
-    "gt5p_allocwatch": false
+    "gt6_allocwatch": false
   },
   "BCUS98296": {
     "description": "US disc, Gran Turismo 6 v01.00 (EMAIN.SELF); bring-up, minimal",
@@ -186,6 +186,6 @@
     "hdd_title": false,
     "spurs_synth_job_done": false,
     "gcm_ctrl_base": "0x03000000",
-    "gt5p_allocwatch": false
+    "gt6_allocwatch": false
   }
 }

@@ -1,5 +1,5 @@
-"""Sum the GT5P_SAMPLE=all lane tables of several rounds, by function.
-   python scripts/diag/lanesum.py build/gt5p.map <log> [first_round] [top] [table]
+"""Sum the GT6_SAMPLE=all lane tables of several rounds, by function.
+   python scripts/diag/lanesum.py build/gt6.map <log> [first_round] [top] [table]
 table: lanes (default) or rest. Prints samples and share of the busy samples
 (spurs_pool_lane's wait counts as idle)."""
 import bisect

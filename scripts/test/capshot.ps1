@@ -7,7 +7,7 @@ param([string]$Tag = "cap", [int]$Settle = 25, [int]$Min = 1500, [int]$Zb = 200,
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $d = "scratch/pv/cap_$Tag"
 Remove-Item -Recurse -Force "$root\$d" -ErrorAction SilentlyContinue
-$all = @("RSX_CAP=100", "RSX_CAP_ZB=$Zb", "RSX_CAP_MIN=$Min", "RSX_CAP_DIR=$d", "GT5P_PROFVIEW=0") + @($Vars)
+$all = @("RSX_CAP=100", "RSX_CAP_ZB=$Zb", "RSX_CAP_MIN=$Min", "RSX_CAP_DIR=$d", "GT6_PROFVIEW=0") + @($Vars)
 & "$PSScriptRoot\pvshot.ps1" -Tag $Tag -Settle $Settle @all
 $bb = "$root\$d\frame_00\backbuffer.bmp"
 if (Test-Path $bb) {

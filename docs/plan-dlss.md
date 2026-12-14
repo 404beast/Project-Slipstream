@@ -6,8 +6,8 @@ Status (2026-11-24): steps 1–6 are implemented and verified live on 01.04
   (`RSX_JITTER=<n>`) are complete and merged on `release/v0.3.0`.
 - Step 5 (**DLAA**, `RSX_AA=dlaa` / `RSX_DLAA=1`) is complete: pure-C versioned
   plug-in ABI (`libs/video/rsx_upscale_plugin.h`), standalone NGX/DLSS D3D12
-  plug-in (`src/pt5_upscale_dlss.cpp` -> `pt5_upscale_dlss.dll`, optional when
-  `third_party/dlss` is present, zero link dependency in `gt5.exe`), single-sample
+  plug-in (`src/slipstream_upscale_dlss.cpp` -> `slipstream_upscale_dlss.dll`, optional when
+  `third_party/dlss` is present, zero link dependency in `gt6.exe`), single-sample
   scene target when DLAA/DLSS is active, evaluation at the scene/HUD boundary
   draw before HUD composite, automatic fallback after missing DLL / non-RTX /
   3 consecutive eval failures. Live HSR 720p (same non-PGO exe, `RSX_CMD_CHECK=1`):
@@ -20,7 +20,7 @@ Status (2026-11-24): steps 1–6 are implemented and verified live on 01.04
   `ceil(8 / scale^2)`, applies `log2(render / output)` `MipLODBias` on filtered
   static samplers (`s8..s15`), upscales to full display resolution before the
   HUD composite, and exposes **NVIDIA DLSS / DLAA** in F1 > VIDEO (`[video] dlss`
-  in `gt5p_settings.toml`). Live HSR 1080p Quality (`1280x720 -> 1920x1080`):
+  in `gt6_settings.toml`). Live HSR 1080p Quality (`1280x720 -> 1920x1080`):
   `56.0 FPS` (10.5% late, median `17.0 ms`), `0` `RSX_CMD_CHECK` reports, crisp
   native 1080p HUD.
 - Remaining: Step 7 (launcher fetch of `nvngx_dlss.dll`, packaging, VirusTotal)
@@ -137,7 +137,7 @@ If we reuse any of their code, their MIT notice goes into `licenses/`.
 NVIDIA's SDK (headers, `nvsdk_ngx` library, `nvngx_dlss.dll`) is not ours
 and is not committed. Options:
 
-1. **Ship our plug-in prebuilt** (`pt5_upscale_dlss.dll`, our source linked
+1. **Ship our plug-in prebuilt** (`slipstream_upscale_dlss.dll`, our source linked
    with NVIDIA's static library) and have the launcher fetch
    `nvngx_dlss.dll` from NVIDIA's public repository at a pinned release,
    checking SHA-256 and the NVIDIA Authenticode signature, as it does for
@@ -156,7 +156,7 @@ compiler, so that does not fit. **NVIDIA DLSS SDK licence review (2026-11-24,
   so SDK headers, `nvsdk_ngx_*.lib`, and `nvngx_dlss.dll` must **never** be
   committed to the git repository (kept in gitignored `third_party/dlss`).
 - Supplement §4 notification applies only to *commercial* releases.
-- **Recommended path (Option 1):** ship our small prebuilt `pt5_upscale_dlss.dll`
+- **Recommended path (Option 1):** ship our small prebuilt `slipstream_upscale_dlss.dll`
   (~54 KB, linked with `nvsdk_ngx_d.lib`, accompanied by
   `NVIDIA-DLSS-LICENSE.txt` notice) and have the launcher fetch
   `nvngx_dlss.dll` (~59 MB) from the pinned `NVIDIA/DLSS` GitHub release tag on

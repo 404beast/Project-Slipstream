@@ -1,4 +1,4 @@
-# Live audio route; gt5boot owns and stops only its own process.
+# Live audio route; gt6boot owns and stops only its own process.
 # Invoke only after the measurement owner's handoff. The guard is repeated
 # immediately before every launch; shader caches are neither moved nor deleted.
 [CmdletBinding()]
@@ -15,18 +15,18 @@ $ErrorActionPreference='Stop'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $record=Join-Path $root 'scratch/audio-live'
 New-Item -ItemType Directory -Force $record | Out-Null
-$vars=@('PS3_VERBOSE=0','PS3_HEADLESS=1','GT5P_NO_SETTINGS=1',
- 'AUDIO_RATE=1','AUDIO_PEAK=1',"GT5P_AUDIO_NATIVE=$Native","AUDIO_NONFINITE_SCRUB=$Scrub",
+$vars=@('PS3_VERBOSE=0','PS3_HEADLESS=1','GT6_NO_SETTINGS=1',
+ 'AUDIO_RATE=1','AUDIO_PEAK=1',"GT6_AUDIO_NATIVE=$Native","AUDIO_NONFINITE_SCRUB=$Scrub",
  "AUDIO_WAV=$record/$Tag.f32",'PAD_SKIP_MOVIE=0')
 if($DefaultScrub){$vars=@($vars | Where-Object {$_ -notlike 'AUDIO_NONFINITE_SCRUB=*'})}
 $h=@{Tag=$Tag;Exe=$Exe;Settle=$Settle;Gap=10}
 if($Route -eq 'movie'){$h.Movie=$true;$h.ShotsFrom='OpeningMovie'}
 elseif($Route -eq 'race'){$h.Route='race';$h.ShotsFrom='RaceStart';$h.ExtraHold='@RaceStart+1000-900000:CROSS'}
 else{$h.Route='menu'}
-# Own read-only wait guard: 20 consecutive seconds free, then gt5boot rechecks.
+# Own read-only wait guard: 20 consecutive seconds free, then gt6boot rechecks.
 $quiet=0
 while($quiet -lt 20){
- if(@(Get-Process gt5,gt5p -ErrorAction SilentlyContinue).Count){$quiet=0}else{$quiet++}
+ if(@(Get-Process gt6 -ErrorAction SilentlyContinue).Count){$quiet=0}else{$quiet++}
  Start-Sleep -Seconds 1
 }
 $sha=(Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
@@ -35,7 +35,7 @@ $sha=(Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
 $previous=[Environment]::GetEnvironmentVariable('AUDIO_NONFINITE_SCRUB','Process')
 try {
  if($DefaultScrub){[Environment]::SetEnvironmentVariable('AUDIO_NONFINITE_SCRUB',$null,'Process')}
- & "$PSScriptRoot/gt5boot.ps1" @h @vars | Tee-Object -FilePath "$record/$Tag.run.txt"
+ & "$PSScriptRoot/gt6boot.ps1" @h @vars | Tee-Object -FilePath "$record/$Tag.run.txt"
 } finally {
  if($DefaultScrub){[Environment]::SetEnvironmentVariable('AUDIO_NONFINITE_SCRUB',$previous,'Process')}
 }

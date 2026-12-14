@@ -37,8 +37,8 @@ static void run(int legacy, unsigned lane, unsigned profile) {
     spurs_pm_set_arg(&c, ((uint64_t)profile << 32) | queue);
     assert(c.gpr[4]._u32[0]==(legacy?queue:profile));
     assert(spu_shlqbyi(c.gpr[4],4)._u32[0]==queue); /* claim path unchanged */
-    gt5p_wwsjob_spu_func_00002720(&c);
-    if(writes)gt5p_wwsjob_spu_func_00002850(&c);
+    gt6_wwsjob_spu_func_00002720(&c);
+    if(writes)gt6_wwsjob_spu_func_00002850(&c);
     if(legacy){assert(writes==2);assert(last_write==queue+0x40+lane*16);assert(memcmp(before,memory+queue,256));
         /* The profiling count vector shifts stale payload words, clipping the
          * upper address bits exactly as in the captured first-job pointers. */

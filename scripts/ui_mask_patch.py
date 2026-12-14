@@ -18,9 +18,9 @@ exactly 1 at 16:9.
   "Information" popups' text cut off mid-line (GT Mode's first My Home and
   Dealerships messages).
 
-Each listed subtraction `fpr[x] - fpr[one]` becomes a call to gt5p_ui_mask_x
-(src/gt5p_uifix.cpp), handed the width and height registers (whole or halved:
-only their ratio is used). GT5P_UI_MASK_FIX=0 at run time keeps 1.0.
+Each listed subtraction `fpr[x] - fpr[one]` becomes a call to gt6_ui_mask_x
+(src/gt6_uifix.cpp), handed the width and height registers (whole or halved:
+only their ratio is used). GT6_UI_MASK_FIX=0 at run time keeps 1.0.
 Config in config/targets.json: "ui_mask_sites", a list of
 {"func", "x": [registers], "one", "w", "h"}; Prologue's older
 "ui_label_mask_func" is the site {func, x: [13], one: 31, w: 30, h: 29}.
@@ -40,7 +40,7 @@ import target
 
 GEN = Path(__file__).resolve().parent.parent / "generated"
 MARK = "/* ui_mask_patch */"
-DECL = 'extern "C" double gt5p_ui_mask_x(double w, double h, double one); ' + MARK + "\n"
+DECL = 'extern "C" double gt6_ui_mask_x(double w, double h, double one); ' + MARK + "\n"
 
 
 def sites():
@@ -55,7 +55,7 @@ def lines(site, x):
     one, w, h = site["one"], site["w"], site["h"]
     orig = f"        ctx->fpr[{x}] = ppu_fp_single(ppu_fsub(ctx->fpr[{x}], ctx->fpr[{one}]));\n"
     new = (f"        ctx->fpr[{x}] = ppu_fp_single(ppu_fsub(ctx->fpr[{x}], "
-           f"gt5p_ui_mask_x(ctx->fpr[{w}], ctx->fpr[{h}], ctx->fpr[{one}]))); {MARK}\n")
+           f"gt6_ui_mask_x(ctx->fpr[{w}], ctx->fpr[{h}], ctx->fpr[{one}]))); {MARK}\n")
     return orig, new
 
 

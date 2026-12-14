@@ -13,14 +13,14 @@ public class WinCap2 { [DllImport("user32.dll")] public static extern bool Print
 '@
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Remove-Item "$root\scratch\inp_*.png" -ErrorAction SilentlyContinue
-# GT5P_MAINSTACK=5 used to be set here. It suspends the main thread every 5 s
+# GT6_MAINSTACK=5 used to be set here. It suspends the main thread every 5 s
 # to print its call chain, and the title's sound stops for as long (an 85 ms
 # dropout every 5 s). Pass it explicitly when the call chain is wanted.
-$set = @{ GT5P_NO_SETTINGS = "1"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0" }
+$set = @{ GT6_NO_SETTINGS = "1"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0" }
 foreach ($v in $Vars) { $k, $val = "$v" -split "=", 2; $set[$k] = $val }
 Remove-Item Env:PS3_HEADLESS -ErrorAction SilentlyContinue
 foreach ($k in $set.Keys) { Set-Item "Env:$k" $set[$k] }
-if (-not $Exe) { $Exe = "$root\build\gt5p.exe" }
+if (-not $Exe) { $Exe = "$root\build\gt6.exe" }
 $p = Start-Process -FilePath $Exe -WorkingDirectory $root -PassThru `
     -RedirectStandardOutput "$root\scratch\inp.out" -RedirectStandardError "$root\scratch\inp.err"
 for ($s = 5; $s -le $Secs; $s += 5) {

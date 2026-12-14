@@ -1,5 +1,5 @@
 /* Synthetic SPU estimate/refine/zero regressions; contains no lifted code. */
-#include "gt5p_spu_audio_math.h"
+#include "gt6_spu_audio_math.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -37,12 +37,12 @@ int main(void)
             b._u32[i]=(random32()&0x807FFFFFu)|((80+random32()%90)<<23);
             c._u32[i]=(random32()&0x807FFFFFu)|((80+random32()%90)<<23);
         }
-        same(spu_fm(a,b),gt5p_audio_base_fm(a,b));
-        same(spu_fma(a,b,c),gt5p_audio_base_fma(a,b,c));
-        same(spu_fms(a,b,c),gt5p_audio_base_fms(a,b,c));
-        same(spu_fnms(a,b,c),gt5p_audio_base_fnms(a,b,c));
+        same(spu_fm(a,b),gt6_audio_base_fm(a,b));
+        same(spu_fma(a,b,c),gt6_audio_base_fma(a,b,c));
+        same(spu_fms(a,b,c),gt6_audio_base_fms(a,b,c));
+        same(spu_fnms(a,b,c),gt6_audio_base_fnms(a,b,c));
         for (int i=0;i<4;i++) b._u32[i]=(random32()&0x807FFFFFu)|((14+random32()%241)<<23);
-        same(spu_fi(a,b),gt5p_audio_base_fi(a,b));
+        same(spu_fi(a,b),gt6_audio_base_fi(a,b));
     }
     /* Independently evaluate interpolation in double precision, rounding the
      * normalized result once, rather than interpreting an extended float. */
@@ -70,7 +70,7 @@ int main(void)
     u128 result=spu_fma(residual,half,product);
     assert(result._u32[0]==0);
     for (int i=1;i<4;i++) assert(isfinite(result._f32[i]) && fabsf(result._f32[i]-sqrtf(x._f32[i]))<0.0001f);
-#if GT5P_AUDIO_EXTENDED_RANGE_BUILD
+#if GT6_AUDIO_EXTENDED_RANGE_BUILD
     /* Extended range (2.11 EQ): exponent 255 is a finite SPU value. Products,
      * sums and compares use it as a number, saturate at +-0x7FFFFFFF and
      * truncate; the host's NaN/Inf reading must never reach a result. */

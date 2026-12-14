@@ -26,7 +26,7 @@ The build log is checked: the run fails if any function with counts changed
 (--profile-max-missing). release.ini records the profile's SHA-256.
 
     python scripts/release/clean_build.py --private C:/dev --work C:/pt5-release/0.1.4 \
-        --profile C:/dev/scratch/pgo/gt5.profdata
+        --profile C:/dev/scratch/pgo/gt6.profdata
 
 It never launches the game, pushes, tags or publishes.
 """
@@ -77,7 +77,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--private', required=True, type=Path)
     ap.add_argument('--work', required=True, type=Path)
-    ap.add_argument('--repo', default='https://github.com/mathewdouglas/Project-Tourline-5.git')
+    ap.add_argument('--repo', default='https://github.com/404beast/Project-Slipstream.git')
     ap.add_argument('--ref', help='tag or commit (default: v<version in CMakeLists.txt>)')
     ap.add_argument('--jobs', type=int, default=4)
     ap.add_argument('--vc-runtime-dir', type=Path)
@@ -118,7 +118,7 @@ def main():
     work = args.work.resolve()
     private = args.private.resolve()
     if not args.profile and not args.no_profile and args.target == 'BCUS98114-v104':
-        candidate = private / 'scratch/pgo/gt5.profdata'
+        candidate = private / 'scratch/pgo/gt6.profdata'
         if candidate.is_file():
             args.profile = candidate
             print(f'Default 01.04 PGO profile: {candidate}', flush=True)
@@ -151,9 +151,9 @@ def main():
     py = sys.executable
     # Diagnostic switches of a developer shell must not change the lift or build.
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(('PPU_', 'SPU_', 'GT5P_', 'RSX_', 'GCM_', 'PS3_', 'PAD_'))}
+           if not k.startswith(('PPU_', 'SPU_', 'GT6_', 'RSX_', 'GCM_', 'PS3_', 'PAD_'))}
     env['PS3RECOMP_DIR'] = str(work / 'ps3recomp')
-    env['GT5P_TARGET'] = args.target
+    env['GT6_TARGET'] = args.target
     env['CMAKE_BUILD_PARALLEL_LEVEL'] = str(args.jobs)
     run(py, 'scripts/check_no_game_files.py', '--tracked', cwd=src, env=env)
     run(py, 'scripts/setup_runtime.py', '--path', work / 'ps3recomp', cwd=src, env=env)
@@ -161,7 +161,7 @@ def main():
     private_elf = private / 'input/EMAIN.ELF'
     if args.target == 'BCUS98114-v211':
         private_elf = private / 'input/v211/EMAIN.ELF'
-        pin=json.loads((src/'config/pt5-player.json').read_text())['targets'][args.target]
+        pin=json.loads((src/'config/slipstream-player.json').read_text())['targets'][args.target]
         if private_elf.stat().st_size != pin['elf_bytes'] or file_sha(private_elf) != pin['elf_sha256']:
             raise ValueError('Private 2.11 ELF does not match the pinned identity')
     copy(private_elf, src / 'input/EMAIN.ELF')
@@ -193,7 +193,7 @@ def main():
         copy(dlss_sdk / 'LICENSE.txt', dlss_dst / 'LICENSE.txt')
         print(f'DLSS SDK: {dlss_sdk} (SR{" + FG" if has_fg else ""})', flush=True)
     else:
-        print('DLSS SDK: none (building without pt5_upscale_dlss.dll)', flush=True)
+        print('DLSS SDK: none (building without slipstream_upscale_dlss.dll)', flush=True)
 
     tools = work / 'ps3recomp/tools'
     target_config = json.loads((src / 'config/targets.json').read_text())[args.target]
@@ -226,14 +226,14 @@ def main():
 
     # Release provenance comes from the selected private input, never an ambient
     # profile in the clean source checkout. Explicit launchers below still apply.
-    build = ['cmd', '/d', '/c', r'scripts\build.cmd', '-DGT5P_TARGET='+args.target, '-DGT5P_PGO_AUTO=OFF']
+    build = ['cmd', '/d', '/c', r'scripts\build.cmd', '-DGT6_TARGET='+args.target, '-DGT6_PGO_AUTO=OFF']
     pgo_args = []
     if profile:
         pgocc = src / 'scripts/pgo/pgocc.py'
         if not pgocc.is_file():
             raise ValueError(f'{ref} has no scripts/pgo/pgocc.py: it predates profile-guided builds')
         # Outside src/, so the tree stays as the tag has it; named by content.
-        used = work / 'pgo' / f'gt5-{file_sha(profile)[:12]}.profdata'
+        used = work / 'pgo' / f'gt6-{file_sha(profile)[:12]}.profdata'
         copy(profile, used)
         launcher = ';'.join(p.as_posix() for p in (Path(py), pgocc)) + ';use;' + used.as_posix()
         build += [f'-DCMAKE_C_COMPILER_LAUNCHER={launcher}', f'-DCMAKE_CXX_COMPILER_LAUNCHER={launcher}']
@@ -269,7 +269,7 @@ def main():
     if args.build_211:
         pgo_args += ['--build-211', args.build_211.resolve(), '--elf-211', args.elf_211.resolve()]
         if args.profile_211: pgo_args += ['--pgo-profile-211', args.profile_211.resolve()]
-    out = work / 'out' / f'project-tourline-5-v{version}-windows-x64.zip'
+    out = work / 'out' / f'project-slipstream-v{version}-windows-x64.zip'
     run(py, 'scripts/release/package_player.py', '--build-dir', src / 'build', '--elf', src / 'input/EMAIN.ELF',
         '--runtime', work / 'ps3recomp', '--third-party', src / 'third_party', '--vc-runtime-dir', vc,
         '--output', out, *pgo_args, cwd=src, env=env)

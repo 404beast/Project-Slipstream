@@ -19,10 +19,10 @@ _here = os.path.dirname(os.path.abspath(__file__))
 sys.path = [p for p in sys.path if os.path.abspath(p or ".") != _here]
 from capstone import Cs, CS_ARCH_PPC, CS_MODE_64, CS_MODE_BIG_ENDIAN  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("gt5p_dis", os.path.join(_here, "dis.py"))
-gt5p_dis = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(gt5p_dis)
-bounds, read = gt5p_dis.bounds, gt5p_dis.read
+_spec = importlib.util.spec_from_file_location("gt6_dis", os.path.join(_here, "dis.py"))
+gt6_dis = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gt6_dis)
+bounds, read = gt6_dis.bounds, gt6_dis.read
 
 TOC = None
 
@@ -31,7 +31,7 @@ def toc():
     """r2 for the main module: second word of the entry point's descriptor."""
     global TOC
     if TOC is None:
-        elf = open(gt5p_dis.ELF, "rb").read()
+        elf = open(gt6_dis.ELF, "rb").read()
         entry = struct.unpack(">Q", elf[0x18:0x20])[0]
         TOC = struct.unpack(">I", read(entry + 4, 4))[0]
     return TOC

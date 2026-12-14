@@ -1,4 +1,4 @@
-"""Prepare the pinned upstream runtime plus this branch's GT5 compatibility patch.
+"""Prepare the pinned upstream runtime plus this branch's compatibility patch.
 
 Never resets, stashes or overwrites an existing dirty checkout. The legacy
 shared runtime is left alone. PS3RECOMP_DIR or --path overrides the destination.
@@ -39,17 +39,17 @@ def main():
         raise SystemExit(f"Destination must be a separate runtime checkout: {path}")
     head = git(path, "rev-parse", "HEAD", check=False).stdout.strip()
     if head == manifest["commit"] and not git(path, "apply", "--reverse", "--check", str(patch), check=False).returncode:
-        print(f"{manifest['version']} + GT5 compatibility patch present: {path}")
+        print(f"{manifest['version']} + compatibility patch present: {path}")
         return
     if args.check:
-        raise SystemExit("Runtime baseline or compatibility patch does not match this GT5 branch")
+        raise SystemExit("Runtime baseline or compatibility patch does not match this branch")
     if git(path, "status", "--porcelain").stdout:
         raise SystemExit(f"Refusing to change a dirty runtime: {path}")
     git(path, "fetch", "origin", manifest["commit"])
     git(path, "checkout", "--detach", manifest["commit"])
     git(path, "apply", "--check", str(patch))
     git(path, "apply", str(patch))
-    print(f"Prepared {manifest['version']} + GT5 compatibility patch: {path}")
+    print(f"Prepared {manifest['version']} + compatibility patch: {path}")
 
 
 if __name__ == "__main__":

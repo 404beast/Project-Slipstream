@@ -8,7 +8,7 @@ import tempfile
 root=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(root/'scripts'))
 import dxbc_bundle
-runtime=Path(os.environ.get('PS3RECOMP_DIR',root.parent/'ps3recomp-tourline5'))
+runtime=Path(os.environ.get('PS3RECOMP_DIR',root.parent/'ps3recomp-slipstream'))
 work=Path(tempfile.mkdtemp(prefix='dxbc-bundle-native-',dir=root/'scratch'))
 source=(runtime/'libs/video/rsx_d3d12_backend.c').read_text(encoding='utf-8')
 first=source.index('/* RSX_DXBC_BUNDLE (on;')
@@ -69,5 +69,5 @@ data=bytearray((cache/'dxbc-bundle-v1.dat').read_bytes());data[16]^=1
 subprocess.run([str(work/'test.exe'),str(cache),'corrupt'],env=env,check=True)
 assert dxbc_bundle.check(cache)==(2,1) # rejected old record stays append-only
 subprocess.run([str(work/'test.exe'),str(cache),'off'],env=dict(env,RSX_DXBC_BUNDLE='0'),check=True)
-subprocess.run([str(work/'test.exe'),str(cache),'off'],env={**{k:v for k,v in env.items() if k!='RSX_DXBC_BUNDLE'},'GT5P_SHADER_PRECOMPILE_ONLY':'1'},check=True)
+subprocess.run([str(work/'test.exe'),str(cache),'off'],env={**{k:v for k,v in env.items() if k!='RSX_DXBC_BUNDLE'},'GT6_SHADER_PRECOMPILE_ONLY':'1'},check=True)
 print('Evidence:',work)

@@ -1,7 +1,7 @@
 # Fetch SDL2.dll, which the port loads at run time to read controllers that
 # XInput does not know (DualSense, DualShock 4, Switch Pro, ...).
 #   scripts\get_sdl2.ps1
-# It goes to third_party\ (gitignored) and is copied beside build\gt5p.exe;
+# It goes to third_party\ (gitignored) and is copied beside build\gt6.exe;
 # the build copies it there again whenever it links. Without the DLL the port
 # still runs, with XInput controllers and the keyboard.
 # The release archive is pinned by SHA-256 (2.30.9; README-SDL.txt, the

@@ -3,7 +3,7 @@
 # and show what reached the file.
 #   scripts\test\settings_test.ps1          page drawn into the game's picture
 #                                           (shots are of the game window)
-#   scripts\test\settings_test.ps1 -Legacy  the page's own window (GT5P_SETTINGS_UI_LEGACY=1)
+#   scripts\test\settings_test.ps1 -Legacy  the page's own window (GT6_SETTINGS_UI_LEGACY=1)
 param([switch]$Legacy, [string]$Exe = '')
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
@@ -17,15 +17,15 @@ public class SetUi {
  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; } }
 '@
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-if (!$Exe) { $Exe = if (Test-Path "$root/build/gt5.exe") { "$root/build/gt5.exe" } else { "$root/build/gt5p.exe" } }
+if (!$Exe) { $Exe = if (Test-Path "$root/build/gt6.exe") { "$root/build/gt6.exe" } else { "$root/build/gt6.exe" } }
 $dir = "$root\scratch\settings_t"
 New-Item -ItemType Directory -Force $dir | Out-Null
 $toml = "$dir\test.toml"
 if (Test-Path $toml) { Remove-Item $toml }
-if ($Legacy) { $env:GT5P_SETTINGS_UI_LEGACY = "1" } else { Remove-Item Env:GT5P_SETTINGS_UI_LEGACY -ErrorAction SilentlyContinue }
-$shotClass = if ($Legacy) { "gt5p_settings" } else { "ps3recomp_d3d12" }
-$env:GT5P_SETTINGS = $toml; $env:GT5P_SETTINGS_UI = "1"; $env:PS3_VERBOSE = "0"; $env:FS_HIDE = "grim/file/contents"
-Remove-Item Env:GT5P_NO_SETTINGS -ErrorAction SilentlyContinue
+if ($Legacy) { $env:GT6_SETTINGS_UI_LEGACY = "1" } else { Remove-Item Env:GT6_SETTINGS_UI_LEGACY -ErrorAction SilentlyContinue }
+$shotClass = if ($Legacy) { "gt6_settings" } else { "ps3recomp_d3d12" }
+$env:GT6_SETTINGS = $toml; $env:GT6_SETTINGS_UI = "1"; $env:PS3_VERBOSE = "0"; $env:FS_HIDE = "grim/file/contents"
+Remove-Item Env:GT6_NO_SETTINGS -ErrorAction SilentlyContinue
 Remove-Item Env:PS3_HEADLESS -ErrorAction SilentlyContinue
 $p = Start-Process -FilePath $Exe -WorkingDirectory $root -PassThru `
     -RedirectStandardOutput "$dir\out.txt" -RedirectStandardError "$dir\err.txt"
@@ -40,7 +40,7 @@ function cap($tag) {
     "captured $tag (visible=$([SetUi]::IsWindowVisible($h)))"
 }
 function key($vk, $n = 1) {
-    $h = [SetUi]::FindWindow("gt5p_settings", [NullString]::Value)
+    $h = [SetUi]::FindWindow("gt6_settings", [NullString]::Value)
     for ($i = 0; $i -lt $n; $i++) { [SetUi]::PostMessage($h, 0x100, [IntPtr]$vk, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 150 }
 }
 try {
@@ -106,5 +106,5 @@ try {
     Start-Sleep -Milliseconds 500; cap "closed"
 } finally {
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-    Remove-Item Env:GT5P_SETTINGS, Env:GT5P_SETTINGS_UI, Env:GT5P_SETTINGS_UI_LEGACY, Env:FS_HIDE -ErrorAction SilentlyContinue
+    Remove-Item Env:GT6_SETTINGS, Env:GT6_SETTINGS_UI, Env:GT6_SETTINGS_UI_LEGACY, Env:FS_HIDE -ErrorAction SilentlyContinue
 }

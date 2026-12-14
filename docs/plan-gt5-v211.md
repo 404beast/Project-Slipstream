@@ -18,7 +18,7 @@ open questions:
 1. **The target is 2.11 exactly.** Not 2.17 or any other version. Setup
    refuses any other `APP_VER` with a message that names 02.11.
 2. **There is one launcher and one player ZIP.** There is no separate 2.11
-   package. `tourline5.exe` recognises which version the player has and
+   package. `slipstream.exe` recognises which version the player has and
    starts the matching engine (section 5).
 3. **DLC must work offline.** There are no PSN services, and no purchase or
    download inside the game. DLC the player owns and installed works once
@@ -47,11 +47,11 @@ open questions:
 | Item | Where | State |
 | --- | --- | --- |
 | US disc dump, BCUS98114 disc 02.00 | `AGENTS.local.md` path | `PARAM.SFO` `VERSION` 02.00, `APP_VER` 01.00; `INSDIR/DATA000.PKG` 201,251,408 bytes, `INSDIR/PARAM.SFO` `APP_VER` 01.04 |
-| RPCS3 `dev_hdd0/game/BCUS98114` | RPCS3 folder in `AGENTS.local.md` | `APP_VER` **01.04**, `PS3_SYSTEM_VER` 03.5000; `EBOOT.BIN` 26,708,368 bytes plus a decrypted `EBOOT.elf` 26,705,632 bytes (= `pt5-player.json` size); 16,450 files under `USRDIR/PDIPFS` (package plus the in-game install), `db/`, `grim2/`, `installed00.dat` |
+| RPCS3 `dev_hdd0/game/BCUS98114` | RPCS3 folder in `AGENTS.local.md` | `APP_VER` **01.04**, `PS3_SYSTEM_VER` 03.5000; `EBOOT.BIN` 26,708,368 bytes plus a decrypted `EBOOT.elf` 26,705,632 bytes (= `slipstream-player.json` size); 16,450 files under `USRDIR/PDIPFS` (package plus the in-game install), `db/`, `grim2/`, `installed00.dat` |
 | RPCS3 `dev_hdd0/game/BCES00569` | same | **EU GT5, `APP_VER` 02.07**, `PS3_SYSTEM_VER` 04.1000. `EBOOT.BIN` 9,486,240 bytes (an SCE container; compressed, not decrypted). 11,784 `PDIPFS` files, 2.9 GB, no `installed00.dat` or `db/` |
 | RPCS3 `dev_hdd0/game/NPEA00502` | same | GT6 demo, `APP_VER` 01.05; unrelated |
 | GT5 update PKGs | user-supplied, 2026-11-15 | **02.11 only**: `UP9000-BCUS98114_00-0000000000000000-A0211-V0100-PE.pkg`, 46,668,464 bytes. Extracted with the runtime's `tools/pkg_extract.py` into `input/v211/pkg/` (ignored): 152 files. `PARAM.SFO`: `APP_VER` 02.11, `TARGET_APP_VER` **02.10**, `PS3_SYSTEM_VER` 04.1000. It holds `EBOOT.BIN`, `TROPHY.TRP`, `PDIPFS/K/4D` (160 bytes, differs from 01.04's) and 145 files under `PDIPFS/9/`. It installs only on top of 02.10. |
-| Master mod archive | user-supplied, 2026-11-16 | `GT5_2.11_Master_Mod_2.0.0_(US-BCUS98114).zip`, 408,640,237 bytes: data only (`PDIPFS`, an optional debug-camera add-on, the two original files it replaces or reads, readme, packing log). Measured in progress-gt5.md, 0.1.9 |
+| Master mod archive | user-supplied, 2026-11-16 | `GT6_2.11_Master_Mod_2.0.0_(US-BCUS98114).zip`, 408,640,237 bytes: data only (`PDIPFS`, an optional debug-camera add-on, the two original files it replaces or reads, readme, packing log). Measured in progress-gt5.md, 0.1.9 |
 | 2.11 decrypted executable | `input/v211/EMAIN.ELF` (ignored) | 24,926,384 bytes, from `rpcs3.exe --decrypt` on a temp copy of the package's `EBOOT.BIN` (9,509,920 bytes, compressed SELF). Entry `0x171E4C8` (01.04: `0x1899940`). Last executable section ends at **`0xFA63A0`** (01.04: `0x11752A4`). 722 imports across 43 modules (01.04: 702 across 41). New modules: `cellSync` and `cellSysutilAvconfExt`. New NIDs: `cellGcmSys` +4, `cellSpurs` +2, `cellSysutil` +1, `sceNp` +5/-1, `sys_net` +5. |
 
 Two things follow from the EU 02.07 install, though it is another region:
@@ -96,7 +96,7 @@ for all of them:
 `scripts/gt5_updates.py install` then extracted them in order over the 01.04
 disc package's 1,330 files, into `input/v211/root/gamedata/dev_hdd0/game/BCUS98114`
 (ignored; the root also holds `input/EMAIN.ELF`, the 2.11 executable, so
-`GT5P_ROOT` can name it):
+`GT6_ROOT` can name it):
 - result: 21,664 files, 3.88 GiB;
 - largest packages by file count: 02.00 5,325, 01.10 4,126, 01.05 2,018,
   02.02 2,007.
@@ -117,7 +117,7 @@ patches installed files.
 - 4,949 + 23 seeds.
 
 01.04's hooks, screen files and addresses are not carried over.
-`build/gt5_211.exe` boots the installed 2.11 game folder through the
+`build/gt6_211.exe` boots the installed 2.11 game folder through the
 warning, the logo, the first-boot install (accepted by `PAD_AUTO_INSTALL`,
 stored as records), save creation and the opening movie. The logo-to-menu
 stall is now fixed: MAIN-memory RSX reports were never published to guest
@@ -175,7 +175,7 @@ Still unhandled imports (logged once each): `cellSysutilAvconfExt`
 
 ### Identity to pin
 
-`config/pt5-player.json` pins one executable (`elf_sha256`, `elf_bytes`) and
+`config/slipstream-player.json` pins one executable (`elf_sha256`, `elf_bytes`) and
 the disc package. 2.11 needs its own entry: the 02.11 ELF hash and size, the
 expected `APP_VER` (hypothesis: `02.11`; any other value is refused), and the installed data's file count
 and bytes after all updates. If update packages are accepted as setup inputs,
@@ -202,7 +202,7 @@ then confirmed by the method in the table.
 | --- | --- | --- | --- |
 | `code_end` (`0x011752A4`) | lift boundary | script: end of the last executable section | low |
 | `seeds` (`extra_seeds_bcus98114_v104.json`, 4,978 lines) | function starts | new file `extra_seeds_bcus98114_v211.json`, built by `jumptables.py --write` and the required pre-lift `code_labels.py --write`; then any seeds added by hand after runtime `no lifted entry` lines, found again by running | medium: hand seeds only show up at run time |
-| `setjmp` / `longjmp` (`0x00D49E94` / `0x00D49FB8`) | `setjmp_patch.py`, `gt5p_longjmp.cpp` | script: `find_setjmp.py` (instruction shape) | low |
+| `setjmp` / `longjmp` (`0x00D49E94` / `0x00D49FB8`) | `setjmp_patch.py`, `gt6_longjmp.cpp` | script: `find_setjmp.py` (instruction shape) | low |
 | HLE stubs (`analysis/hle_stubs.json`) | import thunks | script: `gen_hle_stubs.py`; diff the `_named.json` against v104's | low to make; new NIDs are section 3 |
 | `wws_job_pm_ea` / `_size` / `_extra_funcs` (`0x0182C400`, 12,032, `0xA2C`) | WWS policy module | script/hand: exact byte search for v104's module (01.00 to 01.04 was byte-identical) | low |
 | `wws_job_bodies` (36 entries) | SPU job bodies | script: `diag/find_bodies.py` (`0xC0DEC0DE` headers, 16-aligned); compare by bytes with v104's 36 | low to find; medium if bodies changed (section 3) |
@@ -218,11 +218,11 @@ then confirmed by the method in the table.
 | `setjmp_patch.py` | runs from the new `setjmp`/`longjmp` | low |
 | `spin_patch.py`, `spin_waits` (5 ranges: `0x00D1B930`-`0x00D1B9B0`, `0x00D1DE20`-`0x00D1DE48`, three single sites at `0x00C34BDC`, `0x00C35254`, `0x00C357FC`) | `port_addresses.py`, then confirm each is still a pure wait loop (Phase 40 rule: no stores, no service calls in the waiting path); `spin_waits.py` test must be generalised | medium |
 | `ui_mask_patch.py`, `ui_mask_sites` (`0x008F53B8`, 01.04's `0x00A5D384`/`94`) | found by the 01.04 shape (W/2, H/2 from `[r30+8]`/`[+0xC]`, three `- fpr[30]` x edges); identical registers | low |
-| `spu_native_patch.py`: `spu_native_hooks` (`b0196FF40` `0x4C14` `gt5p_spu_clear_words`), `spu_audio_round_zero_calls` (`j9804ABA8` `0x4E8`) | bodies are named by load address: if the body bytes are identical, rename to its 2.11 address and keep the offset; if not, re-find the loop and re-run `spu_clear.py` and `audio_coefficients.py` | low if identical, high if not (wrong hook = silent corruption) |
+| `spu_native_patch.py`: `spu_native_hooks` (`b0196FF40` `0x4C14` `gt6_spu_clear_words`), `spu_audio_round_zero_calls` (`j9804ABA8` `0x4E8`) | bodies are named by load address: if the body bytes are identical, rename to its 2.11 address and keep the offset; if not, re-find the loop and re-run `spu_clear.py` and `audio_coefficients.py` | low if identical, high if not (wrong hook = silent corruption) |
 | `spu_regpromo.py`, `spu_regpromo` | off by default (measured slower); leave the key out | none |
 | `spu_region.py`, `spu_regions` (two loop sets in `b01697100`) | same as native hooks; exactness re-checked with `spu_loop_bench.py` on new captures | medium |
 | `spu_fma_images` (four bodies: fingerprint, image id, EA, span) | fingerprints are content; image ids are registry order and EAs move, so regenerate from the new registry; CMake refuses a fingerprint mismatch | low |
-| `audio_native_images` (`jD58063CD`, `jEB79FDFC`, `jF523F26F`, `jFDFFAAC1`), `audio_extended_zero_images` | content-named job images; check they are still the audio DSP images (`audio_gt5.py`, `audio_extended.py`) | low if unchanged |
+| `audio_native_images` (`jD58063CD`, `jEB79FDFC`, `jF523F26F`, `jFDFFAAC1`), `audio_extended_zero_images` | content-named job images; check they are still the audio DSP images (`audio_gt6.py`, `audio_extended.py`) | low if unchanged |
 | `return_gap_seeds` (Phase 43, in the SPU lift) | automatic | low |
 
 ### Runtime addresses and measured game data
@@ -231,26 +231,26 @@ then confirmed by the method in the table.
 | --- | --- | --- | --- |
 | `aspect_16_9_float` `0x019133B0`, `ui_aspect_16_9_float` `0x01914A48`, `scene_camera_aspect_16_9_float` `0x018EB70C` | 21:9 (Phase 41) | **done (0.1.9):** 2.11 `0x0148EF40`; `0x014941CC,0x014941D0`; `0x014196C8,0x014196F4` (2.11 reads constants by `lis`/`lfs`, not the TOC, and keeps two copies of the last two; see progress-gt5.md) | checked live |
 | `menu_listbox_vtable` `0x01870B78`, `menu_listbox_range` `0x40000000-0x50000000` | F1 race pause | `rtti.py`/`vtab.py` for `mListBox`; range by memory scan in a race | low |
-| `top_menu_word` `0x0199359C=2` | top-menu detection | measure: `GT5P_MEMSNAP` + `memsnap_diff.py` at top menu vs Options (Phase 38) | medium: data layout moves |
-| `screen_files` (`installed00.dat`, `OpeningMovie=MOVIE/tv_451_120285132.pam`, `Arcade=9/HV/GE`, ...) and `$GT5MilestoneFiles` in `scripts/test/milestone.ps1` (adds `GTLife=9/UC/F0`) | race scope, test routes, skip movie | measure: `PAD_FILE_LOG=2` along the Arcade route. Hypothesis: `PDIPFS` names are hashes of logical paths, so unchanged files keep their names, but updated screens may read a different first file | medium; every automated test depends on it |
+| `top_menu_word` `0x0199359C=2` | top-menu detection | measure: `GT6_MEMSNAP` + `memsnap_diff.py` at top menu vs Options (Phase 38) | medium: data layout moves |
+| `screen_files` (`installed00.dat`, `OpeningMovie=MOVIE/tv_451_120285132.pam`, `Arcade=9/HV/GE`, ...) and `$GT6MilestoneFiles` in `scripts/test/milestone.ps1` (adds `GTLife=9/UC/F0`) | race scope, test routes, skip movie | measure: `PAD_FILE_LOG=2` along the Arcade route. Hypothesis: `PDIPFS` names are hashes of logical paths, so unchanged files keep their names, but updated screens may read a different first file | medium; every automated test depends on it |
 | `screen_roles`, `scope_labels`, `movie_screen` | derived labels | follow `screen_files` | low |
 | `frame_pacer_sleep_lr` (unset for GT5) | pacer skip | Phase 40 found no pacing sleep in v104; re-check in one HSR trace | low |
 | `assets/glyphs/textures.txt` GT5 section (content hashes) | controller prompts | `RSX_TEX_REPL_DUMP` on a race visit; content hashes survive only if the update did not replace the textures | low |
-| `src/main.cpp` `apply_env_defaults()` keyed on `GT5P_TITLE_ID == "BCUS98114"` | all GT5 runtime defaults | applies to v211 automatically (same title id). `PS3_PPU_PRIO_LOW_MAX=2240` is the frame thread's guest priority: re-check | low |
+| `src/main.cpp` `apply_env_defaults()` keyed on `GT6_TITLE_ID == "BCUS98114"` | all GT5 runtime defaults | applies to v211 automatically (same title id). `PS3_PPU_PRIO_LOW_MAX=2240` is the frame thread's guest priority: re-check | low |
 | Runtime patch: `SPURS_LANE_PIN_MENU` default `4`, `_RACE` `0,1` | car-list lane pinning (Phase 46) | workload ids follow creation order; confirm with the renderer's scope report and lane stats | medium |
-| Env knobs naming bodies (`GT5P_SPU_FMA=b0196FF40`, `GT5P_SAMPLE_WID`, docs) | diagnostics | rename in docs per target | low |
-| `GT5P_ARGV_BASE` `0x00F00000` in `src/main.cpp` | argv block | **measured:** in v104 it lies inside the first `PT_LOAD` segment (`0x10000`-`0x182F668`, below `code_end`), and `setup_argv` zeroes 64 KB there after the ELF is loaded. It lands on code bytes in v104, which lifted code never reads; check where it lands in 2.11 and consider moving it out of the image for both | low now; latent |
-| `src/main.cpp` crash dump bound `0x00E40000` | diagnostics only | Prologue's code end; make it `GT5P_CODE_HI` | cosmetic |
+| Env knobs naming bodies (`GT6_SPU_FMA=b0196FF40`, `GT6_SAMPLE_WID`, docs) | diagnostics | rename in docs per target | low |
+| `GT6_ARGV_BASE` `0x00F00000` in `src/main.cpp` | argv block | **measured:** in v104 it lies inside the first `PT_LOAD` segment (`0x10000`-`0x182F668`, below `code_end`), and `setup_argv` zeroes 64 KB there after the ELF is loaded. It lands on code bytes in v104, which lifted code never reads; check where it lands in 2.11 and consider moving it out of the image for both | low now; latent |
+| `src/main.cpp` crash dump bound `0x00E40000` | diagnostics only | Prologue's code end; make it `GT6_CODE_HI` | cosmetic |
 
 ### Player, release and test files
 
 | File | v104-specific content | Change |
 | --- | --- | --- |
-| `config/pt5-player.json` | one target's ELF hash/size, disc package | per-target entries (section 5) |
+| `config/slipstream-player.json` | one target's ELF hash/size, disc package | per-target entries (section 5) |
 | `launcher/launcher.cpp` | `APP_VER` "01.04" checks, `target=BCUS98114-v104`, messages | target-driven (section 5) |
 | `scripts/stage_player.cmake`, `scripts/release/clean_build.py`, `package_player.py` | `BCUS98114-v104`, seeds file name | `--target` parameter |
 | `scripts/test/spin_waits.py`, `audio_coefficients.py`, `audio_native.py` | assert or read `BCUS98114-v104` | read the selected target |
-| `scripts/test/gt5_reset.py`, `cellfs_paths.py` | `BCUS98114` paths | unchanged (same title id) |
+| `scripts/test/gt6_reset.py`, `cellfs_paths.py` | `BCUS98114` paths | unchanged (same title id) |
 | `shadercache/warmup-v1/` (`menu-v1.txt`, `race-v1.txt`, `race-pack-v1.bin`, `fp-lookup-gt5-v1-<tag>.bin`), `scratch/pgo/` | learned per executable/data | separate per target (section 5) |
 
 ## 3. Runtime and import differences
@@ -334,7 +334,7 @@ scripts and data inside `PDIPFS`, and the 2.11 executable is unmodified.
    recompilation cannot apply code patches at run time. A patched executable
    is another target: identify it by hash, lift it as its own target, or
    apply the patch as a pre-lift step to the decrypted ELF. Data-only pokes
-   can use the existing `GT5P_POKE_BOOT`.
+   can use the existing `GT6_POKE_BOOT`.
 4. **Effects on measured values.** Screen milestones match path tails, so
    they survive replaced content; glyph texture hashes and learned shader
    sets may not. Run the M6 route with and without the mod.
@@ -420,22 +420,22 @@ working tree.
 M1-M6 the simplest arrangement is this worktree as the 2.11 tree: its own
 `input/EMAIN.ELF` (2.11), `input/target` = `BCUS98114-v211`, its own
 `generated/` and `build\`. The v104 tree is untouched. The isolated runtime
-`../ps3recomp-tourline5` is shared; runtime fixes must keep v104 working, so
+`../ps3recomp-slipstream` is shared; runtime fixes must keep v104 working, so
 each one is checked on both (switch-gated, as every behaviour already is).
 
 ### Coexistence in one source tree and one release
 
 | Area | Proposal |
 | --- | --- |
-| Config | `BCUS98114-v211` key in `targets.json` with `title_id` BCUS98114 and `exe_name` `gt5_211`, so both engines can sit side by side |
+| Config | `BCUS98114-v211` key in `targets.json` with `title_id` BCUS98114 and `exe_name` `gt6_211`, so both engines can sit side by side |
 | Inputs | `input/<target>/EMAIN.ELF`, `generated/<target>/`, `analysis/<target>/` with the current paths as v104's fallback; scripts get them from `scripts/target.py` (several hard-code `input/EMAIN.ELF` today) |
-| Builds | `build_v211\` (already ignored by `build_*/`); `GT5P_TARGET` already selects everything else |
+| Builds | `build_v211\` (already ignored by `build_*/`); `GT6_TARGET` already selects everything else |
 | Storage | one storage root, `targets/<target>/` underneath for `input/`, `gamedata/` (saves, database, update and patched files), `shadercache/`; saves and progression are per target because a 2.11 save cannot go back to 01.04 (hypothesis: the game upgrades saves). The ~6.2 GiB of first-boot copies of `GT.VOL` are not stored per target at all ("Storage: the first-boot install is a copy of GT.VOL" below) |
-| Switching | both versions set up; F1 GAME > "Game version" (01.04 / 2.11) restarts through the launcher (`src/pt5_restart.h`) into the other engine with that version's storage, saves and settings. Shown only when both are set up. The launcher remembers the last one |
+| Switching | both versions set up; F1 GAME > "Game version" (01.04 / 2.11) restarts through the launcher (`src/slipstream_restart.h`) into the other engine with that version's storage, saves and settings. Shown only when both are set up. The launcher remembers the last one |
 | Shader caches | per target. Pipeline keys are content hashes, so sharing may work, but learned menu/race sets, the race pack and the fast-lookup table are per executable and data; measure overlap later before sharing |
 | PGO | one profile per target, made from that target's lift (`pgo.py` takes `--target`) |
-| Launcher | one `tourline5.exe` for both. Setup reads the selected install's `PARAM.SFO` and ELF hash: 01.04 selects `BCUS98114-v104`, 02.11 selects `BCUS98114-v211`, and anything else is refused by name, so 2.17 says "GT5 2.11 is required" and is never half-accepted. `setup.ini` `target=` (already present) records the result. Both versions may be set up side by side, each in its own storage subtree, with a version choice on the launcher page. `pt5-player.json` becomes a map of targets. F1 restarts and crash reports carry the target |
-| Release | **one player ZIP** holding the launcher and both engines (`gt5.exe`, `gt5_211.exe`; each about 176 MB before compression), each PGO-built from its own profile. `clean_build.py` lifts and builds every target listed in the release config and `package_player.py` packages them all. Until M8 the 2.11 engine is labelled "experimental" in the launcher, and a release blocks if it fails M6 |
+| Launcher | one `slipstream.exe` for both. Setup reads the selected install's `PARAM.SFO` and ELF hash: 01.04 selects `BCUS98114-v104`, 02.11 selects `BCUS98114-v211`, and anything else is refused by name, so 2.17 says "GT5 2.11 is required" and is never half-accepted. `setup.ini` `target=` (already present) records the result. Both versions may be set up side by side, each in its own storage subtree, with a version choice on the launcher page. `slipstream-player.json` becomes a map of targets. F1 restarts and crash reports carry the target |
+| Release | **one player ZIP** holding the launcher and both engines (`gt6.exe`, `gt6_211.exe`; each about 176 MB before compression), each PGO-built from its own profile. `clean_build.py` lifts and builds every target listed in the release config and `package_player.py` packages them all. Until M8 the 2.11 engine is labelled "experimental" in the launcher, and a release blocks if it fails M6 |
 | Setup route for 2.11 | first: import an existing RPCS3 2.11 install plus `EBOOT.elf` (the existing import path, with `APP_VER` 02.11). Later: install a folder of the player's update PKGs in order with the launcher's RPCS3, pinned by hash, as the disc route does for `DATA000.PKG` |
 
 ### Storage: the first-boot install is a copy of GT.VOL
@@ -538,7 +538,7 @@ below). The launcher converts installs that already exist (item 4).
     ordinary files changed since the last pass (stored in `volmap.ini`).
     That covers the game's own first-boot install and installs set up
     before this change.
-  - Only an engine that declares `volmap=1` in `pt5-release.ini` gets records.
+  - Only an engine that declares `volmap=1` in `slipstream-release.ini` gets records.
 - **Test.** `scripts/test/volmap_fs.py` builds a synthetic disc and install
   and runs the converter (convert, idempotence, restore, verify). It then
   runs the real `cellFs.c` and `volmap.c` in a harness covering reads,
@@ -550,9 +550,9 @@ below). The launcher converts installs that already exist (item 4).
   files became records (6.26 GiB) in 98 s, leaving 435 MB. The test exe was
   linked from the main checkout's 0.1.5 objects, with `cellFs.c` and
   `volmap.c` recompiled from the private runtime (`scratch/vmbuild`). It
-  was run with a cold shader cache, `GT5P_ROOT` set to the copy and
-  `GT5P_GAME_DIR` set to the disc dump.
-  - `gt5boot.ps1 -Route race` reached the menu (29.3 s), then Arcade, the
+  was run with a cold shader cache, `GT6_ROOT` set to the copy and
+  `GT6_GAME_DIR` set to the disc dump.
+  - `gt6boot.ps1 -Route race` reached the menu (29.3 s), then Arcade, the
     track and car lists, race loading, the grid and the race start
     (+58.0 s). The race at High Speed Ring draws normally, with full frame
     rate once shaders are built.
@@ -584,7 +584,7 @@ below). The launcher converts installs that already exist (item 4).
       - a file left a different length.
   - **Runtime: the prompt** (`cellPad.c`, `PAD_AUTO_INSTALL=<marker>`, set
     by `src/main.cpp` from `install_prompt_file` in `config/targets.json`;
-    `GT5P_AUTO_INSTALL=0` off).
+    `GT6_AUTO_INSTALL=0` off).
     - When the title's stat of `installed00.dat` fails, its "Data
       Installation Recommendation" dialog comes up with the cursor on Yes.
       Cross is pressed 3 s later, then every 2 s until the first
@@ -621,7 +621,7 @@ below). The launcher converts installs that already exist (item 4).
     only `volmap.py` has, and the two share the format and method.
   - Not yet run: a race on data installed by recording (the `vm1` race used
     converted data, which has the same records).
-  - A launcher restore path for `PT5_VOLMAP=0` after conversion. Until then,
+  - A launcher restore path for `SLIPSTREAM_VOLMAP=0` after conversion. Until then,
     use `volmap.py restore`.
   - A player-setup test that drives the launcher's import with records.
   - Old setup backups under `<storage>\backups` are not converted.
@@ -632,11 +632,11 @@ below). The launcher converts installs that already exist (item 4).
 | --- | --- | --- |
 | M0 | Inputs | 2.11 installed in a second RPCS3, ELF decrypted, identity and data counts recorded |
 | M1 | Static triage | Phase 1/6-style table: sections, `code_end`, imports diff, function counts, policy module and bodies compared |
-| M2 | Lift builds | all pre/post-lift steps run, `/* TODO:` grep clean, `gt5_211.exe` links |
+| M2 | Lift builds | all pre/post-lift steps run, `/* TODO:` grep clean, `gt6_211.exe` links |
 | M3 | Warning screen | boots to the epilepsy warning |
 | M4 | Menu | first-boot install completes, main menu at 30 FPS |
 | M5 | Movie and sound | opening movie plays, menu music |
-| M6 | Race | Arcade HSR race runs; `gt5boot.ps1 -Route race` works with new milestones |
+| M6 | Race | Arcade HSR race runs; `gt6boot.ps1 -Route race` works with new milestones |
 | M7 | Feature parity | ultrawide, F1 pause, prompts, skip movie, race scope, race pack |
 | M8 | Performance parity | SPU tuning keys re-derived, HSR/Eiger/car list within noise of v104, PGO profile |
 | M9 | Multi-target product | one launcher and one ZIP carry both; setup detects 01.04/02.11 and refuses others; clean-machine install of each from the ZIP; F1 switches version with separate progression; first-boot copies of `GT.VOL` not stored (T23) |
@@ -664,7 +664,7 @@ runs and set in `config/targets.json`. They fire in route order: Arcade 34 s,
 TrackList 44 s, CarList 49 s, Transmission 59 s, RaceLoad 64 s, RaceAssets
 78 s, RaceGrid 79 s, RaceStart 85 s. `movie_screen` (skip movie) and the
 Options marker are not measured yet. The race route is still a private
-script (`scratch/release016-live/run-fix.ps1`), not `gt5boot.ps1`.
+script (`scratch/release016-live/run-fix.ps1`), not `gt6boot.ps1`.
 
 Milestones:
 
@@ -678,7 +678,7 @@ Milestones:
   - M8-M11.
 
 **Car list (2026-11-15).** 2.11 ran the car list at about 10 FPS, against
-32-37 FPS on 01.04 (same machine, `gt5boot.ps1 -Route carlist`).
+32-37 FPS on 01.04 (same machine, `gt6boot.ps1 -Route carlist`).
 
 - **Cause found:** workload 4 (the car's render list) is woken by 2.11's
   workload flag between `ready=4` kicks. The runtime ran each flag kick on
@@ -741,12 +741,12 @@ Ported to `BCUS98114-v211`:
   parity cases on the 2.11 lift. Check mode in game reported no mismatch
   over about 300,000 clears.
 - **`spu_regpromo`**: `b017BD780`, the same 14 functions. Still off by
-  default (`GT5P_SPU_REGPROMO`). Check mode: 750,000 comparisons, 0 differ.
+  default (`GT6_SPU_REGPROMO`). Check mode: 750,000 comparisons, 0 differ.
 - **`spu_regions`**: `b014FBC00`. Every loop address is 0x50 lower than on
   01.04. The lifted loop functions match 01.04's apart from data addresses,
   which moved by 0x10-0x40. The merge finds the same shapes: 8 and 3
   functions.
-  - An Eiger race with `GT5P_SPU_REGION=3` (merged and original alternating)
+  - An Eiger race with `GT6_SPU_REGION=3` (merged and original alternating)
     ran until the known freeze with no visible fault.
   - Its speed is not measured: the freeze left too few race windows (now
     fixed; measure next).
@@ -759,7 +759,7 @@ Car list after these, same build:
 | Case | FPS | Frames / 5 s |
 |---|---|---|
 | defaults | ~15 | 80-86 |
-| `GT5P_SPU_FMA=1` | 16-19 | 87-96 |
+| `GT6_SPU_FMA=1` | 16-19 | 87-96 |
 
 01.04 reaches 32-37 FPS on the same screen. The remaining gap is the extra
 workload-4 passes per frame (above), not the body code.
@@ -777,7 +777,7 @@ warning to menu took Phases 7-12, mostly runtime fixes that 2.11 inherits.
 | T3 | Static triage and Phase 6-style comparison table in `docs/progress-gt5.md` | M | T2 |
 | T4 | `BCUS98114-v211` key with lift inputs only (`code_end`, `setjmp`, policy module, bodies, seeds) | S | T3 |
 | T5 | `scripts/port_addresses.py`: masked-function matching from v104 to 2.11, report only | M | T3 |
-| T6 | Lift, post-lift steps, build `gt5_211.exe` in this worktree | M | T4 |
+| T6 | Lift, post-lift steps, build `gt6_211.exe` in this worktree | M | T4 |
 | T7 | RPCS3 reference: first-boot log of 2.11 (driven by hand) | S (user) | T1 |
 | T8 | Boot to warning, then menu: new imports, seeds, job images, install differences | L | T6, T7 |
 | T9 | Screen milestones (`PAD_FILE_LOG=2`) and test routes for 2.11 | M | T8 |

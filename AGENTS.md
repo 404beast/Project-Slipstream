@@ -8,6 +8,13 @@ Paths that belong to one machine (the game dump, RPCS3, Ghidra) are kept out of
 this file. They live in `AGENTS.local.md`, which is gitignored; read it if it
 exists, and create it on a new machine.
 
+> **Project Slipstream (2026-12-13).** This project targets **GT6, BCUS98296**;
+> see [CLAUDE.md](CLAUDE.md) and [docs/TARGET.md](docs/TARGET.md), which win
+> over anything below. The rest of this file is the upstream project's history
+> for GT5 and GT5 Prologue. File, switch and executable names in it were updated
+> to this project's (`gt6.exe`, `GT6_*`, `slipstream.exe`), but its
+> measurements, addresses and releases are GT5's, not GT6's.
+
 ## What this repo is
 
 A static recompilation of Gran Turismo 5 Prologue (PS3) to native Windows x86-64,
@@ -15,8 +22,9 @@ built on [ps3recomp](https://github.com/sp00nznet/ps3recomp). The game's PowerPC
 executable is lifted to C, compiled with clang-cl, and linked against the
 ps3recomp runtime, which stands in for the PS3 operating system.
 
-- `origin` is the working fork, `mathewdouglas/Project-Tourline-5`.
-- `upstream` is `sp00nznet/GT5P`.
+- `origin` is the working fork, `404beast/Project-Slipstream`.
+- `upstream` is `mathewdouglas/Project-Tourline-5`, itself a fork of
+  `sp00nznet/GT5P`.
 
 Upstream status is pre-alpha: it boots, loads 116 assets from the game's packed
 filesystem, and then the main thread parks in a wait. It has never drawn a frame.
@@ -42,7 +50,7 @@ This branch targets **Gran Turismo 5 BCUS98114-v104**. The Prologue history
 below is retained as evidence. Read [docs/progress-gt5.md](docs/progress-gt5.md)
 and [docs/prologue-sync-review.md](docs/prologue-sync-review.md) first.
 
-The default runtime is now the isolated `../ps3recomp-tourline5`, pinned by
+The default runtime is now the isolated `../ps3recomp-slipstream`, pinned by
 `config/ps3recomp.json` to 5244db9 plus this branch's compatibility patch.
 Run `.venv\Scripts\python scripts/setup_runtime.py` to create it, or `--check`
 to verify it. `PS3RECOMP_DIR` overrides build, lift and test paths. The shared
@@ -104,18 +112,18 @@ byte copies of a `GT.VOL` range (6.23 GiB of a 6.5 GB 01.04 install) become 256-
 the runtime's cellFs serves them from the disc (`libs/filesystem/volmap.c`, `PS3_FS_VOLMAP=0`
 off, `=2` full check per open; writes turn a record back into the file first). The launcher
 converts during import and after the game's own first-boot install (`launcher/volmap.h`,
-`PT5_VOLMAP=0` off; only with an engine whose `pt5-release.ini` says `volmap=1`).
+`SLIPSTREAM_VOLMAP=0` off; only with an engine whose `slipstream-release.ini` says `volmap=1`).
 `scripts/volmap.py convert|restore|verify|stats` is the reference tool. Test:
 `scripts/test/volmap_fs.py`. A converted install (6.7 GB -> 435 MB) reached a race in game; the launcher's own conversion is not yet run.
 The game's first-boot install now records as it runs (`cellFs.c` install recording, `PS3_FS_VOLMAP_INSTALL=0` off): 232 MB
 instead of 6.5 GB, 342 s instead of 427 s, identical files. Its "Data Installation Recommendation" prompt and "Installation
 complete" dialog are answered by the runtime (`PAD_AUTO_INSTALL`, from `install_prompt_file` in `config/targets.json`;
-`GT5P_AUTO_INSTALL=0` leaves them to the player). See docs/plan-gt5-v211.md (T23).
+`GT6_AUTO_INSTALL=0` leaves them to the player). See docs/plan-gt5-v211.md (T23).
 
 **Race RAM (2026-11-27).** A race's ~1.6 GB process heap is mostly driver pipeline objects
 (~16,600 alive, ~60-100 KB each; `RSX_PSO_RESIDENT_MAX=4096` saves ~1.2 GB but adds hitches, so not
 default). The race pack is streamed to disk (version 2, `RSX_RACE_PACK_STREAM=0` old in-memory v1): it
-held up to 768 MB in the race's first minute. `GT5P_HEAP_LOG=<s>` and the F8 report show heap use.
+held up to 768 MB in the race's first minute. `GT6_HEAP_LOG=<s>` and the F8 report show heap use.
 The pack now matches member by member (`RSX_RACE_PACK_MEMBERS=0` whole index), rewritten only past
 `RSX_RACE_PACK_REFRESH_PCT` (10) drift; a full preload cap rejects before any file read
 (`RSX_PSO_ROOM_FIRST=0` old); recipes recorded under other settings no longer mark it stale
@@ -139,7 +147,7 @@ sets after an MSAA change (GT5 relearns them in the first race). Test:
 `scripts/test/texture_heap_alloc_native.py`.
 
 **SPU integer helpers (2026-11-14).** Integer-only SIMD bitwise/control-mask/
-shift helpers default on (`GT5P_SPU_CODEGEN_HELPERS=OFF` at CMake configure
+shift helpers default on (`GT6_SPU_CODEGEN_HELPERS=OFF` at CMake configure
 for rollback). Matching non-PGO 720p repeats: HSR +3.7%, Eiger rain +5.6%,
 car list +2.4% (overlapping runs); Eiger p99 did not improve. Larger lazy-local/
 System V/cached-LS variants regressed HSR and remain private/off; the existing
@@ -171,9 +179,9 @@ before-start pass runs once (`RSX_PSO_GPU_STAMP=0`,
 `RSX_PSO_GPU_STAMP_PRELOAD=0`). Test: `scripts/test/gpu_stamp.py` (WARP).
 
 **Profile-guided builds.** `scripts/pgo/pgo.py gen|play|merge|use|ab`
-builds `build_pgo_use/gt5.exe` from a High Speed Ring profile: +6% FPS
+builds `build_pgo_use/gt6.exe` from a High Speed Ring profile: +6% FPS
 there, late frames 24% -> 13%, car list about +2.5%. The profile is
-derived data in `scratch/pgo/`; never commit it. `gt5boot.ps1 -Exe` runs
+derived data in `scratch/pgo/`; never commit it. `gt6boot.ps1 -Exe` runs
 another build. Player builds become PGO with `clean_build.py --profile`
 (a profile made from the release's own sources and full post-lift steps;
 the build fails if hot functions lost their counts). `pgo.py gen`/`use`
@@ -205,7 +213,7 @@ sampler bank had no border mode, so clamp stretched its edges over whole
 panels. Border units (RSX wrap 4/7) now return their border colour outside
 0..1 via a per-unit shader wrapper keyed in the pipeline (`RSX_TEX_BORDER_ADDR=0`
 old); such draws wait for their pipeline rather than use the interpreter.
-Reproduce: `gt5boot.ps1 -Route race -FrameTest` (Fiat scrapes the walls).
+Reproduce: `gt6boot.ps1 -Route race -FrameTest` (Fiat scrapes the walls).
 See progress-gt5.md.
 
 **Texture slots and stale textures (0.1.12, runtime).** #49/#52 (track
@@ -220,22 +228,22 @@ progress-gt5.md.
 **2.11 race audio underruns (0.1.12).** The extended-range check runs only
 in the images named by `audio_extended_range_images` (2.11: the EQ
 `j0B07CA3D`): 482-511 underruns -> 1 per race, no NaN with scrubbing off
-(`-DGT5P_AUDIO_RANGE_ALL=ON` old). See audio.md.
+(`-DGT6_AUDIO_RANGE_ALL=ON` old). See audio.md.
 
 **Antivirus (release check).** Bitdefender `Gen:Variant.Lazy` scores the
-first 16 KB of `.text`: every PGO `gt5.exe` 0.1.4-0.1.10 was flagged because
+first 16 KB of `.text`: every PGO `gt6.exe` 0.1.4-0.1.10 was flagged because
 lld's call-graph sort and a cold `main()` moved `main.cpp` off the start.
-`gt5p` links with `/call-graph-profile-sort:no` (`-DGT5P_PGO_CG_SORT=ON` old)
-and `pgocc.py` builds `main.cpp` unprofiled (`GT5P_PGO_PROFILE_MAIN=1` old);
+`gt6` links with `/call-graph-profile-sort:no` (`-DGT6_PGO_CG_SORT=ON` old)
+and `pgocc.py` builds `main.cpp` unprofiled (`GT6_PGO_PROFILE_MAIN=1` old);
 same FPS. Scan every release before publishing: `clean_build.py
 --vt-key-file` or `scripts/release/vt.py scan <zip>`; `vt.py variant` makes
 int3-filled copies for bisecting. Never upload anything but release files.
 See [docs/release-av.md](docs/release-av.md).
 
 **Crash reports (launcher).** After a crash, a freeze of 10 s or more, or an
-error exit, `tourline5.exe` offers a scrubbed ZIP under
+error exit, `slipstream.exe` offers a scrubbed ZIP under
 `<storage>/logs/reports` and a pre-filled GitHub issue
-(`launcher/crash_report.h`; `PT5_CRASH_REPORT=0` off). `GT5P_CRASH_TEST=<ms>`
+(`launcher/crash_report.h`; `SLIPSTREAM_CRASH_REPORT=0` off). `GT6_CRASH_TEST=<ms>`
 crashes the game on purpose. Test: `scripts/test/player_setup.py` (end).
 
 **Unmapped texture reads are logged.** `[io-unmapped]` lines name a MAIN
@@ -246,15 +254,15 @@ See progress-gt5.md, 2026-11-12.
 
 **gt5-recomp ideas (2026-11-22, `perf/gt5recomp-natives`).** PPU AltiVec byte moves are
 shuffles (`runtime/ppu/ppu_vshuf.h`, PPU chunks `-msse4.1`; `PPU_VSHUF=0` at lift,
-`GT5P_PPU_SSE41=OFF`): -3% game CPU. Native fast blocks from gt5-recomp (MIT) run in the FMA
+`GT6_PPU_SSE41=OFF`): -3% game CPU. Native fast blocks from gt5-recomp (MIT) run in the FMA
 copies of the mixer `jD58063CD` and EQ `jEB79FDFC` (`audio_native_hooks` in targets.json,
-`src/gt5p_native_mixer.c`, `src/gt5p_native_eq.c`; `GT5P_NATIVE_MIXER=0`, `GT5P_NATIVE_EQ=0`,
-`-DGT5P_NATIVE_SPU_HOOKS=OFF`): sound chain 60% -> 37% busy. A new hooked function needs
+`src/gt6_native_mixer.c`, `src/gt6_native_eq.c`; `GT6_NATIVE_MIXER=0`, `GT6_NATIVE_EQ=0`,
+`-DGT6_NATIVE_SPU_HOOKS=OFF`): sound chain 60% -> 37% busy. A new hooked function needs
 `scripts/test/native_audio.py` on captured states first (identical registers and LS). Re-lift
 after pulling (lifter change). See progress-gt5.md, 2026-11-22.
 
 **Further native CPU experiments (2026-11-22).** 01.04 has opt-in integer bulk fills
-(`GT5P_NATIVE_FILL=1`) and coverage-table culling (`GT5P_NATIVE_CULL_TABLE=1`); both remain
+(`GT6_NATIVE_FILL=1`) and coverage-table culling (`GT6_NATIVE_CULL_TABLE=1`); both remain
 off because live tests did not establish a CPU saving, despite exact replay checks.
 Re-run `spu_native_patch.py` after lifting. `spu_fill.py` checks 2,400 full states;
 `native_cull.py --table-only --expand` checks the new cull actually executes.
@@ -265,7 +273,7 @@ See the newest entry in docs/progress-gt5.md for measurements and rollbacks.
 
 **PGO default accepted (2026-11-22).** The user accepted the mixed profile's Eiger
 pacing tradeoff. Ordinary 01.04 `scripts/build.cmd` builds now use the local
-`scratch/pgo/gt5.profdata` when present (`-DGT5P_PGO_AUTO=OFF` opts out); no profile
+`scratch/pgo/gt6.profdata` when present (`-DGT6_PGO_AUTO=OFF` opts out); no profile
 falls back to unprofiled. Explicit compiler launchers and 2.11 are unchanged.
 `pgo.py ab` explicitly disables AUTO for its baseline. Clean 01.04 releases select
 the private checkout profile by default; `--no-profile` opts out. Profiles still
@@ -278,33 +286,33 @@ adds `SPU_OVL_FAST` (O(1) EA hash + 64-bit sig bloom in `spu_overlay_note_get`),
 `SPU_TSC_CLOCK` (calibrated invariant `__rdtsc()` in `spu_host_ns()`), each `=0` off.
 Same-exe A/B: Car list `50.3 -> 53.3 FPS` (+6.0%, late `48.8/21.7% -> 20.0/15.9%`), Rome
 `57.4 -> 58.1 FPS` (p99 `25.8 -> 23.2 ms`, late `9.9% -> 6.8%`). `config/targets.json`
-(01.04 `spin_waits`) adds `0x00C350C0` (`GT5P_SPIN_YIELD=0` off; Eiger top PPU thread
+(01.04 `spin_waits`) adds `0x00C350C0` (`GT6_SPIN_YIELD=0` off; Eiger top PPU thread
 `70.1% -> 43.1%`, process CPU `5.75 -> 5.41 cores`), and `src/main.cpp` defaults
 `SPURS_SPU_KICK_WAKE=1` for GT5 (`=0` off; Eiger `53.6 -> 55.6 FPS`, median `17.9 -> 17.0 ms`).
-Refreshed 4-route PGO rebuilt `build/gt5.exe` with 0 stale hash mismatches. `runtime/spu/spu_helpers.h`
+Refreshed 4-route PGO rebuilt `build/gt6.exe` with 0 stale hash mismatches. `runtime/spu/spu_helpers.h`
 also vectorizes `spu_frest`, `spu_frsqest`, `spu_csflt`, `spu_cuflt`, `spu_cflts`, `spu_gb`, and
 `spu_fsm` under SSE4.1 (`-DSPU_FLOAT_SCALAR` rollback; `scripts/test/spu_helpers_sse.py`, 7M bit-exact
 checks): with refreshed PGO, HSR `59.5 FPS` (`1.3%` late, p99 `20.6 ms`), Rome `58.1 FPS` (`6.5%` late,
 p99 `24.1 ms`), Eiger heavy rain `54.3 FPS` (`17.7%` late, p99 `23.8 ms`, `4.89 cores`), Car list
 `55.4 FPS` (`10.4%` late, p99 `24.0 ms`). See progress-gt5.md.
 
-**Eiger native grid pass & default-on coverage-table cull (2026-11-23).** `src/gt5p_native_eiger.c`
-hooks `b01697100` `0x8298 -> 0x8934` (`GT5P_NATIVE_EIGER=0` off; `scripts/test/native_eiger.py`,
+**Eiger native grid pass & default-on coverage-table cull (2026-11-23).** `src/gt6_native_eiger.c`
+hooks `b01697100` `0x8298 -> 0x8934` (`GT6_NATIVE_EIGER=0` off; `scripts/test/native_eiger.py`,
 200 randomized states bit-exact for both double and FMA; `scripts/spu_region.py` updated to
 preserve `/* spu_native_patch */` lines): 2.55M live hits, 0 bails, Eiger `54.3 -> 58.5 FPS`
 (`17.7% -> 5.2%` late, median `16.7 ms`). With SPU runtime overhead down to `21.4%` of Workload 4,
-`0xB240` became `20.5%` of Car list; `GT5P_NATIVE_CULL_TABLE` is now default on (`=0` off;
+`0xB240` became `20.5%` of Car list; `GT6_NATIVE_CULL_TABLE` is now default on (`=0` off;
 `native_cull.py --table-only --expand` 854 states / 1,750 calls bit-identical): Car list
 `55.5 -> 59.0 FPS` (`10.0% -> 2.9%` late). Selective ThinLTO (`-flto=thin` on SPU+runtime) was
-tested and not kept (no Car list gain). Refreshed 4-route PGO `build/gt5.exe`: HSR `59.1 FPS`
+tested and not kept (no Car list gain). Refreshed 4-route PGO `build/gt6.exe`: HSR `59.1 FPS`
 (`2.2%` late), Car list `58.5 FPS` (`3.2%` late), Eiger `58.5 FPS` (`5.2%` late), Rome `57.7-58.4 FPS`
 (`6.0-8.1%` late). Re-run `spu_native_patch.py` after lifting. See progress-gt5.md.
 
 **Native vertex stage & cold-cache stutter reduction (`perf/v0.1.17-locked60`, 2026-11-23).**
-`src/gt5p_native_cull.c` adds `gt5p_cull_ad30` (`b0196FF40` / 2.11 `b017BD780` `0xAD30 -> 0xAEB4`,
-`GT5P_NATIVE_VTX=0` off; 8-wide AVX2 vertex transform + per-lane scalar `fi` fallback;
+`src/gt6_native_cull.c` adds `gt6_cull_ad30` (`b0196FF40` / 2.11 `b017BD780` `0xAD30 -> 0xAEB4`,
+`GT6_NATIVE_VTX=0` off; 8-wide AVX2 vertex transform + per-lane scalar `fi` fallback;
 `native_cull.py --expand` 854 states bit-exact: `2.12x` double, `2.81x` fused; `spu_regpromo.py`
-updated to preserve leading `/* spu_native_patch */` hooks). `gt5p_native_eiger.c` uses 1-lane
+updated to preserve leading `/* spu_native_patch */` hooks). `gt6_native_eiger.c` uses 1-lane
 scalar `frest`/`frsqest`/`fi` and direct cell unpack/store (`native_eiger.py` 200 states bit-exact).
 In `rsx_d3d12_backend.c`, `RSX_SHADER_WORKER_AFFINITY` now defaults ON (`=0` off), `RSX_PSO_WAIT_CV`
 (`=0` old `Sleep(1)`) wakes offscreen PSO waits immediately on completion, and `RSX_SHADER_WORKERS_RACE`
@@ -313,17 +321,17 @@ hitches `19 -> 7` (-63%), `>50 ms` `57 -> 39` (-32%), max `282.6 -> 171.3 ms` (-
 `59.1 FPS` (`2.6%` late). `rsx_d3d12_backend.c` also adds 4-way O(1) `vp_upload_tex_slot` fast-hit
 (`RSX_TEX_FAST_HIT=0` off), D3D12 draw-loop state-diffing (`RSX_D3D_STATE_DIFF=0` off), range-guarded
 `off_rt_find_in`, and unset-unit `s_srvc` fast path: Rome `present-replay` `50.6% -> 42.5%` (-16%),
-opening 40 s `57.7 -> 58.2 FPS` (`8.1% -> 5.6%` late, `0` `RSX_CMD_CHECK` reports). `gt5p_cull_f970`
-(`b0196FF40` / 2.11 `b017BD780` `0xF970 -> 0xFA78`, `GT5P_NATIVE_F970=0` off; 8-wide AVX2 signed
-transform) and `gt5p_rain_a220` (`b016B5B00` `0xA220 -> RET`, `GT5P_NATIVE_RAIN_VOL=0` off; sphere +
+opening 40 s `57.7 -> 58.2 FPS` (`8.1% -> 5.6%` late, `0` `RSX_CMD_CHECK` reports). `gt6_cull_f970`
+(`b0196FF40` / 2.11 `b017BD780` `0xF970 -> 0xFA78`, `GT6_NATIVE_F970=0` off; 8-wide AVX2 signed
+transform) and `gt6_rain_a220` (`b016B5B00` `0xA220 -> RET`, `GT6_NATIVE_RAIN_VOL=0` off; sphere +
 12-plane weather volume test; `"RET"` target added to `spu_native_patch.py`) are verified bit-exact
 (`scripts/test/native_spu_extra.py`, SSE4.1/FMA/AVX2+FMA): Car list `57.9 -> 58.7 FPS` (`6.6% -> 3.2%`
 late), Rome max `32.3 -> 27.5 ms`, Eiger rain `56.8 -> 58.5-59.3 FPS` (`8.1% -> 2.1-3.8%` late, p99
-`35.6 -> 21.1 ms`). `gt5p_cull_a3c0` (`b0196FF40` / 2.11 `b017BD780` `0xA3C0 -> RET`,
-`GT5P_NATIVE_A3C0=0` off; SSSE3 `palignr`+`pshufb` triangle-strip index decompressor directly in
+`35.6 -> 21.1 ms`). `gt6_cull_a3c0` (`b0196FF40` / 2.11 `b017BD780` `0xA3C0 -> RET`,
+`GT6_NATIVE_A3C0=0` off; SSSE3 `palignr`+`pshufb` triangle-strip index decompressor directly in
 big-endian LS order; 500 states bit-exact across 256 KB LS in `native_spu_extra.py`): Car list
-`58.2 -> 59.1 FPS` (`4.0% -> 2.4%` late), Rome late `6.3% -> 5.4%` (`4.95 -> 4.81 cores`). `gt5p_cull_c440`
-(`b0196FF40` / 2.11 `b017BD780` `0xC440 -> RET`, `GT5P_NATIVE_C440=0` off; single-pass SSE4.1/FMA
+`58.2 -> 59.1 FPS` (`4.0% -> 2.4%` late), Rome late `6.3% -> 5.4%` (`4.95 -> 4.81 cores`). `gt6_cull_c440`
+(`b0196FF40` / 2.11 `b017BD780` `0xC440 -> RET`, `GT6_NATIVE_C440=0` off; single-pass SSE4.1/FMA
 RSX `CMP` 10_11_11 normal packer bypassing `0xC5E0`; 300 states bit-exact across 256 KB LS in
 `native_spu_extra.py`): Car list `59.1 -> 59.4 FPS` (`2.4% -> 1.8%` late, top 4 lanes `-4.5%` each,
 `5.38 -> 5.23 cores`), Rome `57.9 -> 58.4 FPS` (`6.8% -> 5.1%` late, max `46.6 -> 29.3 ms`). On
@@ -338,7 +346,7 @@ now populates `vp_ps_hold` and skips PSO creation for `VS_PENDING` when `vp_inte
 genuine `vs_idx == -1` fallback matches the active compiler (`RSX_VP_FALLBACK_DXC=0` old). Test:
 `scripts/test/vp_fallback_pso.py` (WARP). See progress-gt5.md.
 
-**v0.3.2 fixes & controller features (`0.3.2`, 2026-11-26, #89-#93).** `#92` (Ford GT40 Mk.IV inverted in main view on `0.3.1`): `rsx_cull_key()` now sets bit 2 for `cull_face_enable == 0` only when `front_face == 0x0900` (explicit CW mirror pass) so both main view (`#92`) and rear-view mirror (`#86`) agree with `#30`'s inverted `SV_IsFrontFace`. `#93` (harsh/banded car reflections): `vp_upload_tex_slot()` now uploads full mip pyramids for static cubemaps (`RSX_TEX_CUBE_MIPS=0` rollback, `sv.TextureCube.MipLevels = levels`) and fixes `_face_bytes` for DXT3/DXT5 cubemaps via `rsx_texture_layout()`. `#89` (`[tex-ww-miss]` / stale textures): `tex_slot_unchanged()` now forces `tex_dense_sum()` before advancing `c->ww_gen = ww_now` whenever `GetWriteWatch` reports a write (`!ww_clean`) and sparse `tex_csum` collides (`RSX_TEX_WW_DENSE_DIRTY=0` rollback). `#90`: added live `F1 > CONTROLLERS` options for Right-Stick-to-D-Pad (`PAD_RS_DPAD=off|in_race|always`, `cellPad_set_rs_dpad`/`cellPad_set_in_race`) for in-race RA functions, plus remappable controller (`GT5P_SPEED_PAD`) and keyboard (`GT5P_SPEED_KEY`, default `F2`) game-speed toggle hotkeys. `#91`: `managed_rpcs3()` in `launcher/launcher.cpp` pre-creates `rpcs3/log/` so headless 2.11 PKG installation can open `log/RPCS3.log`, and `install_package()` logs the exit code + `installed` flag to `logs/install-package.err` on failure. Tests: `scripts/test/issues_85_88.py`, `scripts/test/issues_89_91.py`.
+**v0.3.2 fixes & controller features (`0.3.2`, 2026-11-26, #89-#93).** `#92` (Ford GT40 Mk.IV inverted in main view on `0.3.1`): `rsx_cull_key()` now sets bit 2 for `cull_face_enable == 0` only when `front_face == 0x0900` (explicit CW mirror pass) so both main view (`#92`) and rear-view mirror (`#86`) agree with `#30`'s inverted `SV_IsFrontFace`. `#93` (harsh/banded car reflections): `vp_upload_tex_slot()` now uploads full mip pyramids for static cubemaps (`RSX_TEX_CUBE_MIPS=0` rollback, `sv.TextureCube.MipLevels = levels`) and fixes `_face_bytes` for DXT3/DXT5 cubemaps via `rsx_texture_layout()`. `#89` (`[tex-ww-miss]` / stale textures): `tex_slot_unchanged()` now forces `tex_dense_sum()` before advancing `c->ww_gen = ww_now` whenever `GetWriteWatch` reports a write (`!ww_clean`) and sparse `tex_csum` collides (`RSX_TEX_WW_DENSE_DIRTY=0` rollback). `#90`: added live `F1 > CONTROLLERS` options for Right-Stick-to-D-Pad (`PAD_RS_DPAD=off|in_race|always`, `cellPad_set_rs_dpad`/`cellPad_set_in_race`) for in-race RA functions, plus remappable controller (`GT6_SPEED_PAD`) and keyboard (`GT6_SPEED_KEY`, default `F2`) game-speed toggle hotkeys. `#91`: `managed_rpcs3()` in `launcher/launcher.cpp` pre-creates `rpcs3/log/` so headless 2.11 PKG installation can open `log/RPCS3.log`, and `install_package()` logs the exit code + `installed` flag to `logs/install-package.err` on failure. Tests: `scripts/test/issues_85_88.py`, `scripts/test/issues_89_91.py`.
 
 **v0.3.1 bug fixes (`0.3.1`, 2026-11-25, #85-#88).** `#86` (rear-view mirror chrome/white streaks on two-sided cars): `rsx_cull_key()` now preserves bit 2 (`front_face == 0x0901`, CCW) even when `cull_face_enable == 0` (`RSX_CULL_FRONT_FACE_ALWAYS=0` rollback) so `SV_IsFrontFace`/`FACING` flips in mirrored passes. `#88` (missing car panels in generated thumbnails): offscreen PSO wait separates per-draw `RSX_PSO_WAIT_OFFSCREEN_MS` (default `500`) from per-frame `RSX_PSO_WAIT_OFFSCREEN_FRAME_MS` (default `4000`, `=500` rollback) and only adds per-draw timeouts to `gave_up[]`. `#85` (11 s freeze after F1 menu change): `cellGcmSys.c` parks and retries unmapped `JUMP`/`CALL` for up to `GCM_BAD_BRANCH_RETRY_MS` (default `50` ms, `=0` rollback) before resyncing `get` to `put`. `#87` (2.11 boot crash `GlobalStatus.ad:155` `10HException`): `scripts/guest_eh_patch.py` now supports `pad_body` for cold landing pads omitted from a lifted function, and `BCUS98114-v211` registers `0x009F67A4` (`call 0x009F683C`, `pad 0x009F6850`) in `config/targets.json`. Test: `scripts/test/issues_85_88.py`.
 
@@ -371,7 +379,7 @@ PGTA-inspired additions: SSE2 `spu_shlqbii`/`spu_rotqbii` (`-DSPU_QBI_SCALAR` ro
 256 KB sub-block texture tracking (`RSX_TEX_WRITE_WATCH=0` off, `RSX_TEX_WW_CHECK=1` verify;
 Rome checksums `-90%`, `present-replay` `50.3% -> 44.0%` core, Car List checksums `-78%`,
 p99 `23.5 -> 22.5 ms`, `0` misses), `GCM_FIFO_BURST` (`=0` off; Rome `present` `55.3% -> 52.0%`
-core, walk `-0.50 ms/frame`) + 4-lane `tex_dense_sum`, and RPCS3 patch support (`ppu_lifter.py --insn-patches`, `scripts/rpcs3_patches.py`, `config/patches_bcus98114_{v104,v211}.json`, `src/gt5p_patches.{h,cpp}`) with live F1 `GAME` menu **Looser Chase Camera** (#77) on both 01.04 (`0x019AFE70`) and 02.11 (`0x017FDF40`) (`GT5_PATCH_LOOSER_CHASE_CAMERA`, `GT5_CHASE_CAM_DAMPER`, `GT5_CHASE_CAM_MAX_ANGLE`; default off; `scripts/test/rpcs3_patches.py`) and live `Unlock FPS` on 2.11 (`GT5_PATCH_UNLOCK_FPS`, `#53`). Also fixed `#79` (`GT5P_OPTIONS_WORD=0x017E0D1C=1` clears 2.11 Options hint when returning to GT Mode) and `#80` (Moza R3 wheel: 256-button `WheelRaw`, up to 4 aux USB shifters/button boxes on buttons `129..256`, `s_has_hat`-gated POV so button D-pads work, and `D-Pad Up/Down/Left/Right` in `F1 > WHEEL MAP`). See progress-gt5.md.
+core, walk `-0.50 ms/frame`) + 4-lane `tex_dense_sum`, and RPCS3 patch support (`ppu_lifter.py --insn-patches`, `scripts/rpcs3_patches.py`, `config/patches_bcus98114_{v104,v211}.json`, `src/gt6_patches.{h,cpp}`) with live F1 `GAME` menu **Looser Chase Camera** (#77) on both 01.04 (`0x019AFE70`) and 02.11 (`0x017FDF40`) (`GT6_PATCH_LOOSER_CHASE_CAMERA`, `GT6_CHASE_CAM_DAMPER`, `GT6_CHASE_CAM_MAX_ANGLE`; default off; `scripts/test/rpcs3_patches.py`) and live `Unlock FPS` on 2.11 (`GT6_PATCH_UNLOCK_FPS`, `#53`). Also fixed `#79` (`GT6_OPTIONS_WORD=0x017E0D1C=1` clears 2.11 Options hint when returning to GT Mode) and `#80` (Moza R3 wheel: 256-button `WheelRaw`, up to 4 aux USB shifters/button boxes on buttons `129..256`, `s_has_hat`-gated POV so button D-pads work, and `D-Pad Up/Down/Left/Right` in `F1 > WHEEL MAP`). See progress-gt5.md.
 
 **Frame generation refresh guard (`perf/v0.3.3-field-gpu`, 2026-11-26, runtime).** Each generated
 frame is a present and presents are held to the display rate, so FG 2x on a 100 Hz display capped GT5
@@ -381,7 +389,7 @@ feature and HUD-less copy (`RSX_FG_REFRESH_GUARD=0` old; `scripts/test/fg_refres
 snapshots cost little at High Speed Ring but up to 1.3 GB a frame with premium cars close (below). Guest copies into a
 texture the replaying frame binds now snapshot it instead of making the walker wait for the replay
 (`RSX_COPY_SNAP_REPLAY=0` old; Monza start 41.9 -> 46.6 FPS, walk 15.2 -> 11.6 ms; `copy waits` on
-`[present-thread]`; `scripts/test/copy_snap_replay.py`). Monza route: `gt5boot.ps1 -Route race -Tab 1
+`[present-thread]`; `scripts/test/copy_snap_replay.py`). Monza route: `gt6boot.ps1 -Route race -Tab 1
 -Track 2`. Self-read snapshots (premium cars' headlamp glass reads the scene on unit 10, three layers
 after one texture-cache invalidate) are shared by draws with the same invalidate count, viewport and
 scissor (`RSX_SELF_EPOCH=0` old), copy only targets the program reads (`RSX_SELF_READ_ONLY=0`) and
@@ -396,8 +404,8 @@ loaded, script read error at boot). Saves honour `reCreateMode` YES: files the s
 removed after it succeeds (`PS3_SAVEDATA_RECREATE=0` old). Test: `scripts/test/savedata_split.py`.
 #98 (`Garage2.ad:75`) is the open #64/#73 garage class. See progress-gt5.md.
 
-**Display scaling (#97, 2026-11-28).** `gt5.exe` is per-monitor DPI aware (`src/gt5p_dpi.h`,
-`GT5P_DPI_AWARE=0` old): at 300% scaling it rendered at a third of the screen's pixels. The F3 profiler and
+**Display scaling (#97, 2026-11-28).** `gt6.exe` is per-monitor DPI aware (`src/gt6_dpi.h`,
+`GT6_DPI_AWARE=0` old): at 300% scaling it rendered at a third of the screen's pixels. The F3 profiler and
 shader badges run DPI-unaware threads (fixed-pixel layouts, scaled by Windows). New overlay windows with
 fixed pixel layouts must do the same.
 
@@ -414,10 +422,10 @@ F1 `WHEEL` (presets + live FFB + G HUB/PS4-mode hints), `WHEEL MAP`
 **Game sound fixed (2026-11-14).** Menus and races were silent: the DSP
 image `j9804ABA8` produced NaN PCM from two SPU arithmetic differences (0 x
 extended-range is 0; single precision truncates). Audio images force-include
-`src/gt5p_spu_audio_math.h` (`audio_extended_zero_images`, CMake
-`GT5P_AUDIO_EXTENDED_ZERO=OFF` rollback); `spu_native_patch.py` scopes the
+`src/gt6_spu_audio_math.h` (`audio_extended_zero_images`, CMake
+`GT6_AUDIO_EXTENDED_ZERO=OFF` rollback); `spu_native_patch.py` scopes the
 coefficient constructor calls in round-toward-zero
-(`spu_audio_round_zero_calls`, `GT5P_AUDIO_ROUND_ZERO=0` off). Re-run
+(`spu_audio_round_zero_calls`, `GT6_AUDIO_ROUND_ZERO=0` off). Re-run
 `spu_native_patch.py` after any SPU lift. Tests: `audio_extended.py`,
 `audio_coefficients.py`. See [docs/audio.md](docs/audio.md).
 
@@ -433,7 +441,7 @@ and another affected car. Tests: `rt_self_read.py`, `shader_window.py`
 
 **Startup status (0.1.10, launcher).** A slow Play start (over 1.5 s to the
 game window) shows a status window naming the step (`launcher/start_status.h`,
-`PT5_START_STATUS=0` off); every start logs step times to
+`SLIPSTREAM_START_STATUS=0` off); every start logs step times to
 `<storage>/logs/launcher-start.txt` (in problem reports). The reported
 one-minute first start after an update was not reproduced; ask for that file.
 
@@ -441,8 +449,8 @@ one-minute first start after an update was not reproduced; ask for that file.
 and the first start of an older install SHA-256 the disc files the engine
 reads (GT.VOL, MOVIE; `launcher/disc_files.h` from `scripts/disc_manifest.py`),
 stored per file in `<storage>/disc-check.ini`, after a fast sampled pass (catches encrypted-ISO extractions, #15/#35); play warns (Play anyway/Quit,
-exit 3), setup refuses. `PT5_DISC_CHECK=0` off, `PT5_DISC_MANIFEST` for tests,
-`--verify-disc` / Verify game files.cmd. Reports carry `GT5P_DISC_CHECK`, the
+exit 3), setup refuses. `SLIPSTREAM_DISC_CHECK=0` off, `SLIPSTREAM_DISC_MANIFEST` for tests,
+`--verify-disc` / Verify game files.cmd. Reports carry `GT6_DISC_CHECK`, the
 version and mods. See setup.md "Game copy check"; test in `player_setup.py`.
 
 **Issues #37/#36 (0.1.10, runtime).** lwmutex owner and recursion count
@@ -460,12 +468,12 @@ reports errors through one routine (`script_error_func`: 2.11 `0x009C3048`,
 01.04 `0x00B3FE1C`) that throws a guest C++ exception. `scripts/script_error_patch.py`
 (required post-lift step) logs `[script-error] <kind> <file>:<line>: <message>`
 and, after the routine composes it (`script_error_compose_ret`), the script
-frames (`name:line;...`); `GT5P_SCRIPT_ERROR_LOG=0` off. Guest exceptions
+frames (`name:line;...`); `GT6_SCRIPT_ERROR_LOG=0` off. Guest exceptions
 never reached handlers (`__builtin_eh_return` is lifted as a return); now the
 port searches the game's tables and delivers to armed catch sites (`guest_eh`
 in config/targets.json, 2.11 only: the engine's native-call wrapper
 `0x009DA95C`; required post-lift step `scripts/guest_eh_patch.py`,
-`src/gt5p_guest_eh.cpp`, `GT5P_GUEST_EH=0` off). #64 is a save car (Kubelwagen,
+`src/gt6_guest_eh.cpp`, `GT6_GUEST_EH=0` off). #64 is a save car (Kubelwagen,
 "!" in the garage) whose data is nil: no script catches it and a console's
 search ends in terminate too, so it still exits (cause of the nil open).
 See progress-gt5.md.
@@ -478,7 +486,7 @@ the RSX's; the inverse matches RPCS3); the interpreter takes the same sign.
 `RSX_FP_FACING=0` old zero, `=3` uninverted. `RSX_CAP_SMALLTEX=1` dumps a
 captured frame's small textures. See progress-gt5.md.
 
-**Player name (#60, 2026-11-21).** `game.player_name` in gt5p_settings.toml
+**Player name (#60, 2026-11-21).** `game.player_name` in gt6_settings.toml
 (1-16 letters, digits, spaces, `.-_'`; empty = "User") sets `PS3_USER_NAME`,
 which the runtime's current-user name (cellSysutil, cellUserInfo) returns.
 Shown on GT Life. F1 > GAME > Player name types it (keyboard; Enter keeps,
@@ -498,7 +506,7 @@ VirusTotal 1 engine each on the exes (Webroot/APEX heuristics, as 0.3.2). A 2.11
 worktree (2.11 job captures). See progress-gt5.md.
 
 **Release 0.1.15** (tag `v0.1.15`, commit `bc00f98`): the #30 FACING fix;
-built like 0.1.14. VirusTotal: Microsoft `Wacatac.B!ml` on `tourline5.exe`
+built like 0.1.14. VirusTotal: Microsoft `Wacatac.B!ml` on `slipstream.exe`
 only (local Defender clean; published with a note, see progress-gt5.md).
 
 **Release 0.1.14** (tag `v0.1.14`, commit `6feca45`): garage thumbnails,
@@ -521,7 +529,7 @@ check on. See progress-gt5.md.
 from a fresh High Speed Ring profile of this commit; 2.11 is not. See
 progress-gt5.md. The launcher offers, once, to copy
 the 01.04 save into 2.11 before 2.11's first start without its own save
-(`offer_104_save`, `PT5_SAVE_COPY=0|1`, `--copy-104-save`; setup-v211.md).
+(`offer_104_save`, `SLIPSTREAM_SAVE_COPY=0|1`, `--copy-104-save`; setup-v211.md).
 21:9 popup text cut off (GT Life's first Information messages): GT5's text
 renderer (`func_00A5D384`/`94`, 2.11 `0x008F53B8`) puts its NDC clip edges
 (c[133]) and label mask (c[131]) at x/(W/2) - 1; `ui_mask_patch.py` now
@@ -530,7 +538,7 @@ folder aside): Cross into GT Life shows the popup.
 2.11 now has 21:9 (aspect constants measured: `0x0148EF40`; two copies each
 of the UI and scene-camera ones, comma lists in `config/targets.json`); 2.11
 loads constants by `lis`+`lfs`, not `d(r2)`. Checked at 1080p/1440p/4K.
-Run a 2.11 engine with gt5boot.ps1 as docs/gt5-v211-live-checks.md says.
+Run a 2.11 engine with gt6boot.ps1 as docs/gt5-v211-live-checks.md says.
 2.11 now has every 01.04 settings-page feature (measured 2026-11-16, in
 `config/targets.json`): Options marker `9/JW/EG`, `top_menu_word`
 `0x017E3C88=16` (counts up to 0x16 as the top menu loads, 0 elsewhere;
@@ -544,13 +552,13 @@ off): banner, Select debug menu, Arcade race. It changes four screen markers;
 launcher/F1 support: `launcher/mods.h` installs a ZIP's `PDIPFS` trees
 into `<version storage>/mods/<id>` (checks `PDIPFS_ORIGINAL` against the
 install; add-ons as `addons/<folder>`), F1 > Game > Mod/Mods hand back by
-exit code (`pt5_restart::mod_select|N`, `mods_manage`), and the launcher sets
-`PS3_FS_OVERLAY` before each start (`PT5_MODS=0` off; `--mods`,
+exit code (`slipstream_restart::mod_select|N`, `mods_manage`), and the launcher sets
+`PS3_FS_OVERLAY` before each start (`SLIPSTREAM_MODS=0` off; `--mods`,
 `--install-mod`, `--remove-mod`). See setup-v211.md "Mods"; test in
 `player_setup.py`.
 Launcher starts: the installed-data check (`volmap::signature`) reads the
-listing only (opening all ~16,700 files took 67 s cold; `PT5_VOLMAP_SIG=1`
-old), and `hash()` hashes each file once per run (`PT5_HASH_MEMO=0` off).
+listing only (opening all ~16,700 files took 67 s cold; `SLIPSTREAM_VOLMAP_SIG=1`
+old), and `hash()` hashes each file once per run (`SLIPSTREAM_HASH_MEMO=0` off).
 2.11 was checked live to load an 01.04 save. Surround output (#21): GT5
 mixes discrete 5.1 into its 8-channel port; `AUDIO_OUTPUT_CHANNELS=2|6|8|auto`
 (runtime cellAudio/cellAvconfExt; `audio.output`, F1 AUDIO, RecompLauncher
@@ -610,7 +618,7 @@ is the car-list frame's critical path. GT5 now starts all lanes together
 (`SPURS_LANE_STAGGER_MS` defaults to 0 for GT5; `=1` old): car list +9%,
 High Speed Ring unchanged. Measured and left off: register promotion of the
 hot body functions (`scripts/spu_regpromo.py`, post-SPU-lift step after
-`spu_native_patch.py`; `GT5P_SPU_REGPROMO=1`, `=2` check, `=3` A/B) is 14%
+`spu_native_patch.py`; `GT6_SPU_REGPROMO=1`, `=2` check, `=3` A/B) is 14%
 slower; `PS3_USLEEP_GCM_WAKE=1` and `SPU_DRAIN_RET_FAST` (on, exact) show no
 measurable change. Plan: [docs/plan-gt5-render-pass.md](docs/plan-gt5-render-pass.md).
 **Car list: lanes pinned by race scope (Phase 46).** Outside races GT5 pins
@@ -629,13 +637,13 @@ serial loop in workload 0's body `0x01697100` (LS 0x7F10-0x8948, ~20,000
 iterations, ~15 ms a frame) gates workload 1 and the frame; it does not run
 at High Speed Ring. Its offline benchmark is `scripts/test/spu_loop_bench.py`
 (states from `scripts/diag/spu_capture_patch.py b01697100 7FE0` and
-`GT5P_SPU_CAPTURE`, kept in `scratch/`). **`scripts/spu_region.py` is a
+`GT6_SPU_CAPTURE`, kept in `scratch/`). **`scripts/spu_region.py` is a
 required post-SPU-lift step (after `spu_regpromo.py`)**: it merges the listed
 loops (`spu_regions`) into one function each with the registers as `__m128i`
 locals; exact on the captured states, frames 7.5-8% shorter at Eiger
-(`GT5P_SPU_REGION=0` old, `=3` A/B). Faster helpers and `u128` promotion were
+(`GT6_SPU_REGION=0` old, `=3` A/B). Faster helpers and `u128` promotion were
 not faster; `SPURS_SPU_KICK_WAKE=1` (SPU ready-count stores wake the kernel)
-was not measurable and is off. `GT5P_SPU_FMA` takes `1` (all `spu_fma_images`, now four
+was not measurable and is off. `GT6_SPU_FMA` takes `1` (all `spu_fma_images`, now four
 bodies) or body names (`b0196FF40` = the old `1`); `SPURS_LANE_RETRY_MAX`
 and `SPURS_LANE_KICK_WAKE` are measured experiments, off.
 
@@ -663,10 +671,10 @@ See [docs/course-maker-investigation.md](docs/course-maker-investigation.md).
 
 **GT5 CPU work (Phase 40).** Five measured SPU-progress wait loops now yield
 (`spin_waits`; run `scripts/spin_patch.py` after lifting). GT5 audio uses target-specific CPU-dispatched FMA images
-(`GT5P_AUDIO_NATIVE=0` off); the measured render body has an opt-in FMA copy
-(`GT5P_SPU_FMA=1`, content fingerprint checked). Native table clears use
+(`GT6_AUDIO_NATIVE=0` off); the measured render body has an opt-in FMA copy
+(`GT6_SPU_FMA=1`, content fingerprint checked). Native table clears use
 bulk writes, retaining the lifted final iteration. Tests: `audio_native.py`,
-`audio_math.py`, `audio_gt5.py`, `spu_clear.py`, `spin_waits.py` under
+`audio_math.py`, `audio_gt6.py`, `spu_clear.py`, `spin_waits.py` under
 `scripts/test/`.
 High Speed Ring tracing found no render-thread pacing sleep, so GT5's
 `frame_pacer_sleep_lr` remains unset. See Phase 40 for coverage and limits.
@@ -683,7 +691,7 @@ measured for v104; never reuse them for another executable.
 renderer never learned or prepared a race set until its screen files were
 measured. `config/targets.json` (`screen_files`, `scope_labels`) names them
 for BCUS98114-v104 and `src/main.cpp` sets `PAD_MILESTONE_FILES` and
-`RSX_SCOPE_LABELS` from it (`GT5P_RACE_SCOPE=0` off). They are measured for
+`RSX_SCOPE_LABELS` from it (`GT6_RACE_SCOPE=0` off). They are measured for
 Arcade races only; never reuse them for another executable. Race members now
 leave the menu index (`RSX_PSO_MENU_EXCLUDE_RACE=0` old). Race pack verified
 live: see Phase 36. `PAD_FILE_LOG=2` logs every file stat/open, for finding a
@@ -703,19 +711,19 @@ starved for 150-360 ms in the worst frames (WPR trace; `worst_frames.py`,
 builders take `RSX_SHADER_WORKER_PRIO_RACE` (idle) in races.
 
 **Disc-only setup (2026-11-14).** With only the disc folder, the launcher
-downloads the pinned official RPCS3 (`rpcs3_*` in `config/pt5-player.json`)
+downloads the pinned official RPCS3 (`rpcs3_*` in `config/slipstream-player.json`)
 to `<storage>/tools`, installs `INSDIR/DATA000.PKG` by pressing Install through
-UI Automation, decrypts, imports, then deletes the tool (`PT5_RPCS3_DOWNLOAD=0`
+UI Automation, decrypts, imports, then deletes the tool (`SLIPSTREAM_RPCS3_DOWNLOAD=0`
 old behaviour). Never put PS3 keys in the launcher. See progress-gt5.md.
 
-**Player setup (GT5 Phase 37).** `build/tourline5.exe` selects storage, a GT5
+**Player setup (GT5 Phase 37).** `build/slipstream.exe` selects storage, a GT5
 disc dump and the 01.04 installed data/executable. RPCS3 can decrypt a temporary
 copy. The disc stays in place; installed data is copied/verified into storage.
-The default is `%LOCALAPPDATA%\ProjectTourline5`; custom/external storage is
+The default is `%LOCALAPPDATA%\ProjectSlipstream`; custom/external storage is
 remembered. Change storage copies verified data and preserves the source.
 See [docs/setup.md](docs/setup.md). The launcher owns F1 restarts through
-`src/pt5_restart.h`; direct developer launches retain their existing behavior.
-`config/pt5-player.json` pins the executable identity. Release packaging now
+`src/slipstream_restart.h`; direct developer launches retain their existing behavior.
+`config/slipstream-player.json` pins the executable identity. Release packaging now
 includes the launcher/shortcuts and supports `--stage-dir`; no game files enter
 the package. `scripts/test/player_setup.py` uses synthetic identities/processes.
 
@@ -833,7 +841,7 @@ test: 59.2 FPS (59.3 ultrawide).
 (`RSX_RENDER_HEIGHT=1440`): stage B's scaling is applied in y as well
 (`uw_host_h`/`uw_guest_h`, `rs_on()`), and WPOS y goes through
 `rsx_alphatest.w`. The game still lays out at 1080p, so the field of view is
-unchanged. `GT5P_RENDER_NATIVE=0` renders 1080p and upscales instead.
+unchanged. `GT6_RENDER_NATIVE=0` renders 1080p and upscales instead.
 
 **Borderless fullscreen and 1440p (Phase 127).** F1 VIDEO > Window
 (`video.window`, `RSX_WINDOW_MODE=borderless`) and Resolution 2560 x 1440
@@ -845,7 +853,7 @@ render into a swap chain of another size (`RSX_OUTPUT_SIZE`,
 **Ultrawide scene cameras and opening screens (Phase 126).**
 The menu background, dealer and pit cameras take 16/9 from
 `scene_camera_aspect_16_9_float` (`0x01280924`), now patched too
-(`GT5P_ULTRAWIDE_CAM=0` off). Full-screen images uploaded to main memory
+(`GT6_ULTRAWIDE_CAM=0` off). Full-screen images uploaded to main memory
 (copyright, Sony, Polyphony) are pillarboxed by the vertex shader
 (`vp_posoffset.w = -0.75`, `RSX_ULTRAWIDE_PILLAR=0` off).
 
@@ -853,19 +861,19 @@ The menu background, dealer and pit cameras take 16/9 from
 backend makes the title's full-screen targets 4/3 wider (`uw_host_w`,
 `s_gw`/`s_gh` are the guest's display), scales viewports, scissors, depth
 clears, readbacks and WPOS, and presents 2560x1080 1:1 (`RSX_ULTRAWIDE=2`;
-`GT5P_ULTRAWIDE=anamorphic` is stage A).
+`GT6_ULTRAWIDE=anamorphic` is stage A).
 
 **Ultrawide setting (Phase 124).** F1 VIDEO > Aspect ratio, or
 `video.aspect = "21:9"`, turns ultrawide on (restart needed).
 
-**Ultrawide step 3 (Phase 123).** `GT5P_ULTRAWIDE=1` also patches
+**Ultrawide step 3 (Phase 123).** `GT6_ULTRAWIDE=1` also patches
 the menus' UI aspect (`ui_aspect_16_9_float`), so the game centres menus at
 16:9. Full-screen dims and fades are stretched to the 21:9 edges by the
 vertex shader (`vp_posoffset.w`, `RSX_ULTRAWIDE_EDGES`). Open: the My Page
 label cut-off, and the F1 page and movie still stretched.
 
 **Ultrawide stage A (Phase 122).** Run it with
-`GT5P_ULTRAWIDE=1 GT5P_RESOLUTION=1080p`. The port patches the aspect at load
+`GT6_ULTRAWIDE=1 GT6_RESOLUTION=1080p`. The port patches the aspect at load
 and the backend makes the window 21:9 (`RSX_ULTRAWIDE`); the swap chain
 stretches the 16:9 frame over it. Races and the dealer are correct and
 nothing is culled at the edges. Menu 2D is stretched (step 3). Native-width
@@ -873,16 +881,16 @@ targets are stage B.
 
 **Ultrawide step 1 (Phase 121).** The game's aspect ratio is one
 table entry, `aspect_16_9_float` (`0x01287DD0`), read once at boot by
-`func_007AE548`. Writing 64/27 there at load (`GT5P_POKE_BOOT=01287DD0=4017B426`)
+`func_007AE548`. Writing 64/27 there at load (`GT6_POKE_BOOT=01287DD0=4017B426`)
 gives the race camera a 21:9 projection with the same vertical field of view,
 and the race HUD then lays itself out centred. Menus keep their full-width 2D
 layout. Next steps are in [docs/plan-ultrawide.md](docs/plan-ultrawide.md).
-New tools: `GT5P_POKE`, `GT5P_POKE_BOOT`, `RSX_CAP_VPFULL`.
+New tools: `GT6_POKE`, `GT6_POKE_BOOT`, `RSX_CAP_VPFULL`.
 
 **Rebindable keyboard (Phase 120).** The settings file has a
 `[keyboard]` section and the F1 page a Keyboard tab (Cross/Enter, then the
 key; a key in use swaps; Defaults). Both go through `PAD_KEYMAP`
-(`cross=Z,...`). The code is `src/gt5p_keymap.*` and cellPad's
+(`cross=Z,...`). The code is `src/gt6_keymap.*` and cellPad's
 `pad_keyboard_set_vk`. The key art follows the bindings.
 
 **Button prompts follow the controller (Phase 119).** Kenney's
@@ -894,10 +902,10 @@ backend hook is `rsx_tex_set_replacer`, and the cellPad device is
 `g_pad_device_family`. A PlayStation pad keeps the original art.
 Switches:
 
-- `GT5P_GLYPHS=auto|playstation|xbox|nintendo|keyboard|0` (F1: INPUT >
+- `GT6_GLYPHS=auto|playstation|xbox|nintendo|keyboard|0` (F1: INPUT >
   Button prompts);
 - `RSX_TEX_REPL_DUMP=<dir>` finds new hashes;
-- `GT5P_GLYPHS_CYCLE` tests the live switch.
+- `GT6_GLYPHS_CYCLE` tests the live switch.
 
 **Tunnel lighting fixed (Phase 118).** The title meters exposure from
 a 16x8 block it blits (NV3089) out of a GPU-only surface; our blit copied
@@ -907,14 +915,14 @@ reused: new draws must clear `readback`. Non-window-sized targets get their
 own depth buffer when they depth-test (`RSX_RT_OWN_DEPTH=0`), fixing the car
 reflection probe; its cube copies a face skipped while bound later in the
 frame (`RSX_CUBE_RT_ONCE=1` old). Tools: `rdoc_expo.py`, `rdoc_vlit.py`, `rdoc_smalldraws.py`,
-`GT5P_WATCH=addr>off`, `RSX_SKIPDBG_FP`.
+`GT6_WATCH=addr>off`, `RSX_SKIPDBG_FP`.
 
 **Settings in a race pause it (Phase 117).** Opening the page
 while racing presses Start for the title (cellPad `g_pad_inject_buttons`),
 unless a pause bar or grid menu is shown: found by scanning guest memory for
-mListBox (`menu_listbox_vtable`). `GT5P_SETTINGS_PAUSE=0` off. New
-diagnostics: `GT5P_MEMSNAP` + `scripts/diag/memsnap_diff.py` (find state
-variables by memory diff), `GT5P_WATCH`, `GT5P_SETTINGS_TOGGLE_AT`,
+mListBox (`menu_listbox_vtable`). `GT6_SETTINGS_PAUSE=0` off. New
+diagnostics: `GT6_MEMSNAP` + `scripts/diag/memsnap_diff.py` (find state
+variables by memory diff), `GT6_WATCH`, `GT6_SETTINGS_TOGGLE_AT`,
 `race.ps1 -ExtraHold`.
 
 **Settings page as a game settings popup (Phase 116).** Copies the
@@ -925,16 +933,16 @@ the Shaders page.
 **Game-style settings page; Escape asks (Phase 115).** The page
 copied the game's Options screen and pill buttons, measured from 1080p
 shots; Escape shows a copy of its Confirmation popup ("Quit Gran Turismo 5
-Prologue?", `GT5P_ESC_CONFIRM=0` closes at once). Test:
+Prologue?", `GT6_ESC_CONFIRM=0` closes at once). Test:
 `scripts/test/quit_confirm.ps1`.
 
 **Settings page in the game's picture (Phase 114).** F1/PS now
 draws the page into the frame (backend `rsx_d3d12_overlay_set`, blended
 before present), styled like the game's popups; on the game's own Options
 screen a "SELECT PC settings" tag opens it with Select. Escape no longer
-closes the game while it is up. Switches: `GT5P_SETTINGS_UI_LEGACY=1` /
-`RSX_OVERLAY=0` (old window), `GT5P_OPTIONS_HINT=0`, `GT5P_SETTINGS_UI_ALPHA`;
-`GT5P_SETTINGS_UI_DBG=1` prints each screen script. `settings_test.ps1
+closes the game while it is up. Switches: `GT6_SETTINGS_UI_LEGACY=1` /
+`RSX_OVERLAY=0` (old window), `GT6_OPTIONS_HINT=0`, `GT6_SETTINGS_UI_ALPHA`;
+`GT6_SETTINGS_UI_DBG=1` prints each screen script. `settings_test.ps1
 [-Legacy]`. Still open: the dark tunnel interior.
 
 **Barrier fixed; stale pipeline blobs found (Phase 113).** The
@@ -948,9 +956,9 @@ The tunnel interior is still dark. Diagnostics: `RSX_FP_SATLOG`,
 
 **Native sorted walk; SPU interrupts measured (Phase 111).** The
 race workloads' sorted-list insertion (body 0x0133A700, 0x43E8) now runs
-natively (`src/gt5p_spu_native.c`, hooked by the new required post-lift step
+natively (`src/gt6_spu_native.c`, hooked by the new required post-lift step
 `scripts/spu_native_patch.py`): workloads 5/6 ~11.2 -> ~9.2 ms a pass in an
-A/B within one boot; `GT5P_SPU_NATIVE=2` checks every walk against the
+A/B within one boot; `GT6_SPU_NATIVE=2` checks every walk against the
 lifted code (0 mismatches in millions). The dealer's SPU interrupts are only
 ~2.5% of render-lane CPU (`SPU_IRQSTAT=1` now reports cycles): not worth
 reworking. The rest of its 40% runtime share is call/return dispatch.
@@ -963,7 +971,7 @@ are 90% body 0x0133A700, 40% in one sorted-list walk at 0x43E8/0x43E0 (68-byte
 nodes, float key at +60). `spu_fi` is now SSE (bit-identical, `-DSPU_FI_SCALAR`
 for the old): race workloads 5/6 11.0-11.4 -> 10.0-10.5 ms. New tools:
 `SPU_IRQSTAT=1`, `SPU_EXP_AB=1` with `g_spu_exp` (`abcyc.py --key exp`),
-`scripts/diag/widprof.py` (sums `GT5P_SAMPLE_WID` tables by function and image). See Phase 110 for the plan.
+`scripts/diag/widprof.py` (sums `GT6_SAMPLE_WID` tables by function and image). See Phase 110 for the plan.
 
 **Hood-camera audio fixed; controller during tests (Phase 109).**
 Sound cut out in the hood camera: the mixer's IIR filter (image j65DD2F53,
@@ -991,20 +999,20 @@ Walk 7.75 -> 6.65 ms per frame. The frame test is now at its ceiling:
 splits draw recording by stage.
 
 **Inline memory access, chained SPU bodies (Phase 107).** The build
-now defaults to `GT5P_VM_INLINE=ON`. Out-of-line `vm_read*`/`vm_write*` were
+now defaults to `GT6_VM_INLINE=ON`. Out-of-line `vm_read*`/`vm_write*` were
 about 65% of the race render thread's CPU (14.1 -> 5.8 ms a frame). The exe is
 176 MB, and changing the option recompiles every lifted chunk.
 `lift_spu_jobs.py` now chains forward transfers in job bodies as well as job
 images (`--chain` updates an existing `generated/`; `SPU_CHAIN_BODIES=0`
 skips). This cut the race's one-SPU workloads 5/6 (body `0x0133A700`, the
 frame's critical path) from 17 to ~6 ms. Frame test: 59 FPS, 3% late, p99
-~27 ms. `GT5P_SAMPLE_WID=<wid>` profiles one workload's SPU code.
+~27 ms. `GT6_SAMPLE_WID=<wid>` profiles one workload's SPU code.
 
 **The title's frame pacer (Phase 106).** The render thread pads each
 frame with a sleep up to the slowest of its last four once one passes a
 vblank (`func_007AF300`, sleep returns to `0x00B24AF4`). Our ms-scale jitter
 made it copy every hitch onto the next frames. That sleep is now skipped
-(`frame_pacer_sleep_lr` in `config/targets.json`; `GT5P_PACER_PAD=1` keeps
+(`frame_pacer_sleep_lr` in `config/targets.json`; `GT6_PACER_PAD=1` keeps
 it). Frame test 55 -> ~58 FPS, ~14% -> 7-9% late, p99 ~43 -> ~30 ms. Game
 speed is unchanged, and the rolling start still runs at 30.
 `scripts/diag/rtsplit.py` splits render-thread frames (timeline `C`/`Q`).
@@ -1012,7 +1020,7 @@ speed is unchanged, and the rolling start still runs at 30.
 **Frame-time test and a cheaper FIFO walk (Phase 105).**
 `race.ps1 -FrameTest` is the 60-FPS pass/fail number: 60 s of HSR racing
 after the rolling start, with FPS, p99, % of intervals over 20 ms and walk
-per frame (`GT5P_FRAME_LOG`). The walk is CPU work, not waiting. A method
+per frame (`GT6_FRAME_LOG`). The walk is CPU work, not waiting. A method
 fast path (`GCM_WALK_FAST=0` off) and NOP-loop parks (`GCM_NOP_PARK=0` off)
 take it from 12.5 to 9.8 ms/frame. The SPU jobs park the walker on 31 NOPs
 plus a JUMP back, which it used to lap ~5,500 times a frame; never skip
@@ -1043,7 +1051,7 @@ its IDLE-priority timer service ("Main Thread", loop at `0x913270`) fires, and
 two guest CPUs left it too little time. Guest threads now get both hardware
 threads of two cores (`PS3_PPU_CORES=topo-ht`, default; `=topo` previous):
 clock 0.97. **The rolling start is meant to be 30 FPS (user).** Vblank ticks
-run on their own thread (`GT5P_VBLANK_THREAD=0` reverts); they had waited out
+run on their own thread (`GT6_VBLANK_THREAD=0` reverts); they had waited out
 13-17 ms FIFO walks. The generic vertex buffer is 64 MB per half
 (`RSX_VPVB_MB`; 320 old): about 1 GB less private memory. F8 reports add
 process memory and buffer peaks. `race.ps1 -RaceShots <n>` with the HUD timer
@@ -1054,7 +1062,7 @@ The roadmap to a locked 60 with upscaling headroom is
 **Toward 60 FPS in races (Phase 101), not reached yet.** One-SPU SPURS
 workloads now run on lane threads instead of blocking the kernel
 (`SPURS_SINGLE_ASYNC=0`). Guest spin waits on SPU progress yield via a new
-required post-lift step, `scripts/spin_patch.py` (`GT5P_SPIN_YIELD=0`); they
+required post-lift step, `scripts/spin_patch.py` (`GT6_SPIN_YIELD=0`); they
 had starved Main Thread (host IDLE priority) on the two guest CPUs. Per-frame
 vertex/index/constant buffers are mirrored in video memory by a copy list each
 frame (`RSX_VRAM_FRAME=0`). Timeline frames 25.8 -> 17.5 ms in a race window;
@@ -1151,7 +1159,7 @@ Tests: `scripts/test/depth_clear_reuse.ps1`, `scripts/test/debug_export.ps1`.
 **Latest: audio worker headroom (Phase 93).** Profiling identifies three hot
 audio images, especially image 4's DSP loops. Windows/Clang builds compile
 private FMA copies of images 4/7/9, selected before SPU workers start only when
-CPU and OS support AVX/FMA. `GT5P_AUDIO_NATIVE=0` restores the portable images.
+CPU and OS support AVX/FMA. `GT6_AUDIO_NATIVE=0` restores the portable images.
 A quiet HSR race measured 78.2% of a core on the sound worker against 92.0%
 portable in 25-second CPU windows. See Phase 93 for underrun and FPS limits.
 Native arithmetic matches scalar `fmaf` across six million tested lanes;
@@ -1196,7 +1204,7 @@ never skip unfilled FIFO commands. Default PPU placement is now
 Individual 1080p HSR medians: 33.50 FPS legacy, 46.50 topology, 54.07 topology
 plus callback fix; these sample changing scenes, not a precise A/B gain.
 Modern dealership checks remain about 30 FPS either way. Priority mapping stays
-enabled. Diagnostics: `GT5P_STALL_MS=350`, `GT5P_STALL_STACKS=1`,
+enabled. Diagnostics: `GT6_STALL_MS=350`, `GT6_STALL_STACKS=1`,
 `PS3_SC_CONTEXT=1`, `PS3_COND_TRACE_ID=106`. Read Phase 91 before repeating
 experiments; failed FMA/label-wait experiments were removed.
 
@@ -1236,7 +1244,7 @@ track catalogs, bytecode, external unpacker source/keys or the source index.
 GTToolsSharp is an external local unpacker, not a source dependency.
 
 Preparation uses the real backend text generator/async compiler before guest
-entry and exits (`GT5P_SHADER_PRECOMPILE_ONLY=1`). Normal play learns source-state
+entry and exits (`GT6_SHADER_PRECOMPILE_ONLY=1`). Normal play learns source-state
 profiles in `shadercache/fp-profiles-v2/` (`RSX_SHADER_PROFILES=0` disables).
 The default offline pass applies up to 64 learned profiles with matching
 texture-unit usage; `--profile-limit 256` increases coverage and
@@ -1290,7 +1298,7 @@ open. Five exports from process 35540 show both expensive early presents and
 later 1/2/1-second delivery gaps not explained by the old timing categories.
 Do not call either a shader-compilation diagnosis. New exports include
 `hitches.txt`: up to eight live state samples during gaps over 250 ms, only
-while Debug export is On (`GT5P_HITCH_CAPTURE=0` disables). Report v2 adds idle,
+while Debug export is On (`GT6_HITCH_CAPTURE=0` disables). Report v2 adds idle,
 vblank and flip timings. `scripts/diag/debug_reports.py logs/debug --pid 35540`
 summarises the original reports without extracting game images.
 
@@ -1307,7 +1315,7 @@ establish whether presents stopped or which data became corrupt. Phase 86 adds
 an opt-in diagnostic export: F1 settings, DEBUG, Debug export On; then F3,
 Export debug report (or F8 while F3 is visible). Attach the ZIP from
 `logs/debug/`. Enable it before reproducing to retain recent logs. It applies
-live and defaults Off; `GT5P_DEBUG_EXPORT=0` disables it, and no environment
+live and defaults Off; `GT6_DEBUG_EXPORT=0` disables it, and no environment
 value can enable it without the settings option. Tests: `scripts/test/debug_export.ps1`.
 
 **High Speed Ring water appearance is closed (Phase 85):** the user compared
@@ -1350,7 +1358,7 @@ benchmarking the starting-grid preview: Start at `QuickArcadeRoot+5000`, with
 retries, and inspect the final shot for the racing HUD. Dropping all draws
 also removes the HUD, so that alone cannot confirm the race actually started.
 The PPU-inline experiment was not adopted then; since Phase 107 the build
-defaults to `GT5P_VM_INLINE=ON`. Phase 79 records the earlier observations.
+defaults to `GT6_VM_INLINE=ON`. Phase 79 records the earlier observations.
 
 0. **Phases 76 to 73 (2026-10-18), read them first.** The race start froze every
    time; fixed in the walker (11 of 12 races clean at 1080p). The user's
@@ -1366,12 +1374,12 @@ defaults to `GT5P_VM_INLINE=ON`. Phase 79 records the earlier observations.
      A separate 512-slot texture limit dropped race binds; default is now 1024.
    - **Race freeze and noise**: fixed, except for a rarer second shape
      (Phase 73, "Open").
-   Test at the user's settings: `GT5P_RESOLUTION=1080p RSX_MSAA=2`. Drive
+   Test at the user's settings: `GT6_RESOLUTION=1080p RSX_MSAA=2`. Drive
    into the race with `"PAD_HOLD=$DaytonaHold,$DaytonaRaceHold,$DaytonaStartHold"`.
 1. **Texture-load warning (promised to the user, not started).** When a
    texture cannot be read, show an on-screen badge like "Compiling shaders"
    and log a line. Cases: an unmapped address, an unsupported format, slot
-   exhaustion. The badge to copy is `src/gt5p_shaderbusy.cpp`, which reads
+   exhaustion. The badge to copy is `src/gt6_shaderbusy.cpp`, which reads
    `g_rsx_shader_busy` from the backend. It needs an env switch, like every
    new behaviour.
 2. **Parked; the user is trying to reproduce it.** Go to the Race Mode page,
@@ -1402,7 +1410,7 @@ defaults to `GT5P_VM_INLINE=ON`. Phase 79 records the earlier observations.
   ```
 
 - **`generated/` is current.** It was lifted with the PPU lifter of
-  Phase 69 and the SPU lifter of Phase 72, and `build/gt5p.exe` is built
+  Phase 69 and the SPU lifter of Phase 72, and `build/gt6.exe` is built
   from it. A ps3recomp lifter change needs a re-lift:
   - PPU: the README steps, then `scripts/setjmp_patch.py`,
     `scripts/spin_patch.py` and `scripts/ui_mask_patch.py` (all required;
@@ -1433,15 +1441,15 @@ defaults to `GT5P_VM_INLINE=ON`. Phase 79 records the earlier observations.
   - `b01376080.bin` and `.dis` (the SPU geometry job and its disassembly);
   - `spu/body_*.bin` (the job bodies).
 - **Another session owns** `scripts/instrument_alloc.py` and
-  `src/gt5p_allocwatch.cpp`: never stage those.
+  `src/gt6_allocwatch.cpp`: never stage those.
 
 ### Build, play, test
 
-- Build: `$env:CMAKE_BUILD_PARALLEL_LEVEL="4"; cmd /c "scripts\build.cmd -DGT5P_TARGET=BCUS98158"`
+- Build: `$env:CMAKE_BUILD_PARALLEL_LEVEL="4"; cmd /c "scripts\build.cmd -DGT6_TARGET=BCUS98158"`
   (PowerShell). Never put a compile definition on the whole target.
 - Play: `play.cmd`. F1 opens settings, F3 the profiler.
 - Automated runs: `scripts\test\*.ps1`. Each one launches the exe with
-  `GT5P_NO_SETTINGS=1`, `FS_HIDE=grim/file/contents` and `PS3_VERBOSE=0`.
+  `GT6_NO_SETTINGS=1`, `FS_HIDE=grim/file/contents` and `PS3_VERBOSE=0`.
   Each follows `[milestone]` lines, not fixed sleeps, and kills the game in
   a `finally`. Logs and shots go to `scratch\pv\<tag>.*`. Any extra
   `NAME=VALUE` argument becomes an environment variable for the game. Quote
@@ -1467,7 +1475,7 @@ defaults to `GT5P_VM_INLINE=ON`. Phase 79 records the earlier observations.
 `scripts\diag\` holds the helpers:
 
 - Log readers:
-  - `maplook.py` and `lanesum.py`: sample profiles against `build/gt5p.map`;
+  - `maplook.py` and `lanesum.py`: sample profiles against `build/gt6.map`;
   - `tl.py`: `PS3_TIMELINE`;
   - `abcyc.py`: `SPU_FAST_AB` runs;
   - `ab.py`: A/B boots.
@@ -1506,7 +1514,7 @@ silently. A dropped jump table and `bisl $r0,$r0` were found by asking
   code in tracked files. Never `--no-verify`, never `git add -f`.
 - RPCS3 is GPLv2: learn from it, never copy from it.
 - Use `PS3_VERBOSE=0` for anything measured.
-- One `gt5p.exe` at a time.
+- One `gt6.exe` at a time.
 - Never pipe a run script into `Select-Object -First`.
 - No desktop screen grabs; shoot the game window (PrintWindow).
 - Every new behaviour gets an env switch.
@@ -1573,7 +1581,7 @@ OPD functions. Compared with BCUS98158, GT5 imports these additional modules:
 `sceNpUtil`; GT5 does not import `cellMusicUtility`, `cellSync` or
 `cellSysutilAvconfExt`.
 
-BCUS98114 has its own lift and Release build (`build\gt5.exe`). As of
+BCUS98114 has its own lift and Release build (`build\gt6.exe`). As of
 Phase 3 (2026-10-23, after merging Prologue Phases 71-133) a boot reads
 `GT.VOL`, builds its PDIPFS cache and runs 28 lifted WWS job bodies. Since
 Phase 4 it **shows its first screen** (the epilepsy warning), then a black
@@ -1592,7 +1600,7 @@ BCUS98114). That is what consoles and RPCS3 run: the disc's
 `INSDIR/DATA000.PKG` installs it to the hard disk before the first boot.
 `input/EMAIN.ELF` is its decrypted `EBOOT.BIN`. The 01.00 disc executable is
 kept in `input/disc/EBOOT.elf`, and its lift in `analysis/v100-generated/`.
-Build with `scripts\build.cmd -DGT5P_TARGET=BCUS98114-v104`.
+Build with `scripts\build.cmd -DGT6_TARGET=BCUS98114-v104`.
 
 `gamedata/dev_hdd0/game/BCUS98114` must hold the package's 1,330 `PDIPFS`
 files. They are copied from RPCS3's install; the list is
@@ -1618,13 +1626,13 @@ was sized as the window and swallowed the UI texture pool
 SPURS Taskset2, and the movie's YUV-to-ARGB task ELF is lifted
 (`lift_spu_jobs.py` lifts task ELFs captured into `analysis/spu/taskdump`).
 Phase 17 made the game's own sound play: the runtime's stand-in SPURS job
-completions are off for GT5 (`spurs_synth_job_done`, `GT5P_SPURS_SYNTH_DONE`). Phase 18 fixed the Arcade
+completions are off for GT5 (`spurs_synth_job_done`, `GT6_SPURS_SYNTH_DONE`). Phase 18 fixed the Arcade
 car-list crash (job bodies linked at 0x4000, `lift_spu_jobs.py` `link_base`;
 span-aware drain lookup). Phase 19 painted the cars (half-float border cube
 textures) and cut car-list freezes (`spu_sn_defer`). Phase 20 fixed the rest
-(MFC slots leaked by one-shot SPU jobs): a race now loads. `$GT5CarListHold`
+(MFC slots leaked by one-shot SPU jobs): a race now loads. `$GT6CarListHold`
 in `milestone.ps1` drives to the car list.
-Test GT5 with `scripts/test/gt5boot.ps1` (milestone-timed presses, `-Fresh`
+Test GT5 with `scripts/test/gt6boot.ps1` (milestone-timed presses, `-Fresh`
 for a first boot, `-Movie` for the opening movie). Read
 [docs/progress-gt5.md](docs/progress-gt5.md) Phase 20 first.
 
@@ -1637,10 +1645,10 @@ re-verified against the disc executable.
 | --- | --- | --- |
 | Code boundary `0xBE0AF4` | README lift commands (`--code-end`, the `functions_code.json` filter) | End of the last executable section in v02.00 |
 | Function seeds | [config/extra_seeds.json](config/extra_seeds.json) | Function start addresses from v02.00 |
-| `setjmp`/`longjmp` patch | [scripts/setjmp_patch.py](scripts/setjmp_patch.py), [src/gt5p_longjmp.cpp](src/gt5p_longjmp.cpp) | Patches specific lifted functions; required after every lift |
+| `setjmp`/`longjmp` patch | [scripts/setjmp_patch.py](scripts/setjmp_patch.py), [src/gt6_longjmp.cpp](src/gt6_longjmp.cpp) | Patches specific lifted functions; required after every lift |
 | SPU workloads | [src/gen/spu_workloads.c](src/gen/spu_workloads.c), [scripts/lift_spu_jobs.py](scripts/lift_spu_jobs.py) | SPU images are embedded in the executable at v02.00 offsets |
 | Import list | [config/gt5p.toml](config/gt5p.toml) `[modules]`, `src/gen/ppu_hle_nids.cpp` | 439 imports across 26 modules in v02.00; the disc build may differ |
-| Instrumentation | [src/gt5p_allocwatch.cpp](src/gt5p_allocwatch.cpp), [src/gt5p_bbcount.cpp](src/gt5p_bbcount.cpp), `scripts/instrument_alloc.py` | Refer to guest addresses by number |
+| Instrumentation | [src/gt6_allocwatch.cpp](src/gt6_allocwatch.cpp), [src/gt6_bbcount.cpp](src/gt6_bbcount.cpp), `scripts/instrument_alloc.py` | Refer to guest addresses by number |
 | Function names in docs | `func_009386C4` and similar in ROADMAP and progress log | Named by v02.00 address; they will not match |
 
 ## Where the disc build stands
@@ -1674,7 +1682,7 @@ bullet, the later one is right.
   present, all on one thread, with `PDI:1` and main close behind. The SPU
   render jobs (Phase 43's "critical path") wait on it for ring space;
   making their code faster gained nothing (Phases 44.2, 45.1, 45.2).
-  `GT5P_PRESENT_SLEEP=<ms>` (outer sleep, default 4) and
+  `GT6_PRESENT_SLEEP=<ms>` (outer sleep, default 4) and
   `RSX_PRESENT_SYNC=0` (no vsync wait) are measurement switches.
   `SPU_REGCACHE=1` lifts SPU code with registers in locals: correct, slower.
   **Phase 46:** indexed draws keep an index buffer (`RSX_VTX_INDEXED=0` to
@@ -1684,7 +1692,7 @@ bullet, the later one is right.
   (`cellSpursReadyCountStore`) were lost to a race with the policy module's
   `PUTLLC`; ready-count stores now take the lock line (`SPURS_READY_COH=0`
   undoes it). The stalls left are unexplained; `SPURS_KEVLOG=4`,
-  `GT5P_THREADS=2` and `GT5P_PEEK=016FA5E0,0139A880` are the tools.
+  `GT6_THREADS=2` and `GT6_PEEK=016FA5E0,0139A880` are the tools.
   **Test runs follow milestones (Phase 54):** `[milestone] <screen>` lines,
   `PAD_HOLD` presses relative to one (`@TopMenuTemplate+8000-8300:CROSS`,
   `!<other>` for a retry), and `scripts\test\milestone.ps1` (`$DealerHold`,
@@ -1715,15 +1723,15 @@ bullet, the later one is right.
   grep `generated/` for `/* TODO:` other than `.word`; frame captures
   that ignore desktop windows: `CELLMARK_DUMP*` (46.5);
   `RSX_TEXUNITDBG=<n>` lists every bound unit of the first n programs.
-  **F3 in the game window shows a live profiler** (`GT5P_PROFVIEW=1` shows
+  **F3 in the game window shows a live profiler** (`GT6_PROFVIEW=1` shows
   it at start, `=0` disables it): fps, frame intervals by vblank count, the
   present thread's split per frame, CPU per named thread (Phase 45.4).
   Frames are quantised to vblanks, so present-thread work must drop below
   about 33 ms for 30 fps.
   The job lanes are threads made per dispatch, so a
   per-thread CPU table misses about 3 cores: use `scripts/test/cpu3.ps1` and
-  `GT5P_SAMPLE=all` (or `GT5P_SAMPLE=4` for the busiest live threads), then
-  `scripts/diag/maplook.py build/gt5p.map <log>`. `scripts/test/perf.ps1 -Tag <t> -N 3`
+  `GT6_SAMPLE=all` (or `GT6_SAMPLE=4` for the busiest live threads), then
+  `scripts/diag/maplook.py build/gt6.map <log>`. `scripts/test/perf.ps1 -Tag <t> -N 3`
   repeats the Phase 43 measurement and prints the median (Phase 44).
 - Guest PPU threads stay on mask 3 (both hardware threads of core 0): it
   measured faster than two separate cores or no pinning (Phase 44.1).
@@ -1736,9 +1744,9 @@ bullet, the later one is right.
 - `GCM_FTRACE=<flip>,<n>`: every command header the FIFO walker decodes
   between `SetPrepareFlip` calls, with its first argument. This title writes
   no flip words, so frame boundaries come from those calls.
-- `boot_from=gamedata` (`GT5P_ARGS`) runs from an installed
+- `boot_from=gamedata` (`GT6_ARGS`) runs from an installed
   `dev_hdd0/game/BCUS98158`; the default `bdvd` reads `GT.VOL` (Phase 42).
-- Logs: stdout and stderr are flushed every second (`GT5P_FLUSH_MS`), so a
+- Logs: stdout and stderr are flushed every second (`GT6_FLUSH_MS`), so a
   killed run keeps its tail. Before Phase 41 the last 64 KB was lost.
 - The game's TV/news files (RPCS3's `grim/file/contents`, 2 GB) are not in
   `gamedata/`. With them the title plays a PAMF movie at boot, and the run
@@ -1773,15 +1781,15 @@ bullet, the later one is right.
   ones, `RSX_SAMPDBG=1` to list what the title sets). A `ps_5_0` shader has
   sixteen sampler registers; do not declare one past s15.
 - **To play it:** `play.cmd` in the project root, or double-click
-  `build\gt5.exe` for BCUS98114 (`build\gt5p.exe` for Prologue targets). The
+  `build\gt6.exe` for BCUS98114 (`build\gt6.exe` for Prologue targets). The
   exe finds the project root by looking for
-  `input\EMAIN.ELF` upwards from its own folder (`GT5P_ROOT` to name it),
+  `input\EMAIN.ELF` upwards from its own folder (`GT6_ROOT` to name it),
   turns verbose logging off when its output is a console, and exits when
   the window is closed. Keyboard: arrows, Z Cross, X Circle, A Square,
   S Triangle, Q/W L1/R1, 1/2 L2/R2, Enter Start, Tab Select.
-  `gt5p_settings.toml` (written at the root on first start, Phase 48) sets
+  `gt6_settings.toml` (written at the root on first start, Phase 48) sets
   resolution, MSAA, vsync, shader cache and input. An environment variable
-  wins over it. Measurement scripts set `GT5P_NO_SETTINGS=1`; new ones must
+  wins over it. Measurement scripts set `GT6_NO_SETTINGS=1`; new ones must
   too.
 - `RSX_METHHIST=<n>` prints every RSX method sent in the first n, with
   counts and first values: the way to find a register nothing reads.
@@ -1811,7 +1819,7 @@ bullet, the later one is right.
   (job rate and cost), `SPURS_JG_GAPDBG=<ms>` (late guard notifies),
   `SPURS_JC_SAMPLE=<chain>` with `scripts/diag/maplook.py` and a `/MAP` link
   (where the walker's time goes).
-- **Do not launch with `GT5P_MAINSTACK` set when judging sound or smoothness.**
+- **Do not launch with `GT6_MAINSTACK` set when judging sound or smoothness.**
   It suspends guest threads every N seconds; `scripts/test/inp.ps1` used to set
   it to 5 and that alone was an 85 ms dropout every 5 s.
 - `scripts/lift_spu_jobs.py` now post-processes the job images it lifts
@@ -1842,7 +1850,7 @@ bullet, the later one is right.
   sound-bank fixup" and at least one unflagged short boot are all this.
   The entries below about that fault are history; keep them for the record of
   what was ruled out.
-- To test for it, do not rely on `bootcheck`: run with `GT5P_ARENA_TRACE=1`
+- To test for it, do not rely on `bootcheck`: run with `GT6_ARENA_TRACE=1`
   and look for a fill pass larger than its dry run (`scripts/diag/ab.py` counts
   them). `SPURS_JG_TRACE=1` prints each guard notify, guard opening and job.
 
@@ -1901,7 +1909,7 @@ bullet, the later one is right.
   capture every 5 s. `scratch/auto.ps1 <tag>` builds and drives it unattended
   with `PAD_HOLD` (timed button presses, no keyboard or focus needed).
 - Frame rate was bounded by Windows timer granularity; `src/main.cpp` now
-  calls `timeBeginPeriod(1)` (`GT5P_TIMER_RES=0` to undo). 62 frames a second
+  calls `timeBeginPeriod(1)` (`GT6_TIMER_RES=0` to undo). 62 frames a second
   on the confirmation screen against 20 before.
 - Lifted vector stores do not reach `PPU_WWATCH`. For "who cleared this",
   use `PPU_WW_GUARD=1`, with `PPU_WW_GUARD_FN=<fn>` to arm it late.
@@ -1958,14 +1966,14 @@ bullet, the later one is right.
   `DMUX_PTS_FILL=0`, `RSX_TEX_SNAP=0`; traces `DMUX_TRACE`, `VDEC_TRACE`,
   `ADEC_TRACE`, `RSX_TEX_SNAPDBG`. A job body the SPU interpreter runs can
   stall a title silently: grep for `[spu-smc]` first.
-- **F1 settings page (Phase 52)**, `src/gt5p_settings_ui.cpp`: a GDI window
+- **F1 settings page (Phase 52)**, `src/gt6_settings_ui.cpp`: a GDI window
   over the game like the F3 profiler; the PS button opens it too. A new
   setting is a field, its TOML key and one row in `items()`. While it is open
   the title sees every pad at rest (`g_pad_input_blocked`, cellPad.c).
-  `GT5P_SETTINGS_UI=0` none, `=1` open at start; `scripts\test\settings_test.ps1`
+  `GT6_SETTINGS_UI=0` none, `=1` open at start; `scripts\test\settings_test.ps1`
   drives it with posted keys against a scratch settings file. The
-  "Compiling shaders" badge (`src/gt5p_shaderbusy.cpp`, 52.1) reads
-  `g_rsx_shader_busy` from the backend; `GT5P_SHADER_INDICATOR=0` hides it.
+  "Compiling shaders" badge (`src/gt6_shaderbusy.cpp`, 52.1) reads
+  `g_rsx_shader_busy` from the backend; `GT6_SHADER_INDICATOR=0` hides it.
   Windows over the game must not call synchronous `SetWindowPos` each tick:
   the game window's thread is the present thread, often busy.
 - **Car paint, glass (Phase 51).** `LG2` takes `|x|` (`RSX_LG2_ABS=0`): a
@@ -2002,8 +2010,8 @@ bullet, the later one is right.
   wait plus a 30 ms SPU pass; the title alone does 29.3.
   `scripts\test\movshot.ps1` captures the opening movie, and
   `scripts\test\winping.ps1` checks that the window answers messages.
-- **Phase 59:** `GT5P_PRESENT_SLEEP` defaults to 1 ms, and lifted SPU code is
-  built with `SPU_LS_NO_PROBES` (`-DGT5P_SPU_PROBES=ON` keeps the probes).
+- **Phase 59:** `GT6_PRESENT_SLEEP` defaults to 1 ms, and lifted SPU code is
+  built with `SPU_LS_NO_PROBES` (`-DGT6_SPU_PROBES=ON` keeps the probes).
   That gives about 30.6 fps at the page. Never evict by shifting a cache that
   others index by slot: the vertex-shader cache (4,096) never evicts, and the
   pipeline cache (8,192, hashed) is emptied whole at a frame start when full.
@@ -2026,7 +2034,7 @@ bullet, the later one is right.
     this was a stall;
   - texture-slot views sit past the per-draw windows;
   - three more job bodies are lifted (`scripts/diag/find_bodies.py`);
-  - the vblank runs at 59.94 Hz (`GT5P_VBLANK_HZ`);
+  - the vblank runs at 59.94 Hz (`GT6_VBLANK_HZ`);
   - the walker wakes on the SPU write it waits for (`GCM_WALK_WAKE=0`).
 
   `SPURS_JL_SPU3`, `SPURS_LANE_CPUS` and `SPURS_LANE_STAGGER_US` are
@@ -2037,7 +2045,7 @@ bullet, the later one is right.
   - Measure SPU changes within one boot: `SPU_FAST_AB=1 SPURS_LANE_CYC=1`,
     then `scripts/diag/abcyc.py`. Across boots the car pair changes the numbers
     more than any change does.
-  - Profile with `GT5P_SAMPLE=all GT5P_SAMPLE_GRAIN=16 GT5P_SAMPLE_TOP=1500`
+  - Profile with `GT6_SAMPLE=all GT6_SAMPLE_GRAIN=16 GT6_SAMPLE_TOP=1500`
     and `scripts/diag/lanesum.py`; 256-byte buckets misname functions.
   - The SPU lifter turns `ila $rN,X; bi $rN` into a direct transfer
     (`SPU_LIFT_CONST_BI=0` at lift time to stop).
@@ -2045,7 +2053,7 @@ bullet, the later one is right.
   - Render lanes pinned to their own cores run 1.14 times faster
     (`SPURS_LANE_PIN=2`, "SPU lanes on own cores" in settings), but the
     dealer page then freezes about 1 visit in 5. It stays off.
-  - `GT5P_STALL_DUMP` (on) prints threads, workloads, lanes and the FIFO
+  - `GT6_STALL_DUMP` (on) prints threads, workloads, lanes and the FIFO
     walker 3 s and 8 s into any stall.
   - The freezes are the ring-space deadlock (lanes spinning at `0x4560`) or
     a list whose lanes all left with jobs queued; see Phase 63.
@@ -2095,7 +2103,7 @@ bullet, the later one is right.
   so dragging or clicking it no longer stops the picture
   (`RSX_WINDOW_THREAD=0` undoes it). The settings page is two columns. A
   stall dump from a game started by hand goes to `logs\stall-*.log`
-  (`GT5P_STALL_LOG=0`): ask for that file when someone reports a freeze.
+  (`GT6_STALL_LOG=0`): ask for that file when someone reports a freeze.
 - **Phase 68: the track behind the race menus shows.**
   `SET_VERTEX_DATA3F_M` has a 16-byte slot per attribute; it was decoded
   with 12, so the screen copy's diffuse colour was a UI panel's leftover
@@ -2160,7 +2168,7 @@ bullet, the later one is right.
   - the audio thread's 14 to 30 ms stalls (Phase 36);
   - the `TV.DAT` install that RPCS3 starts about 20 s after `BootRoot.gpb`.
 
-Diagnostics added for this: `GT5P_THREADS=1` (every guest thread and held
+Diagnostics added for this: `GT6_THREADS=1` (every guest thread and held
 mutex with each main-thread sample), `PS3_SYNCLOG=1` (failed locks, with the
 lock object), `PS3_LWM_CHECK=1` (two threads inside one lightweight mutex).
 `PS3_LWM_TRACE=<guest address>` logs acquisition and release order for one
@@ -2173,8 +2181,8 @@ transfers around one address), `SPU_DUMP_OVL=<existing dir>,0x4000` (each job bo
 module streams in). Do not set `SPU_ATOM_EA`: it ignores its line cap and wrote
 1.8 GB in 30 s.
 
-Build note: `GT5P_*` compile definitions are scoped to `src/main.cpp`. Do not
-put a definition on the whole `gt5p` target; changing one recompiles all ten
+Build note: `GT6_*` compile definitions are scoped to `src/main.cpp`. Do not
+put a definition on the whole `gt6` target; changing one recompiles all ten
 lifted chunks at once and exhausts memory. If a full rebuild is needed, set
 `CMAKE_BUILD_PARALLEL_LEVEL=4` first.
 
@@ -2236,10 +2244,10 @@ Addresses and boot settings that belong to one executable live in
 build-specific value there, not in a script or source file.
 
 - Scripts read it through [scripts/target.py](scripts/target.py). The build in
-  use is `GT5P_TARGET`, else the first line of `input/target`, else `NPUA80075`.
+  use is `GT6_TARGET`, else the first line of `input/target`, else `NPUA80075`.
   On this machine `input/target` says `BCUS98158`.
 - CMake reads the same file. Pass the build explicitly:
-  `scripts\build.cmd -DGT5P_TARGET=BCUS98158`.
+  `scripts\build.cmd -DGT6_TARGET=BCUS98158`.
 - `scripts/jumptables.py --write`, `scripts/setjmp_patch.py` and
   `scripts/lift_spu_jobs.py` follow the target. `lift_spu_jobs.py` also cuts the
   policy module out of the executable and lifts it.
@@ -2267,13 +2275,13 @@ Run Python through the repo's virtual environment: `.venv\Scripts\python`.
 | `scripts/self_metainfo.py`, `scripts/decrypt_self.py` | SELF decryption helpers; need a `data/keys` file that is not in the repo |
 | `scripts/setjmp_patch.py` | Post-lift patch, required after every lift |
 | `scripts/spin_patch.py` | Post-lift patch, required after every lift: guest spin waits on SPU progress yield (`spin_waits` in `config/targets.json`) |
-| `scripts/ui_mask_patch.py` | Post-lift patch, required after every lift: text fade/clip masks centred in ultrawide (`ui_mask_sites`, Prologue's `ui_label_mask_func`; `GT5P_UI_MASK_FIX=0` off) |
-| `scripts/script_error_patch.py` | Post-lift patch, required after every lift: logs the game's script errors at `script_error_func` before they throw (`GT5P_SCRIPT_ERROR_LOG=0` off) |
-| `scripts/guest_eh_patch.py` | Post-lift patch, required for targets with `guest_eh` (2.11): delivers guest C++ exceptions to armed catch sites (`src/gt5p_guest_eh.cpp`); `GT5P_GUEST_EH=0` off |
-| `scripts/spu_native_patch.py` | Post-SPU-lift patch, required: hooks native replacements (`src/gt5p_spu_native.c`) into lifted SPU blocks (`spu_native_hooks`); `GT5P_SPU_NATIVE=0` off, `=2` check |
-| `scripts/spu_regpromo.py` | Post-SPU-lift patch, after `spu_native_patch.py`: copies of hot lifted SPU functions with registers in locals (`spu_regpromo`); `GT5P_SPU_REGPROMO=0` off (default), `1` on, `2` check, `3` A/B; measured slower (Phase 44) |
-| `scripts/spu_region.py` | Post-SPU-lift patch, required, after `spu_regpromo.py`: merges listed loops of lifted SPU functions into one with registers as `__m128i` locals (`spu_regions`); `GT5P_SPU_REGION=1` default, `0` off, `3` A/B; Eiger frames 7.5-8% shorter (Phase 45) |
-| `scripts/test/spu_loop_bench.py`, `scripts/diag/spu_capture_patch.py` | Offline timing and exact comparison of a lifted SPU routine on captured real states (`GT5P_SPU_CAPTURE`; Phase 45) |
+| `scripts/ui_mask_patch.py` | Post-lift patch, required after every lift: text fade/clip masks centred in ultrawide (`ui_mask_sites`, Prologue's `ui_label_mask_func`; `GT6_UI_MASK_FIX=0` off) |
+| `scripts/script_error_patch.py` | Post-lift patch, required after every lift: logs the game's script errors at `script_error_func` before they throw (`GT6_SCRIPT_ERROR_LOG=0` off) |
+| `scripts/guest_eh_patch.py` | Post-lift patch, required for targets with `guest_eh` (2.11): delivers guest C++ exceptions to armed catch sites (`src/gt6_guest_eh.cpp`); `GT6_GUEST_EH=0` off |
+| `scripts/spu_native_patch.py` | Post-SPU-lift patch, required: hooks native replacements (`src/gt6_spu_native.c`) into lifted SPU blocks (`spu_native_hooks`); `GT6_SPU_NATIVE=0` off, `=2` check |
+| `scripts/spu_regpromo.py` | Post-SPU-lift patch, after `spu_native_patch.py`: copies of hot lifted SPU functions with registers in locals (`spu_regpromo`); `GT6_SPU_REGPROMO=0` off (default), `1` on, `2` check, `3` A/B; measured slower (Phase 44) |
+| `scripts/spu_region.py` | Post-SPU-lift patch, required, after `spu_regpromo.py`: merges listed loops of lifted SPU functions into one with registers as `__m128i` locals (`spu_regions`); `GT6_SPU_REGION=1` default, `0` off, `3` A/B; Eiger frames 7.5-8% shorter (Phase 45) |
+| `scripts/test/spu_loop_bench.py`, `scripts/diag/spu_capture_patch.py` | Offline timing and exact comparison of a lifted SPU routine on captured real states (`GT6_SPU_CAPTURE`; Phase 45) |
 | `scripts/lift_spu_jobs.py` | Lift the policy module, the captured job images and the job bodies; writes `src/gen/spu_workloads_bcus98158.c` |
 | `scripts/soak.sh`, `soak.py`, `boot.py` | Repeated or single headless boots with a summary |
 | `scripts/test/*.ps1` | Drive the game to a page and measure or shoot it (table under "Start here") |

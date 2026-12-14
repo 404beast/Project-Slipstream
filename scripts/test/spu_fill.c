@@ -1,6 +1,6 @@
 #include "spu_helpers.h"
 #include <assert.h>
-#include "../../src/gt5p_spu_native.c"
+#include "../../src/gt6_spu_native.c"
 #include "fill.inc"
 
 int g_spu_ls_watch_n;
@@ -8,7 +8,7 @@ static uint32_t seed = 0x20261122;
 static uint32_t rnd(void) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; }
 static spu_context ref, opt;
 static __attribute__((noinline)) void original(spu_context* ctx) { lifted_fill(ctx); }
-static __attribute__((noinline)) void native(spu_context* ctx) { gt5p_spu_fill_lines(ctx); lifted_fill(ctx); }
+static __attribute__((noinline)) void native(spu_context* ctx) { gt6_spu_fill_lines(ctx); lifted_fill(ctx); }
 static double bench(void (*volatile fn)(spu_context*), unsigned bytes, int zero)
 {
     memset(&opt, 0, sizeof opt); opt.ls = opt.ls_store;
@@ -25,7 +25,7 @@ static double bench(void (*volatile fn)(spu_context*), unsigned bytes, int zero)
 static void unchanged(void)
 {
     ref = opt;
-    gt5p_spu_fill_lines(&opt);
+    gt6_spu_fill_lines(&opt);
     assert(!memcmp(&ref, &opt, sizeof opt));
 }
 
@@ -45,7 +45,7 @@ int main(void)
         if (t % 3 == 0) memset(&ref.gpr[5], 0, sizeof ref.gpr[5]);
         opt = ref; opt.ls = opt.ls_store;
         lifted_fill(&ref);
-        gt5p_spu_fill_lines(&opt);
+        gt6_spu_fill_lines(&opt);
         assert(opt.gpr[4]._u32[0] == (bytes >= 64 ? from + bytes - 16 : from));
         lifted_fill(&opt);
         assert(!memcmp(ref.gpr, opt.gpr, sizeof ref.gpr));

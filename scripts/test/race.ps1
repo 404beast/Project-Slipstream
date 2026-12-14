@@ -1,7 +1,7 @@
 # Drive a race, warm the local shader/pipeline caches, and save frame-rate
 # samples plus a window shot. Nothing derived from game data is tracked.
 #   scripts/test/race.ps1 -Track HighSpeedRing -Tag warm-hsr -Seconds 60
-# Pass GT5P_RESOLUTION=1080p RSX_MSAA=2 to warm those settings instead.
+# Pass GT6_RESOLUTION=1080p RSX_MSAA=2 to warm those settings instead.
 # -IntroShots saves the first 25 s of the grid/race transition once per second,
 # before collecting fps samples (useful for checking car/track occlusion).
 # -LoadingShots also records the loading list at half-second intervals.
@@ -16,7 +16,7 @@
 # samples 60 s with a shot every 20 s, and writes scratch/pv/<tag>.frames.txt:
 # frames, mean FPS, median/p99/max frame interval, the share of frames later
 # than 20 ms (one vblank missed), and the FIFO walk's wall and CPU ms per
-# frame (from GT5P_FRAME_LOG). -SampleDelay <s> moves the start.
+# frame (from GT6_FRAME_LOG). -SampleDelay <s> moves the start.
 # -ExtraHold "<PAD_HOLD entries>" appends presses to the drive (e.g.
 # "@QuickArcadeRoot+75000-75200:START").
 # -Cpu also reports per-thread CPU over the sampling window, named from the log
@@ -89,15 +89,15 @@ if ($FrameTest) {
     if (-not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 60 }
     if (-not $PSBoundParameters.ContainsKey("RaceShots")) { $RaceShots = 20 }
 }
-$set = @{ GT5P_NO_SETTINGS = "1"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0";
-          GT5P_PROFVIEW = "0"; PAD_HOLD = $hold; GT5P_RESOLUTION = "720p";
-          RSX_MSAA = "2"; GT5P_PRESENT_PROF = "1"; RSX_PSO_TIMING = "1" }
-if ($FrameTest) { $set["GT5P_FRAME_LOG"] = (Join-Path $dir "$Tag.frames.csv") }
+$set = @{ GT6_NO_SETTINGS = "1"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0";
+          GT6_PROFVIEW = "0"; PAD_HOLD = $hold; GT6_RESOLUTION = "720p";
+          RSX_MSAA = "2"; GT6_PRESENT_PROF = "1"; RSX_PSO_TIMING = "1" }
+if ($FrameTest) { $set["GT6_FRAME_LOG"] = (Join-Path $dir "$Tag.frames.csv") }
 foreach ($v in $Vars) { if ($v) { $k, $val = "$v" -split "=", 2; $set[$k] = $val } }
 try {
     Stop-Stragglers
     foreach ($k in $set.Keys) { Set-Item "Env:$k" $set[$k] }
-    $p = Start-Process -FilePath "$root/build/gt5p.exe" -WorkingDirectory $root -PassThru `
+    $p = Start-Process -FilePath "$root/build/gt6.exe" -WorkingDirectory $root -PassThru `
         -RedirectStandardOutput "$dir/$Tag.out" -RedirectStandardError "$dir/$Tag.err"
     foreach ($k in $set.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
     $tail = New-LogTail "$dir/$Tag.out"
@@ -201,6 +201,6 @@ try {
     if ($ordered.Count) { "$Track`: median $($ordered[[int]($ordered.Count/2)]) fps over $Seconds s" }
     "Cache warming finished for the materials seen in this run; logs and shot: scratch/pv/$Tag.*"
 } finally {
-    Get-Process gt5p -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process gt6 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     foreach ($k in $set.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
 }

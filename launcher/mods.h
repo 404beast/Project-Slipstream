@@ -9,15 +9,15 @@
 // match this installation: a mod made for another version or region is refused.
 // Turning a mod on from Off first copies the version's save to backups/.
 //
-// The engine shows the choices in F1 > Game > Mod (GT5P_MOD_CHOICES,
-// GT5P_MOD_ACTIVE) and asks for a change or the manager by exit code
-// (pt5_restart::mod_select | N, pt5_restart::mods_manage).
-// PT5_MODS=0: no mod support (nothing loaded, no F1 row). A PS3_FS_OVERLAY set
+// The engine shows the choices in F1 > Game > Mod (GT6_MOD_CHOICES,
+// GT6_MOD_ACTIVE) and asks for a change or the manager by exit code
+// (slipstream_restart::mod_select | N, slipstream_restart::mods_manage).
+// SLIPSTREAM_MODS=0: no mod support (nothing loaded, no F1 row). A PS3_FS_OVERLAY set
 // before the launcher starts wins over the selection.
 #pragma once
 namespace mods {
 
-inline bool enabled() { return env(L"PT5_MODS") != L"0"; }
+inline bool enabled() { return env(L"SLIPSTREAM_MODS") != L"0"; }
 inline fs::path root() { return target_data() / L"mods"; }
 inline fs::path selection_ini() { return root() / L"mods.ini"; }
 
@@ -66,7 +66,7 @@ static std::wstring addon_label(const std::wstring& folder) {
     }
     return s;
 }
-// "GT5_2.11_Master_Mod_2.0.0_(US-BCUS98114)" -> "Master Mod 2.0.0": the game
+// "GT6_2.11_Master_Mod_2.0.0_(US-BCUS98114)" -> "Master Mod 2.0.0": the game
 // name, its version and a trailing region tag say nothing the page does not.
 static std::wstring display_name(const std::wstring& stem) {
     std::wstring s = pretty(stem);
@@ -175,8 +175,8 @@ static void apply_environment(const std::wstring& user_overlay) {
         }
     }
     SetEnvironmentVariableW(L"PS3_FS_OVERLAY", overlay.empty() ? nullptr : overlay.c_str());
-    SetEnvironmentVariableW(L"GT5P_MOD_CHOICES", labels.empty() ? nullptr : labels.c_str());
-    setenv(L"GT5P_MOD_ACTIVE", std::to_wstring(active));
+    SetEnvironmentVariableW(L"GT6_MOD_CHOICES", labels.empty() ? nullptr : labels.c_str());
+    setenv(L"GT6_MOD_ACTIVE", std::to_wstring(active));
 }
 
 static uint64_t tree_bytes(const fs::path& dir) {
@@ -328,7 +328,7 @@ static void manage() {
                    L"Progress made with a mod stays in this version's save.";
         TASKDIALOGCONFIG td{}; td.cbSize = sizeof td;
         td.dwFlags = static_cast<TASKDIALOG_FLAGS>(TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION);
-        td.pszWindowTitle = L"Project Tourline 5 - mods";
+        td.pszWindowTitle = L"Project Slipstream - mods";
         td.pszMainInstruction = L"Game mods";
         td.pszContent = content.c_str();
         td.pButtons = buttons.data(); td.cButtons = static_cast<UINT>(buttons.size());
@@ -342,19 +342,19 @@ static void manage() {
                 if (zip.empty()) continue;
                 const auto name = install(zip);
                 MessageBoxW(nullptr, (name + L" is installed and loads when the game starts. F1 > Game > Mod turns it off or picks another.").c_str(),
-                            L"Project Tourline 5 - mods", MB_OK | MB_ICONINFORMATION);
+                            L"Project Slipstream - mods", MB_OK | MB_ICONINFORMATION);
             } else {
                 const auto& m = installed_mods.at(static_cast<size_t>(choice - 101));
                 if (MessageBoxW(nullptr, (L"Remove " + m.name + L"?\n\nIf your save has cars or events from it, keep the mod or restore the save copied to the backups folder when it was turned on.").c_str(),
-                                L"Project Tourline 5 - mods", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
+                                L"Project Slipstream - mods", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
                     remove(m.id);
             }
         } catch (const Cancelled&) {
         } catch (const Failure& f) {
-            MessageBoxW(nullptr, f.message.c_str(), L"Project Tourline 5 - mods", MB_OK | MB_ICONERROR);
+            MessageBoxW(nullptr, f.message.c_str(), L"Project Slipstream - mods", MB_OK | MB_ICONERROR);
         } catch (const fs::filesystem_error&) {
             MessageBoxW(nullptr, L"A mod file operation failed. Check free space and folder access. Your installed game data is unchanged.",
-                        L"Project Tourline 5 - mods", MB_OK | MB_ICONERROR);
+                        L"Project Slipstream - mods", MB_OK | MB_ICONERROR);
         }
     }
 }

@@ -12,7 +12,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--before-fix', metavar='REV')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5')).resolve()
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream')).resolve()
 work = root / 'scratch/taskset-exit-race'
 work.mkdir(parents=True, exist_ok=True)
 name = 'runtime/spu/spu_workload.c'

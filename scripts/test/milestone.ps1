@@ -90,12 +90,12 @@ function Wait-Draws($Proc, [int]$MinDraws, [int]$TimeoutSec = 60) {
 # every number from the run is wrong. Kills leftovers (a killed run can take a
 # few seconds to exit) and waits until they are gone.
 function Stop-Stragglers {
-    $left = @(Get-Process gt5p -ErrorAction SilentlyContinue)
+    $left = @(Get-Process gt6 -ErrorAction SilentlyContinue)
     if ($left.Count) {
-        "note: stopping $($left.Count) gt5p.exe still running (pid $(($left | ForEach-Object { $_.Id }) -join ', '))"
+        "note: stopping $($left.Count) gt6.exe still running (pid $(($left | ForEach-Object { $_.Id }) -join ', '))"
         $left | Stop-Process -Force -ErrorAction SilentlyContinue
         $sw = [Diagnostics.Stopwatch]::StartNew()
-        while (@(Get-Process gt5p -ErrorAction SilentlyContinue).Count -and $sw.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 250 }
+        while (@(Get-Process gt6 -ErrorAction SilentlyContinue).Count -and $sw.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 250 }
     }
 }
 
@@ -133,22 +133,22 @@ $FerrariHold = "$ToDealers,@DealerSelectRoot+5000-5100:DOWN," +
 # called as the main menu loads, on every boot).
 # A first boot shows the install prompt, then "Installation complete", then
 # Adjust Display Area, each taking Cross; an installed boot shows none of them.
-# $GT5BootHold presses Cross 8 s after installed00.dat and every 5 s after,
+# $GT6BootHold presses Cross 8 s after installed00.dat and every 5 s after,
 # up to 300 s (the install takes about three minutes), each press skipped once
 # the menu is loading -- so nothing is pressed on the menu itself. On an
 # installed boot the presses fall on the logo/opening movie, which ignore them.
-function Get-GT5Boot([int]$From = 8000, [int]$To = 300000, [int]$Every = 5000) {
+function Get-GT6Boot([int]$From = 8000, [int]$To = 300000, [int]$Every = 5000) {
     $s = @()
     for ($t = $From; $t -le $To; $t += $Every) { $s += "@installed00.dat+$t-$($t+300)!MusicDecode:CROSS" }
     $s -join ","
 }
-$GT5BootHold = Get-GT5Boot
+$GT6BootHold = Get-GT6Boot
 
 # Screen milestones for GT5 (PAD_FILE_LOG=1 run, 2026-10-28): the first file
 # each screen reads, as "<label>=<PDIPFS path tail>" (cellPad matches the tail
 # of the full path, since PDIPFS base names are two characters). The
-# difficulty and colour screens read no new file. gt5boot.ps1 always sets these.
-$GT5MilestoneFiles = "installed00.dat,OpeningMovie=MOVIE/tv_451_120285132.pam,Arcade=9/HV/GE,TrackList=9/7B/M3,CarList=9/9U/4I," +
+# difficulty and colour screens read no new file. gt6boot.ps1 always sets these.
+$GT6MilestoneFiles = "installed00.dat,OpeningMovie=MOVIE/tv_451_120285132.pam,Arcade=9/HV/GE,TrackList=9/7B/M3,CarList=9/9U/4I," +
     "Transmission=5B/PF,RaceLoad=5K/E1,RaceAssets=9/OC/B7,RaceGrid=9/RA/HH,RaceStart=55/04,Options=9/7T/AN,GTLife=9/UC/F0"
 
 # Arcade > Single Race > Beginner > High Speed Ring > car list > colour >
@@ -161,19 +161,19 @@ $GT5MilestoneFiles = "installed00.dat,OpeningMovie=MOVIE/tv_451_120285132.pam,Ar
 # starts walks the screens as fast as they take input: about 40 s from the
 # menu, against 110 s for the old fixed 15 s steps. A Cross that falls in a
 # screen's fade-in is ignored and the next one takes it.
-# Get-GT5Route <milestone> stops pressing once that screen has been reached.
-function Get-GT5Route([string]$Stop, [int]$Every = 3000, [int]$Until = 150000) {
-    $s = @("$GT5BootHold", "@MusicDecode+5000-5100:RIGHT")
+# Get-GT6Route <milestone> stops pressing once that screen has been reached.
+function Get-GT6Route([string]$Stop, [int]$Every = 3000, [int]$Until = 150000) {
+    $s = @("$GT6BootHold", "@MusicDecode+5000-5100:RIGHT")
     for ($t = 7000; $t -le $Until; $t += $Every) { $s += "@MusicDecode+$t-$($t+200)!$($Stop):CROSS" }
     $s -join ","
 }
-$GT5CarListHold = Get-GT5Route "CarList"
-$GT5GridHold = Get-GT5Route "RaceLoad"
+$GT6CarListHold = Get-GT6Route "CarList"
+$GT6GridHold = Get-GT6Route "RaceLoad"
 # On into the race: the grid screen (track preview and starting grid) comes
 # up 20-25 s after RaceLoad with Start selected, so Cross every 3 s from
 # +15 s until the race's first files are read (RaceStart, about 2.5 s after
 # the press that takes). The car then idles: nothing holds the throttle.
-$GT5RaceHold = "$GT5GridHold," + ((0..20 | ForEach-Object { $t = 15000 + 3000 * $_
+$GT6RaceHold = "$GT6GridHold," + ((0..20 | ForEach-Object { $t = 15000 + 3000 * $_
     "@RaceLoad+$t-$($t+200)!RaceStart:CROSS" }) -join ",")
 
 # The same race route with another track and car: -Track Rights on the track
@@ -182,9 +182,9 @@ $GT5RaceHold = "$GT5GridHold," + ((0..20 | ForEach-Object { $t = 15000 + 3000 * 
 # is City's first track; Up to the tabs, Rights, Cross back into the row).
 # Rights go 3 s after the screen's first file, 0.7 s apart, and the
 # Crosses resume after them. Open loop: check the shots for the track/car.
-function Get-GT5RaceRoute([int]$Track = 0, [int]$Car = 0, [int]$Tab = 0) {
-    if (-not $Track -and -not $Car -and -not $Tab) { return $GT5RaceHold }
-    $s = @("$GT5BootHold", "@MusicDecode+5000-5100:RIGHT")
+function Get-GT6RaceRoute([int]$Track = 0, [int]$Car = 0, [int]$Tab = 0) {
+    if (-not $Track -and -not $Car -and -not $Tab) { return $GT6RaceHold }
+    $s = @("$GT6BootHold", "@MusicDecode+5000-5100:RIGHT")
     $from = "MusicDecode"; $t0 = 7000
     foreach ($step in @(@("TrackList", $Track), @("CarList", $Car))) {
         $screen, $n = $step

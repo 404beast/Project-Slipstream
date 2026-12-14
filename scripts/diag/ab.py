@@ -8,8 +8,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import bootcheck
 exe, out, runs, secs = sys.argv[1], ROOT / sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 out.mkdir(parents=True, exist_ok=True)
-env = dict(os.environ, PS3_HEADLESS="1", PS3_VERBOSE="0", GT5P_MAINSTACK="5",
-           GT5P_ARENA_TRACE="1", SPURS_JG_TRACE="1")
+env = dict(os.environ, PS3_HEADLESS="1", PS3_VERBOSE="0", GT6_MAINSTACK="5",
+           GT6_ARENA_TRACE="1", SPURS_JG_TRACE="1")
 for a in sys.argv[5:]:
     k, _, v = a.partition("="); env[k] = v
 tot = dict(over=0, dbl=0, full=0, bad=0)

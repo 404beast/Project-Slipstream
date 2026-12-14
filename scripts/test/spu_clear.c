@@ -1,6 +1,6 @@
 #include "spu_helpers.h"
 #include <assert.h>
-#include "../../src/gt5p_spu_native.c"
+#include "../../src/gt6_spu_native.c"
 #include "clear.inc"
 int g_spu_ls_watch_n;
 void spu_ls_watch_slow(uint32_t a, int b, const uint8_t* p, uint32_t pc, uint32_t lr) { abort(); }
@@ -24,12 +24,12 @@ int main(void) {
         ref.gpr[7]=spu_il(t%7==0?42:0); /* nonzero source must fall back */
         opt=ref;opt.ls=opt.ls_store;
         s_mode=0;lifted_clear(&ref);
-        s_mode=1;gt5p_spu_clear_words(&opt);lifted_clear(&opt);
+        s_mode=1;gt6_spu_clear_words(&opt);lifted_clear(&opt);
         assert(!memcmp(ref.gpr,opt.gpr,sizeof ref.gpr));
         assert(!memcmp(ref.ls,opt.ls,SPU_LS_SIZE));
     }
     /* Check mode must leave the state unchanged. */
     memset(&opt,0,sizeof opt);opt.ls=opt.ls_store;opt.gpr[6]=spu_il(1280);ref=opt;
-    s_mode=2;gt5p_spu_clear_words(&opt);assert(!memcmp(&ref,&opt,sizeof opt));
+    s_mode=2;gt6_spu_clear_words(&opt);assert(!memcmp(&ref,&opt,sizeof opt));
     puts("GT5 table clear: 1200 full-LS/register parity cases and check-mode retention passed");
 }

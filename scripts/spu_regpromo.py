@@ -21,8 +21,8 @@ For each function listed under "spu_regpromo" in config/targets.json
             as the exit would; no tail call, no trampoline). Only made for
             functions whose only calls given ctx are their exits.
 
-and as the first statement of <fn> itself a switch on GT5P_SPU_REGPROMO
-(src/gt5p_spu_native.c): 0 the original code (default until measured);
+and as the first statement of <fn> itself a switch on GT6_SPU_REGPROMO
+(src/gt6_spu_native.c): 0 the original code (default until measured);
 1 a tail call into <fn>_rp; 2 check: run <fn>_oc and <fn>_rpc from the same
 state (registers, pc, interrupt enable and the whole local store), compare,
 put the state back and run the original; 3 A/B within one boot: the promoted
@@ -60,14 +60,14 @@ RET = re.compile(r"SPU_RET\(ctx\);")
 RET_REG = re.compile(r"SPU_RET_REG\(ctx,\s*(\d+)\);")
 
 PROLOGUE = [
-    f"extern volatile int g_gt5p_spu_regpromo; {MARK}",
-    f"int gt5p_spu_regpromo_init(void); {MARK}",
-    f"void gt5p_spu_regpromo_check(spu_context* ctx, void (*orig)(spu_context*), "
+    f"extern volatile int g_gt6_spu_regpromo; {MARK}",
+    f"int gt6_spu_regpromo_init(void); {MARK}",
+    f"void gt6_spu_regpromo_check(spu_context* ctx, void (*orig)(spu_context*), "
     f"void (*promo)(spu_context*), uint32_t block); {MARK}",
     f"#ifdef SPU_LS_NO_PROBES {MARK}",
-    f"#define GT5P_RP_MODE() (g_gt5p_spu_regpromo >= 0 ? g_gt5p_spu_regpromo : gt5p_spu_regpromo_init()) {MARK}",
+    f"#define GT6_RP_MODE() (g_gt6_spu_regpromo >= 0 ? g_gt6_spu_regpromo : gt6_spu_regpromo_init()) {MARK}",
     f"#else {MARK}",
-    f"#define GT5P_RP_MODE() 0 {MARK}",
+    f"#define GT6_RP_MODE() 0 {MARK}",
     f"#endif {MARK}",
 ]
 
@@ -134,7 +134,7 @@ def promote(name, body, regs, written):
 
 
 def function_body(lines, image, block):
-    head = f"void gt5p_{image}_spu_func_{block:08X}(spu_context* ctx) {{"
+    head = f"void gt6_{image}_spu_func_{block:08X}(spu_context* ctx) {{"
     try:
         start = lines.index(head)
     except ValueError:
@@ -179,7 +179,7 @@ def patch_image(image, blocks, text):
         regs = sorted({int(n) for l in body for n in GPR.findall(l)})
         written = sorted({int(n) for l in body for n in GPR_WRITE.findall(l)})
         calls = sorted({c for l in body if not is_exit(l) for c in other_calls(l)})
-        name = f"gt5p_{image}_spu_func_{block:08X}"
+        name = f"gt6_{image}_spu_func_{block:08X}"
         new = [BEGIN, f"static void {name}_rp(spu_context* ctx) {{"]
         new += promote(name, body, regs, written) + ["}"]
         checkable = not calls
@@ -192,9 +192,9 @@ def patch_image(image, blocks, text):
             new += [f"static void {name}_rpc(spu_context* ctx) {{"]
             new += promote(name, stopped, regs, written) + ["}"]
         new.append(END)
-        chk = (f" if (_rpm == 2) gt5p_spu_regpromo_check(ctx, {name}_oc, {name}_rpc, 0x{block:X}u);"
+        chk = (f" if (_rpm == 2) gt6_spu_regpromo_check(ctx, {name}_oc, {name}_rpc, 0x{block:X}u);"
                if checkable else "")
-        redirect = (f"        {{ const int _rpm = GT5P_RP_MODE(); if (_rpm == 1 || (_rpm == 3 && g_spu_exp)) {{ "
+        redirect = (f"        {{ const int _rpm = GT6_RP_MODE(); if (_rpm == 1 || (_rpm == 3 && g_spu_exp)) {{ "
                     f"__attribute__((musttail)) return {name}_rp(ctx); }}{chk} }} {MARK}")
         adds[start] = (insert_after, redirect, new)
         report.append(f"0x{block:X}: {len(regs)} registers ({len(written)} written)"

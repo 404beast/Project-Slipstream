@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5')).resolve()
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream')).resolve()
 work = root / 'scratch/wws-addr-contention'
 work.mkdir(parents=True, exist_ok=True)
 source = (runtime / 'libs/spurs/cellSpurs.c').read_text(encoding='utf-8')

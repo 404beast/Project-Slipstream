@@ -1,4 +1,4 @@
-# Gran Turismo 5 Prologue Recompiled — ps3recomp configuration
+# Gran Turismo 6 Recompiled — ps3recomp configuration
 # Game:      Gran Turismo 5 Prologue (NPUA80075, US PSN)
 # Developer: Polyphony Digital
 # Publisher: Sony Computer Entertainment
@@ -12,7 +12,7 @@ sfo_path  = "input/pkg/PARAM.SFO"
 
 [output]
 output_dir          = "generated"
-func_prefix         = "gt5p_"
+func_prefix         = "gt6_"
 generate_func_table = true
 functions_per_file  = 500
 

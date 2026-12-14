@@ -3,7 +3,7 @@
 
 ppu_lifter emits longjmp's final `blr` as `return;`, so the lifted longjmp
 restores the guest register file and then returns to its own caller rather than
-to the setjmp site. See src/gt5p_longjmp.cpp for what that does to GT5P's LZ
+to the setjmp site. See src/gt6_longjmp.cpp for what that does to GT5P's LZ
 decoder.
 
 Two edits, both in generated/:
@@ -32,12 +32,12 @@ DECLS = """
 /* ---- setjmp_patch.py ------------------------------------------------- */
 #include <setjmp.h>
 #include <stdint.h>
-struct gt5p_jmp;
-extern "C" gt5p_jmp* gt5p_jmp_push(uint32_t buf_ea);
-extern "C" jmp_buf*  gt5p_jmp_host(gt5p_jmp* e);
-extern "C" int       gt5p_jmp_depth(void);
-extern "C" void      gt5p_jmp_unwind(int depth);
-extern "C" void      gt5p_jmp_fire(uint32_t buf_ea, int value);
+struct gt6_jmp;
+extern "C" gt6_jmp* gt6_jmp_push(uint32_t buf_ea);
+extern "C" jmp_buf*  gt6_jmp_host(gt6_jmp* e);
+extern "C" int       gt6_jmp_depth(void);
+extern "C" void      gt6_jmp_unwind(int depth);
+extern "C" void      gt6_jmp_fire(uint32_t buf_ea, int value);
 """
 
 LONGJMP_WRAPPER = """
@@ -51,12 +51,12 @@ void func_%(lj)s(ppu_context* ctx)
 
     /* The original restores r1, r2, r13-r31, LR, CR and the FPRs from the
      * guest buffer -- exactly the state the guest expects to resume with. */
-    gt5p_orig_func_%(lj)s(ctx);
+    gt6_orig_func_%(lj)s(ctx);
     DRAIN_TRAMPOLINE(ctx);
 
     /* Then actually go there. Returns only if nothing is armed, in which case
      * this degrades to the old (wrong, but no worse) behaviour. */
-    gt5p_jmp_fire(buf, val);
+    gt6_jmp_fire(buf, val);
 }
 """
 
@@ -75,8 +75,8 @@ def patch_call_sites(text):
     def repl(m):
         ind, lr = m.group(1), m.group(2)
         return (
-            f"{ind}{{ gt5p_jmp* _j = gt5p_jmp_push((uint32_t)ctx->gpr[3]);\n"
-            f"{ind}  if (setjmp(*gt5p_jmp_host(_j)) == 0) {{\n"
+            f"{ind}{{ gt6_jmp* _j = gt6_jmp_push((uint32_t)ctx->gpr[3]);\n"
+            f"{ind}  if (setjmp(*gt6_jmp_host(_j)) == 0) {{\n"
             f"{ind}      ctx->lr = {lr}; func_{SETJMP}(ctx); DRAIN_TRAMPOLINE(ctx);\n"
             f"{ind}  }} }}")
     return CALL_RE.subn(repl, text)
@@ -91,15 +91,15 @@ def guard_callers(text, names):
     n = 0
     for name in names:
         define = f"void {name}(ppu_context* ctx) {{"
-        if define not in text or f"gt5p_orig_{name}" in text:
+        if define not in text or f"gt6_orig_{name}" in text:
             continue
-        text = text.replace(define, f"void gt5p_orig_{name}(ppu_context* ctx) {{", 1)
+        text = text.replace(define, f"void gt6_orig_{name}(ppu_context* ctx) {{", 1)
         text += (
             f"\n/* ---- setjmp_patch.py: {name} arms a setjmp buffer ---- */\n"
             f"void {name}(ppu_context* ctx)\n{{\n"
-            f"    int _d = gt5p_jmp_depth();\n"
-            f"    gt5p_orig_{name}(ctx);\n"
-            f"    gt5p_jmp_unwind(_d);\n"
+            f"    int _d = gt6_jmp_depth();\n"
+            f"    gt6_orig_{name}(ctx);\n"
+            f"    gt6_jmp_unwind(_d);\n"
             f"}}\n")
         n += 1
     return text, n
@@ -114,7 +114,7 @@ def main():
         if "setjmp_patch.py" not in text:
             # find which functions contain a setjmp call before rewriting them
             owners = []
-            for m in re.finditer(r"^void (?:gt5p_orig_)?(func_[0-9A-F]{8})\(ppu_context\* ctx\) \{",
+            for m in re.finditer(r"^void (?:gt6_orig_)?(func_[0-9A-F]{8})\(ppu_context\* ctx\) \{",
                                  text, re.M):
                 end = text.find("\nvoid ", m.end())
                 body = text[m.start():end if end > 0 else len(text)]
@@ -130,7 +130,7 @@ def main():
 
             define = f"void func_{LONGJMP}(ppu_context* ctx) {{"
             if define in text:
-                text = text.replace(define, f"void gt5p_orig_func_{LONGJMP}(ppu_context* ctx) {{", 1)
+                text = text.replace(define, f"void gt6_orig_func_{LONGJMP}(ppu_context* ctx) {{", 1)
                 if DECLS not in text:
                     text = DECLS + text
                 text += LONGJMP_WRAPPER % {"lj": LONGJMP}

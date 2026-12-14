@@ -2,14 +2,14 @@
 
 For every function listed under "spu_regpromo" for the target, the private
 lifted source (generated/spu_lifted/<image>/spu_recomp.c, without any patch)
-is turned into the two check variants the game's GT5P_SPU_REGPROMO=2 uses: the
+is turned into the two check variants the game's GT6_SPU_REGPROMO=2 uses: the
 original and the promoted body, each stopping at its first exit. A loop guard
 is added to both in the same way (a local count of taken back edges; after
 200 it leaves through one more exit, pc 0x3FFFC), so random states always end. Each pair runs
 from 100 random register/local-store states; registers, pc, interrupt enable
 and the whole local store must agree (lanes that are NaN in both count as
 equal: operand order of a commutative float op may pick a different NaN, as
-any rebuild may). The production check routine (src/gt5p_spu_native.c) is also
+any rebuild may). The production check routine (src/gt6_spu_native.c) is also
 run and must leave the state untouched and count no difference.
 
 Needs Visual Studio 2022 and LLVM (clang-cl), like the other scripts/test
@@ -25,7 +25,7 @@ sys.path.insert(0, str(root / "scripts"))
 import spu_regpromo as rp  # noqa: E402
 import target  # noqa: E402
 
-runtime = Path(os.environ.get("PS3RECOMP_DIR", root.parent / "ps3recomp-tourline5")).resolve()
+runtime = Path(os.environ.get("PS3RECOMP_DIR", root.parent / "ps3recomp-slipstream")).resolve()
 folder = Path(tempfile.mkdtemp(prefix="spu-regpromo-", dir=root / "scratch"))
 GOTO = re.compile(r"^(\s*)if \((.*)\) goto (loc_[0-9A-F]+);$")
 PLAIN_GOTO = re.compile(r"^(\s*)goto (loc_[0-9A-F]+);$")

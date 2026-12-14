@@ -23,14 +23,14 @@ SHA211 = hashlib.sha256(ELF211).hexdigest()
 PKG = b'synthetic package'
 def write_config(rpcs3_sha='0' * 64, rpcs3_bytes=0):
     # The setup-owned RPCS3 is pinned to a local fixture archive; tests never download.
-    (WORK / 'pt5_launcher_config.h').write_text(f'#define PT5_ELF_SHA256 L"{SHA}"\n#define PT5_ELF_BYTES {len(ELF)}ull\n'
-        f'#define PT5_DISC_PKG_SHA256 L"{hashlib.sha256(PKG).hexdigest()}"\n#define PT5_DISC_PKG_BYTES {len(PKG)}ull\n'
-        '#define PT5_DISC_PKG_INSTALLED_FILES 0ull\n#define PT5_DISC_PKG_INSTALLED_BYTES 0ull\n'
-        f'#define PT5_ELF_211_SHA256 L"{SHA211}"\n#define PT5_ELF_211_BYTES {len(ELF211)}ull\n'
-        '#define PT5_RPCS3_URL L"https://invalid.example/rpcs3.7z"\n'
-        f'#define PT5_RPCS3_SHA256 L"{rpcs3_sha}"\n#define PT5_RPCS3_BYTES {rpcs3_bytes}ull\n'
-        '#define PT5_SEVENZIP_URL L"https://invalid.example/7zr.exe"\n'
-        f'#define PT5_SEVENZIP_SHA256 L"{"0" * 64}"\n#define PT5_SEVENZIP_BYTES 0ull\n')
+    (WORK / 'slipstream_launcher_config.h').write_text(f'#define SLIPSTREAM_ELF_SHA256 L"{SHA}"\n#define SLIPSTREAM_ELF_BYTES {len(ELF)}ull\n'
+        f'#define SLIPSTREAM_DISC_PKG_SHA256 L"{hashlib.sha256(PKG).hexdigest()}"\n#define SLIPSTREAM_DISC_PKG_BYTES {len(PKG)}ull\n'
+        '#define SLIPSTREAM_DISC_PKG_INSTALLED_FILES 0ull\n#define SLIPSTREAM_DISC_PKG_INSTALLED_BYTES 0ull\n'
+        f'#define SLIPSTREAM_ELF_211_SHA256 L"{SHA211}"\n#define SLIPSTREAM_ELF_211_BYTES {len(ELF211)}ull\n'
+        '#define SLIPSTREAM_RPCS3_URL L"https://invalid.example/rpcs3.7z"\n'
+        f'#define SLIPSTREAM_RPCS3_SHA256 L"{rpcs3_sha}"\n#define SLIPSTREAM_RPCS3_BYTES {rpcs3_bytes}ull\n'
+        '#define SLIPSTREAM_SEVENZIP_URL L"https://invalid.example/7zr.exe"\n'
+        f'#define SLIPSTREAM_SEVENZIP_SHA256 L"{"0" * 64}"\n#define SLIPSTREAM_SEVENZIP_BYTES 0ull\n')
 
 
 write_config()
@@ -47,30 +47,30 @@ for key, value in {'PROJECT_VERSION': '0.1.0', 'PROJECT_VERSION_MAJOR': '0',
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include "pt5_restart.h"
+#include "slipstream_restart.h"
 int main(int argc, char** argv) {
     while (argc > 1 && (!strcmp(argv[1], "--allow-any-location") || !strcmp(argv[1], "--headless"))) {
         if (!strcmp(argv[1], "--headless")) { --argc; ++argv; continue; }
-        if (const char* log=getenv("PT5_TEST_ANY_LOCATION_LOG")) std::ofstream(log,std::ios::app)<<argv[2]<<"\n";
+        if (const char* log=getenv("SLIPSTREAM_TEST_ANY_LOCATION_LOG")) std::ofstream(log,std::ios::app)<<argv[2]<<"\n";
         --argc; ++argv;
     }
     if (argc == 3 && !strcmp(argv[1], "--installpkg")) {
-        if (const char* log=getenv("PT5_TEST_INSTALL_LOG")) std::ofstream(log)<<argv[2];
-        if (getenv("PT5_TEST_INSTALL_FAIL")) return 8;
-        if (const char* failure=getenv("PT5_TEST_CHAIN_FAIL"))
+        if (const char* log=getenv("SLIPSTREAM_TEST_INSTALL_LOG")) std::ofstream(log)<<argv[2];
+        if (getenv("SLIPSTREAM_TEST_INSTALL_FAIL")) return 8;
+        if (const char* failure=getenv("SLIPSTREAM_TEST_CHAIN_FAIL"))
             if(std::filesystem::path(argv[2]).filename()==failure) return 8;
-        if (!getenv("PT5_TEST_INSTALL_CANCEL")) {
+        if (!getenv("SLIPSTREAM_TEST_INSTALL_CANCEL")) {
             auto target=std::filesystem::current_path()/"dev_hdd0/game/BCUS98114";
             std::filesystem::create_directories(target.parent_path());
-            auto source=std::filesystem::path(getenv("PT5_TEST_INSTALL_SOURCE"));
-            if(const char* chain=getenv("PT5_TEST_CHAIN_SOURCE")) {
+            auto source=std::filesystem::path(getenv("SLIPSTREAM_TEST_INSTALL_SOURCE"));
+            if(const char* chain=getenv("SLIPSTREAM_TEST_CHAIN_SOURCE")) {
                 auto step=std::filesystem::path(chain)/std::filesystem::path(argv[2]).stem();
                 if(std::filesystem::is_directory(step)) source=step;
-                if(const char* log=getenv("PT5_TEST_CHAIN_LOG")) std::ofstream(log,std::ios::app)<<std::filesystem::path(argv[2]).filename().string()<<"\n";
+                if(const char* log=getenv("SLIPSTREAM_TEST_CHAIN_LOG")) std::ofstream(log,std::ios::app)<<std::filesystem::path(argv[2]).filename().string()<<"\n";
             }
             std::filesystem::copy(source,target,std::filesystem::copy_options::recursive|std::filesystem::copy_options::overwrite_existing);
         }
-        if (const char* failure=getenv("PT5_TEST_HEADLESS_EXIT")) {
+        if (const char* failure=getenv("SLIPSTREAM_TEST_HEADLESS_EXIT")) {
             if (!strcmp(failure,"known")) fputs("fixed_typemap.hpp:220: Emulation object is unavailable (process teardown)",stderr);
             else fputs("unrelated failure",stderr);
             return static_cast<int>(0xc0000409u);
@@ -78,57 +78,57 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc == 3 && !strcmp(argv[1], "--decrypt")) {
-        if (getenv("PT5_TEST_DECRYPT_FAIL")) return 7;
-        if (!getenv("PT5_TEST_DECRYPT_NO_OUTPUT")) {
+        if (getenv("SLIPSTREAM_TEST_DECRYPT_FAIL")) return 7;
+        if (!getenv("SLIPSTREAM_TEST_DECRYPT_NO_OUTPUT")) {
             auto out = std::filesystem::path(argv[2]); out.replace_extension(".elf");
-            std::filesystem::copy_file(getenv("PT5_TEST_DECRYPT_SOURCE"), out);
+            std::filesystem::copy_file(getenv("SLIPSTREAM_TEST_DECRYPT_SOURCE"), out);
         }
         return 0;
     }
-    if (!pt5_restart::managed()) return 2;
+    if (!slipstream_restart::managed()) return 2;
     printf("cwd=%s\nelf=%s\n", std::filesystem::current_path().string().c_str(),argc>1?argv[1]:"");
-    for (const char* key : {"GT5P_GAME_DIR","GT5P_SETTINGS","GT5P_ROOT","PS3_VFS_ROOT","RSX_SHADER_CACHE","GT5P_LAUNCHER_RESTART","GT5P_DISC_CHECK"})
+    for (const char* key : {"GT6_GAME_DIR","GT6_SETTINGS","GT6_ROOT","PS3_VFS_ROOT","RSX_SHADER_CACHE","GT6_LAUNCHER_RESTART","GT6_DISC_CHECK"})
         printf("%s=%s\n",key,getenv(key)?getenv(key):"");
-    if(const char* p=getenv("PT5_TEST_HOLD")) { std::ofstream(p)<<"ready"; Sleep(2000); }
-    if(const char* w=getenv("PT5_TEST_WINDOW")) {   // a visible game window after w ms, kept 1.5 s
+    if(const char* p=getenv("SLIPSTREAM_TEST_HOLD")) { std::ofstream(p)<<"ready"; Sleep(2000); }
+    if(const char* w=getenv("SLIPSTREAM_TEST_WINDOW")) {   // a visible game window after w ms, kept 1.5 s
         Sleep(atoi(w));
         HWND h=CreateWindowExW(0,L"STATIC",L"fixture game",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,200,100,nullptr,nullptr,nullptr,nullptr);
         for(int i=0;i<15;i++){MSG m;while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE))DispatchMessageW(&m);Sleep(100);}
         DestroyWindow(h);
     }
-    if(const char* p=getenv("PT5_TEST_RESTART")) {
-        if(!std::filesystem::exists(p)) {std::ofstream(p)<<"restarted";return pt5_restart::exit_code;}
+    if(const char* p=getenv("SLIPSTREAM_TEST_RESTART")) {
+        if(!std::filesystem::exists(p)) {std::ofstream(p)<<"restarted";return slipstream_restart::exit_code;}
     }
-    if(const char* p=getenv("PT5_TEST_SWITCH")) {
-        std::ofstream(std::string(p)+".runs",std::ios::app)<<getenv("GT5P_GAME_VERSION")<<" "<<getenv("GT5P_ROOT")<<"\n";
-        if(!std::filesystem::exists(p)) {std::ofstream(p)<<"switch";return pt5_restart::version_211;}
+    if(const char* p=getenv("SLIPSTREAM_TEST_SWITCH")) {
+        std::ofstream(std::string(p)+".runs",std::ios::app)<<getenv("GT6_GAME_VERSION")<<" "<<getenv("GT6_ROOT")<<"\n";
+        if(!std::filesystem::exists(p)) {std::ofstream(p)<<"switch";return slipstream_restart::version_211;}
     }
-    if(const char* p=getenv("PT5_TEST_MOD")) {   // the mod environment of each start; asks once for choice PT5_TEST_MOD_PICK
+    if(const char* p=getenv("SLIPSTREAM_TEST_MOD")) {   // the mod environment of each start; asks once for choice SLIPSTREAM_TEST_MOD_PICK
         auto v=[](const char* k){return std::string(getenv(k)?getenv(k):"<unset>");};
-        std::ofstream(std::string(p)+".runs",std::ios::app)<<v("GT5P_MOD_CHOICES")<<"\t"<<v("GT5P_MOD_ACTIVE")<<"\t"<<v("PS3_FS_OVERLAY")<<"\n";
-        if(!std::filesystem::exists(p)&&getenv("PT5_TEST_MOD_PICK")) {std::ofstream(p)<<"pick";return pt5_restart::mod_select|(unsigned long)atoi(getenv("PT5_TEST_MOD_PICK"));}
+        std::ofstream(std::string(p)+".runs",std::ios::app)<<v("GT6_MOD_CHOICES")<<"\t"<<v("GT6_MOD_ACTIVE")<<"\t"<<v("PS3_FS_OVERLAY")<<"\n";
+        if(!std::filesystem::exists(p)&&getenv("SLIPSTREAM_TEST_MOD_PICK")) {std::ofstream(p)<<"pick";return slipstream_restart::mod_select|(unsigned long)atoi(getenv("SLIPSTREAM_TEST_MOD_PICK"));}
     }
-    if(const char* p=getenv("PT5_TEST_COUNT")) {std::ofstream(p,std::ios::app)<<"run\n";}
+    if(const char* p=getenv("SLIPSTREAM_TEST_COUNT")) {std::ofstream(p,std::ios::app)<<"run\n";}
     // Crash-report fixtures: the lines the real game writes, then its exit.
     char profile[512]="", user[128]="";
     GetEnvironmentVariableA("USERPROFILE",profile,sizeof profile); GetEnvironmentVariableA("USERNAME",user,sizeof user);
-    if(getenv("PT5_TEST_CRASH")) {
+    if(getenv("SLIPSTREAM_TEST_CRASH")) {
         fprintf(stderr,"[milestone] RaceStart\nloading %s\\shadercache for %s\n",profile,user);
-        fprintf(stderr,"\n[GT5P] ACCESS VIOLATION: read at host 0x10 (thread 5)\n[GT5P]   fault chain: func_00123456 func_00ABCDEF\n");
+        fprintf(stderr,"\n[GT6] ACCESS VIOLATION: read at host 0x10 (thread 5)\n[GT6]   fault chain: func_00123456 func_00ABCDEF\n");
         fflush(stderr); ExitProcess(0xC0000005);
     }
-    if(getenv("PT5_TEST_FREEZE")) {
+    if(getenv("SLIPSTREAM_TEST_FREEZE")) {
         fprintf(stderr,"[milestone] RaceStart\n[stall] no present for 3001 ms after 900 presents\n[stall] no present for 11007 ms after 900 presents\n[stall] lockline holder tid=0 held 0 ms\n");
         return 0;
     }
-    if(getenv("PT5_TEST_HITCH")) { fprintf(stderr,"[stall] no present for 3001 ms after 900 presents\n"); return 0; }
-    if(const char* c=getenv("PT5_TEST_SCRIPT_ERROR")) { fprintf(stderr,"[script-error] FatalError m_adhoc.cpp:864: nil object cannot be used as Foo.\n[null-read] noise\n"); return atoi(c); }
-    if(const char* c=getenv("PT5_TEST_EXIT")) { fprintf(stderr,"fatal: something went wrong\n"); return atoi(c); }
+    if(getenv("SLIPSTREAM_TEST_HITCH")) { fprintf(stderr,"[stall] no present for 3001 ms after 900 presents\n"); return 0; }
+    if(const char* c=getenv("SLIPSTREAM_TEST_SCRIPT_ERROR")) { fprintf(stderr,"[script-error] FatalError m_adhoc.cpp:864: nil object cannot be used as Foo.\n[null-read] noise\n"); return atoi(c); }
+    if(const char* c=getenv("SLIPSTREAM_TEST_EXIT")) { fprintf(stderr,"fatal: something went wrong\n"); return atoi(c); }
     return 0;
 }
 ''')
 (WORK / 'decryption.cpp').write_text(r'''
-#define wWinMain pt5_launcher_entrypoint
+#define wWinMain slipstream_launcher_entrypoint
 #include "@LAUNCHER@"
 #include <cassert>
 int wmain(int argc, wchar_t** argv) {
@@ -137,16 +137,16 @@ int wmain(int argc, wchar_t** argv) {
     auto source=work/L"RPCS3 folder/dev_hdd0/game/BCUS98114";
     auto before=hash(source/L"USRDIR/EBOOT.BIN");
     auto temp=work/L"temporary copy & spaces"; fs::create_directory(temp);
-    auto elf=decrypt_executable(source,temp,work/L"gt5.exe");
-    assert(hash(elf)==PT5_ELF_SHA256);
+    auto elf=decrypt_executable(source,temp,work/L"gt6.exe");
+    assert(hash(elf)==SLIPSTREAM_ELF_SHA256);
     assert(hash(temp/L"EBOOT.BIN")==before && hash(source/L"USRDIR/EBOOT.BIN")==before);
-    SetEnvironmentVariableW(L"PT5_TEST_DECRYPT_FAIL",L"1");
+    SetEnvironmentVariableW(L"SLIPSTREAM_TEST_DECRYPT_FAIL",L"1");
     temp=work/L"failed decryption";fs::create_directory(temp);bool rejected=false;
-    try {decrypt_executable(source,temp,work/L"gt5.exe");}catch(const Failure&){rejected=true;}
-    assert(rejected);SetEnvironmentVariableW(L"PT5_TEST_DECRYPT_FAIL",nullptr);
-    SetEnvironmentVariableW(L"PT5_TEST_DECRYPT_NO_OUTPUT",L"1");
+    try {decrypt_executable(source,temp,work/L"gt6.exe");}catch(const Failure&){rejected=true;}
+    assert(rejected);SetEnvironmentVariableW(L"SLIPSTREAM_TEST_DECRYPT_FAIL",nullptr);
+    SetEnvironmentVariableW(L"SLIPSTREAM_TEST_DECRYPT_NO_OUTPUT",L"1");
     temp=work/L"missing output";fs::create_directory(temp);rejected=false;
-    try {decrypt_executable(source,temp,work/L"gt5.exe");}catch(const Failure&){rejected=true;}
+    try {decrypt_executable(source,temp,work/L"gt6.exe");}catch(const Failure&){rejected=true;}
     assert(rejected && hash(source/L"USRDIR/EBOOT.BIN")==before);
     CopyState cancelled;
     assert(copy_dialog(nullptr,TDN_BUTTON_CLICKED,IDCANCEL,0,(LONG_PTR)&cancelled)==S_FALSE);
@@ -162,9 +162,9 @@ call "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary
 if errorlevel 1 exit /b 1
 rc /nologo /fo "{WORK}/launcher.res" "{WORK}/launcher.rc"
 if errorlevel 1 exit /b 1
-"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /std:c++20 /EHsc /O2 /MD /utf-8 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0601 /I"{WORK}" /Fo"{WORK}/launcher.obj" /Fe"{WORK}/tourline5.exe" "{ROOT}/launcher/launcher.cpp" /link "{WORK}/launcher.res" /SUBSYSTEM:WINDOWS /MANIFEST:NO shell32.lib ole32.lib oleaut32.lib comctl32.lib bcrypt.lib uuid.lib user32.lib winhttp.lib
+"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /std:c++20 /EHsc /O2 /MD /utf-8 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0601 /I"{WORK}" /Fo"{WORK}/launcher.obj" /Fe"{WORK}/slipstream.exe" "{ROOT}/launcher/launcher.cpp" /link "{WORK}/launcher.res" /SUBSYSTEM:WINDOWS /MANIFEST:NO shell32.lib ole32.lib oleaut32.lib comctl32.lib bcrypt.lib uuid.lib user32.lib winhttp.lib
 if errorlevel 1 exit /b 1
-"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /std:c++20 /EHsc /O2 /MD /D_CRT_SECURE_NO_WARNINGS /I"{ROOT}/src" /Fo"{WORK}/engine.obj" /Fe"{WORK}/gt5.exe" "{WORK}/engine.cpp"
+"C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /std:c++20 /EHsc /O2 /MD /D_CRT_SECURE_NO_WARNINGS /I"{ROOT}/src" /Fo"{WORK}/engine.obj" /Fe"{WORK}/gt6.exe" "{WORK}/engine.cpp"
 if errorlevel 1 exit /b 1
 "C:\\Program Files\\LLVM\\bin\\clang-cl.exe" /nologo /std:c++20 /EHsc /O2 /MD /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0601 /I"{WORK}" /Fo"{WORK}/decryption.obj" /Fe"{WORK}/decryption.exe" "{WORK}/decryption.cpp" /link "{WORK}/launcher.res" /MANIFEST:NO shell32.lib ole32.lib oleaut32.lib comctl32.lib bcrypt.lib uuid.lib user32.lib winhttp.lib
 ''')
@@ -173,13 +173,13 @@ subprocess.run(['cmd', '/c', str(WORK / 'build.cmd')], check=True)
 # Rebuild only the launcher with that archive pinned (the engine's hash must not change).
 rpcs3_archive = WORK / 'pinned rpcs3.zip'
 with tempfile.TemporaryDirectory(dir=WORK) as packing:
-    shutil.copyfile(WORK / 'gt5.exe', Path(packing) / 'rpcs3.exe')
+    shutil.copyfile(WORK / 'gt6.exe', Path(packing) / 'rpcs3.exe')
     shutil.make_archive(str(rpcs3_archive.with_suffix('')), 'zip', root_dir=packing, base_dir='rpcs3.exe')
 write_config(hashlib.sha256(rpcs3_archive.read_bytes()).hexdigest(), rpcs3_archive.stat().st_size)
 build_lines = (WORK / 'build.cmd').read_text().splitlines()
 (WORK / 'build_launcher.cmd').write_text('\n'.join(build_lines[:4] + [l for l in build_lines if 'launcher.cpp' in l]) + '\n')
 subprocess.run(['cmd', '/c', str(WORK / 'build_launcher.cmd')], check=True)
-(WORK / 'pt5-release.ini').write_text('[game]\ntarget=BCUS98114-v104\nengine_sha256=' + hashlib.sha256((WORK / 'gt5.exe').read_bytes()).hexdigest() + '\n')
+(WORK / 'slipstream-release.ini').write_text('[game]\ntarget=BCUS98114-v104\nengine_sha256=' + hashlib.sha256((WORK / 'gt6.exe').read_bytes()).hexdigest() + '\n')
 (WORK / 'assets/glyphs').mkdir(parents=True)
 (WORK / 'assets/glyphs/fixture.txt').write_text('fixture asset')
 
@@ -223,18 +223,18 @@ sfo(installed / 'PARAM.SFO', TITLE_ID='BCUS98114', APP_VER='01.04')
 (installed / 'USRDIR/EBOOT.BIN').write_bytes(b'synthetic signed input')
 executable = WORK / 'my executable.elf'; executable.write_bytes(ELF)
 home = WORK / 'launcher home'; home.mkdir()
-# PT5_RPCS3_DOWNLOAD=0 keeps the explicit-input checks below; the setup-owned route is tested separately.
-base_env = {**os.environ, 'PT5_LAUNCHER_HOME': str(home), 'PT5_SETUP_UI': '0', 'PT5_RPCS3_DOWNLOAD': '0',
-            'PT5_DISC_MANIFEST': str(disc_manifest)}
-for key in ('PT5_USER_DIR', 'PT5_STORAGE_LINK', 'GT5P_ROOT', 'GT5P_GAME_DIR', 'GT5P_SETTINGS', 'RSX_SHADER_CACHE', 'GT5P_NO_SETTINGS',
-            'PT5_DISC_CHECK', 'GT5P_DISC_CHECK', 'GT5P_GAME_VERSION', 'PS3_FS_OVERLAY'):
+# SLIPSTREAM_RPCS3_DOWNLOAD=0 keeps the explicit-input checks below; the setup-owned route is tested separately.
+base_env = {**os.environ, 'SLIPSTREAM_LAUNCHER_HOME': str(home), 'SLIPSTREAM_SETUP_UI': '0', 'SLIPSTREAM_RPCS3_DOWNLOAD': '0',
+            'SLIPSTREAM_DISC_MANIFEST': str(disc_manifest)}
+for key in ('SLIPSTREAM_USER_DIR', 'SLIPSTREAM_STORAGE_LINK', 'GT6_ROOT', 'GT6_GAME_DIR', 'GT6_SETTINGS', 'RSX_SHADER_CACHE', 'GT6_NO_SETTINGS',
+            'SLIPSTREAM_DISC_CHECK', 'GT6_DISC_CHECK', 'GT6_GAME_VERSION', 'PS3_FS_OVERLAY'):
     base_env.pop(key, None)
-count = WORK / 'child-count.txt'; base_env['PT5_TEST_COUNT'] = str(count)
-subprocess.run([str(WORK/'decryption.exe'), str(WORK)], env={**base_env, 'PT5_TEST_DECRYPT_SOURCE':str(executable)}, check=True, timeout=30)
+count = WORK / 'child-count.txt'; base_env['SLIPSTREAM_TEST_COUNT'] = str(count)
+subprocess.run([str(WORK/'decryption.exe'), str(WORK)], env={**base_env, 'SLIPSTREAM_TEST_DECRYPT_SOURCE':str(executable)}, check=True, timeout=30)
 
 
 def run(*args, success=True, extra=None):
-    result = subprocess.run([str(WORK / 'tourline5.exe'), *map(str, args)], env={**base_env, **(extra or {})},
+    result = subprocess.run([str(WORK / 'slipstream.exe'), *map(str, args)], env={**base_env, **(extra or {})},
                             cwd=WORK, capture_output=True, timeout=30)
     assert (result.returncode == 0) == success, (args, result.returncode, result.stderr.decode(errors='replace'))
     return result
@@ -252,9 +252,9 @@ original_disc = snapshot(disc); original_data = snapshot(installed)
 
 # Drive preparation from the shipped manifest, including omitted optional arguments.
 manifest = json.loads((ROOT/'launcher/recomplauncher.json').read_text())
-assert manifest['prepare']['program'] == ['tourline5.exe']
+assert manifest['prepare']['program'] == ['slipstream.exe']
 easy_home = WORK/'Easy Setup profile'
-easy_env = {'PT5_LAUNCHER_HOME': str(easy_home), 'PT5_SETUP_UI': '1'}
+easy_env = {'SLIPSTREAM_LAUNCHER_HOME': str(easy_home), 'SLIPSTREAM_SETUP_UI': '1'}
 
 
 def prepare(update=installed.parents[2], optional=None, success=True, extra=None, source=disc.parent):
@@ -283,7 +283,7 @@ def prepare(update=installed.parents[2], optional=None, success=True, extra=None
 
 prepare(optional=executable)
 assert (easy_home/'input/EMAIN.ELF').read_bytes() == ELF
-easy_settings = easy_home/'gt5p_settings.toml'
+easy_settings = easy_home/'gt6_settings.toml'
 easy_settings.write_text('[video]\nmsaa=4\nshader_warmup=false\n')
 before_setup = (easy_home/'setup.ini').read_bytes()
 prepare(success=False)  # no inferred ELF or RPCS3: fail with an actionable error, never a dialog
@@ -293,25 +293,25 @@ assert b'optional Executable / RPCS3 input' in prepare(success=False).stderr
 prepare()
 (installed/'USRDIR/EBOOT.elf').unlink()
 fake_rpcs3 = installed.parents[2]/'rpcs3.exe'
-shutil.copyfile(WORK/'gt5.exe', fake_rpcs3)
-prepare(extra={'PT5_TEST_DECRYPT_SOURCE': str(executable)})
-prepare(update=installed, optional=fake_rpcs3, extra={'PT5_TEST_DECRYPT_SOURCE': str(executable)})
+shutil.copyfile(WORK/'gt6.exe', fake_rpcs3)
+prepare(extra={'SLIPSTREAM_TEST_DECRYPT_SOURCE': str(executable)})
+prepare(update=installed, optional=fake_rpcs3, extra={'SLIPSTREAM_TEST_DECRYPT_SOURCE': str(executable)})
 prepare(optional=fake_rpcs3, success=False,
-        extra={'PT5_TEST_DECRYPT_SOURCE': str(executable), 'PT5_TEST_DECRYPT_FAIL': '1'})
+        extra={'SLIPSTREAM_TEST_DECRYPT_SOURCE': str(executable), 'SLIPSTREAM_TEST_DECRYPT_FAIL': '1'})
 prepare(optional=fake_rpcs3, success=False,
-        extra={'PT5_TEST_DECRYPT_SOURCE': str(executable), 'PT5_TEST_DECRYPT_NO_OUTPUT': '1'})
+        extra={'SLIPSTREAM_TEST_DECRYPT_SOURCE': str(executable), 'SLIPSTREAM_TEST_DECRYPT_NO_OUTPUT': '1'})
 wrong_easy = WORK/'wrong easy executable.elf'; wrong_easy.write_bytes(b'wrong build')
 prepare(optional=wrong_easy, success=False)
 
 # Disc + RPCS3: no installed-data picker, update download or game boot.
 disc_rpc = WORK/'fresh RPCS3 & spaces'; disc_rpc.mkdir()
-disc_rpc_exe = disc_rpc/'rpcs3.exe'; shutil.copyfile(WORK/'gt5.exe', disc_rpc_exe)
+disc_rpc_exe = disc_rpc/'rpcs3.exe'; shutil.copyfile(WORK/'gt6.exe', disc_rpc_exe)
 package = disc/'INSDIR/DATA000.PKG'; package.parent.mkdir(); package.write_bytes(PKG)
 install_log = WORK/'package-argument.txt'
-disc_env = {'PT5_TEST_INSTALL_SOURCE':str(installed), 'PT5_TEST_DECRYPT_SOURCE':str(executable),
-            'PT5_TEST_INSTALL_LOG':str(install_log)}
-prepare(update=None, optional=disc_rpc_exe, success=False, extra={**disc_env, 'PT5_TEST_INSTALL_FAIL':'1'})
-prepare(update=None, optional=disc_rpc_exe, success=False, extra={**disc_env, 'PT5_TEST_INSTALL_CANCEL':'1'})
+disc_env = {'SLIPSTREAM_TEST_INSTALL_SOURCE':str(installed), 'SLIPSTREAM_TEST_DECRYPT_SOURCE':str(executable),
+            'SLIPSTREAM_TEST_INSTALL_LOG':str(install_log)}
+prepare(update=None, optional=disc_rpc_exe, success=False, extra={**disc_env, 'SLIPSTREAM_TEST_INSTALL_FAIL':'1'})
+prepare(update=None, optional=disc_rpc_exe, success=False, extra={**disc_env, 'SLIPSTREAM_TEST_INSTALL_CANCEL':'1'})
 assert (easy_home/'setup.ini').read_bytes() == before_setup
 prepare(update=None, optional=disc_rpc_exe, extra=disc_env)
 assert os.path.samefile(install_log.read_text(), package)
@@ -343,8 +343,8 @@ install_log.unlink()
 shutil.rmtree(disc_rpc_game)
 # Disc only: setup unpacks its own pinned RPCS3, installs, decrypts, imports, then removes it.
 any_location = WORK/'any-location.txt'
-managed_env = {**disc_env, 'PT5_RPCS3_DOWNLOAD': '1', 'PT5_RPCS3_ARCHIVE': str(rpcs3_archive),
-               'PT5_TEST_ANY_LOCATION_LOG': str(any_location)}
+managed_env = {**disc_env, 'SLIPSTREAM_RPCS3_DOWNLOAD': '1', 'SLIPSTREAM_RPCS3_ARCHIVE': str(rpcs3_archive),
+               'SLIPSTREAM_TEST_ANY_LOCATION_LOG': str(any_location)}
 kept_settings = easy_settings.read_text(); easy_settings.write_text('[video]\nmsaa=8\n')
 prepare(update=None, extra=managed_env)
 assert os.path.samefile(install_log.read_text(), package)
@@ -353,16 +353,16 @@ assert (easy_home/'input/EMAIN.ELF').read_bytes() == ELF and not (easy_home/'too
 assert easy_settings.read_text() == '[video]\nmsaa=8\n'
 install_log.unlink(); any_location.unlink()
 # A kept tool is reused without unpacking again; a changed archive is refused before RPCS3 starts.
-prepare(update=None, extra={**managed_env, 'PT5_KEEP_RPCS3': '1'})
+prepare(update=None, extra={**managed_env, 'SLIPSTREAM_KEEP_RPCS3': '1'})
 assert (easy_home/'tools/rpcs3/rpcs3.exe').exists()
 (easy_home/'logs/unpack-rpcs3.out').unlink()
 shutil.rmtree(easy_home/'tools/rpcs3/dev_hdd0')
-prepare(update=None, extra={**managed_env, 'PT5_KEEP_RPCS3': '1'})
+prepare(update=None, extra={**managed_env, 'SLIPSTREAM_KEEP_RPCS3': '1'})
 assert not (easy_home/'logs/unpack-rpcs3.out').exists()
 shutil.rmtree(easy_home/'tools'); install_log.unlink()
 wrong_archive = WORK/'wrong rpcs3.zip'; wrong_archive.write_bytes(b'not the pinned build')
 assert b'not the pinned RPCS3' in prepare(update=None, success=False,
-    extra={**managed_env, 'PT5_RPCS3_ARCHIVE': str(wrong_archive)}).stderr
+    extra={**managed_env, 'SLIPSTREAM_RPCS3_ARCHIVE': str(wrong_archive)}).stderr
 assert not install_log.exists()
 # The command-line route takes the disc alone too.
 run('--configure', '--game', disc.parent, extra={**easy_env, **managed_env})
@@ -377,9 +377,9 @@ prepare(update=None, success=False)
 prepare(update=None, optional=executable, success=False)
 print('PASS: disc package handoff, automatic decrypt/import, reuse, cancel/failure, missing package and newer-version protection')
 assert b'does not match GT5' in prepare(optional=fake_rpcs3, success=False,
-        extra={'PT5_TEST_DECRYPT_SOURCE': str(wrong_easy)}).stderr
+        extra={'SLIPSTREAM_TEST_DECRYPT_SOURCE': str(wrong_easy)}).stderr
 fake_rpcs3.unlink()
-prepare(optional=WORK/'gt5.exe', success=False)
+prepare(optional=WORK/'gt6.exe', success=False)
 prepare(optional=executable, source=WORK/'missing disc', success=False)
 prepare(update=WORK/'missing update', optional=executable, success=False)
 assert (easy_home/'setup.ini').read_bytes() == before_setup
@@ -387,13 +387,13 @@ assert (easy_home/'input/EMAIN.ELF').read_bytes() == ELF
 assert easy_settings.read_text() == '[video]\nmsaa=4\nshader_warmup=false\n'
 assert snapshot(disc) == original_disc and snapshot(installed) == original_data
 run(extra=easy_env)  # ordinary Play after preparation still uses the native launch/restart owner
-assert 'GT5P_ROOT='+str(easy_home) in (easy_home/'logs/play.out').read_text()
+assert 'GT6_ROOT='+str(easy_home) in (easy_home/'logs/play.out').read_text()
 easy_storage = WORK/'Easy Setup external storage'
 run('--set-storage', easy_storage, extra=easy_env)
 prepare(optional=executable)
 assert (easy_storage/'input/EMAIN.ELF').read_bytes() == ELF
 assert os.path.samefile(easy_home/'selected-storage', easy_storage)
-assert easy_settings.read_bytes() == (easy_storage/'gt5p_settings.toml').read_bytes()
+assert easy_settings.read_bytes() == (easy_storage/'gt6_settings.toml').read_bytes()
 count.unlink()
 print('PASS: manifest Easy Setup, optional/automatic ELF/RPCS3, progress, no game launch/dialogs, failure retention and native Play')
 
@@ -407,21 +407,21 @@ print('PASS: new setup, folder normalization, exact executable, source preservat
 
 run()
 log = (home / 'logs/play.out').read_text()
-assert 'GT5P_ROOT=' + str(home) in log and 'GT5P_GAME_DIR=' + str(disc) + '/' in log
+assert 'GT6_ROOT=' + str(home) in log and 'GT6_GAME_DIR=' + str(disc) + '/' in log
 assert 'cwd=' + str(home) in log
 assert 'RSX_SHADER_CACHE=' + str(home / 'shadercache') in log
-assert 'GT5P_LAUNCHER_RESTART=1' in log
+assert 'GT6_LAUNCHER_RESTART=1' in log
 assert count.read_text() == 'run\n'
-settings = home / 'gt5p_settings.toml'; settings.write_text('[video]\nmsaa=4\nshader_warmup=false\n')
+settings = home / 'gt6_settings.toml'; settings.write_text('[video]\nmsaa=4\nshader_warmup=false\n')
 restart = WORK / 'restart.marker'
-run(extra={'PT5_TEST_RESTART': str(restart)})
+run(extra={'SLIPSTREAM_TEST_RESTART': str(restart)})
 assert restart.exists() and count.read_text() == 'run\nrun\n'
 assert settings.read_text() == '[video]\nmsaa=4\nshader_warmup=false\n'
 print('PASS: inherited paths, settings preservation, managed restart and child ownership')
 
 second_disc = WORK/'another valid disc'; shutil.copytree(disc, second_disc)
 configure(source=second_disc); run('--check'); run()
-assert 'GT5P_GAME_DIR=' + str(second_disc) + '/' in (home/'logs/play.out').read_text()
+assert 'GT6_GAME_DIR=' + str(second_disc) + '/' in (home/'logs/play.out').read_text()
 assert settings.read_text() == '[video]\nmsaa=4\nshader_warmup=false\n'
 print('PASS: changing selected game files is remembered without replacing settings')
 
@@ -450,10 +450,10 @@ link = home/'selected-storage'
 assert link.is_junction() and os.path.samefile(link, new_storage)
 assert (new_storage / save.relative_to(home)).read_bytes() == b'preserve my save'
 assert (new_storage / 'shadercache/fixture-cache').read_bytes() == b'cache'
-assert settings.read_bytes() == (new_storage / 'gt5p_settings.toml').read_bytes()
+assert settings.read_bytes() == (new_storage / 'gt6_settings.toml').read_bytes()
 assert save.exists(), 'Original storage must remain as a backup'
 run()
-assert 'GT5P_ROOT=' + str(new_storage) in (new_storage / 'logs/play.out').read_text()
+assert 'GT6_ROOT=' + str(new_storage) in (new_storage / 'logs/play.out').read_text()
 locator = (home / 'storage.ini').read_bytes()
 run('--set-storage', str(new_storage).upper())
 assert (home / 'storage.ini').read_bytes() == locator
@@ -475,15 +475,15 @@ run('--check')
 assert not link.exists(), '--check must remain read-only'
 run()
 assert link.is_junction() and os.path.samefile(link, new_storage)
-assert (link/'gt5p_settings.toml').read_bytes() == settings.read_bytes()
+assert (link/'gt6_settings.toml').read_bytes() == settings.read_bytes()
 link.rmdir()
-run(extra={'PT5_STORAGE_LINK': '0'})
+run(extra={'SLIPSTREAM_STORAGE_LINK': '0'})
 assert not link.exists(), 'Rollback still created a link'
 private_profile = WORK/'isolated profile'
 private_profile.mkdir()
 run('--configure', '--game', disc, '--game-data', installed, '--elf', executable,
-    extra={'PT5_USER_DIR': str(private_profile)})
-assert not link.exists(), 'PT5_USER_DIR must not redirect remembered storage'
+    extra={'SLIPSTREAM_USER_DIR': str(private_profile)})
+assert not link.exists(), 'SLIPSTREAM_USER_DIR must not redirect remembered storage'
 link.mkdir()
 (link/'keep.txt').write_text('real folder')
 run()
@@ -495,7 +495,7 @@ assert link.is_junction() and os.path.samefile(link, new_storage)
 locator_bytes = (home/'storage.ini').read_bytes()
 (home/'storage.ini').unlink()
 run()
-assert not link.exists() and (new_storage/'gt5p_settings.toml').exists()
+assert not link.exists() and (new_storage/'gt6_settings.toml').exists()
 (home/'storage.ini').write_bytes(locator_bytes)
 run()
 assert link.is_junction() and os.path.samefile(link, new_storage)
@@ -538,7 +538,7 @@ assert (new_storage/'setup.ini').read_bytes() == setup_before
 print('PASS: directory junctions are refused without traversing or altering their targets')
 
 hold = WORK / 'hold.marker'
-child = subprocess.Popen([str(WORK/'tourline5.exe')], env={**base_env, 'PT5_TEST_HOLD': str(hold)})
+child = subprocess.Popen([str(WORK/'slipstream.exe')], env={**base_env, 'SLIPSTREAM_TEST_HOLD': str(hold)})
 try:
     for _ in range(100):
         if hold.exists(): break
@@ -550,7 +550,7 @@ finally:
     child.wait(timeout=10)
 print('PASS: active launcher owns storage; no second launch or migration while playing')
 
-engine = WORK / 'gt5.exe'; raw = engine.read_bytes(); engine.write_bytes(raw + b'changed')
+engine = WORK / 'gt6.exe'; raw = engine.read_bytes(); engine.write_bytes(raw + b'changed')
 setup_before = (new_storage/'setup.ini').read_bytes()
 run('--check', success=False); configure(success=False)
 assert (new_storage/'setup.ini').read_bytes() == setup_before
@@ -560,7 +560,7 @@ run('--check')
 assert snapshot(disc) == original_disc and snapshot(installed) == original_data
 print('PASS: engine/executable tampering rejected; sources remain unchanged')
 
-# Crash reports (launcher/crash_report.h). PT5_SETUP_UI=0 saves without a dialog.
+# Crash reports (launcher/crash_report.h). SLIPSTREAM_SETUP_UI=0 saves without a dialog.
 import urllib.parse
 import zipfile
 reports = new_storage / 'logs/reports'
@@ -570,7 +570,7 @@ url_file = WORK / 'issue-url.txt'
 def report_run(extra, success, kind):
     before = set(reports.glob('*.zip')) if reports.exists() else set()
     url_file.unlink(missing_ok=True)
-    run(success=success, extra={'PT5_CRASH_REPORT_URL_FILE': str(url_file), **extra})
+    run(success=success, extra={'SLIPSTREAM_CRASH_REPORT_URL_FILE': str(url_file), **extra})
     made = sorted(set(reports.glob('*.zip')) - before) if reports.exists() else []
     if kind is None:
         assert not made and not url_file.exists(), made
@@ -583,11 +583,11 @@ def secrets():
     return [s for s in (os.environ.get('USERPROFILE'), os.environ.get('USERNAME'), os.environ.get('COMPUTERNAME')) if s]
 
 
-crash = report_run({'PT5_TEST_CRASH': '1'}, False, 'crash')
+crash = report_run({'SLIPSTREAM_TEST_CRASH': '1'}, False, 'crash')
 with zipfile.ZipFile(crash) as z:
     assert z.testzip() is None
     names = set(z.namelist())
-    assert {'README.txt', 'summary.md', 'system.txt', 'play.err', 'play.out', 'gt5p_settings.toml', 'setup.ini'} <= names, names
+    assert {'README.txt', 'summary.md', 'system.txt', 'play.err', 'play.out', 'gt6_settings.toml', 'setup.ini'} <= names, names
     raw = b''.join(z.read(n) for n in names)
     err = z.read('play.err').decode()
     assert '%USERPROFILE%' in z.read('setup.ini').decode('utf-8'), 'setup.ini must be UTF-8 and scrubbed'
@@ -599,7 +599,7 @@ for s in secrets():
         assert s.lower().encode(enc) not in raw.lower(), f'personal name left in report ({enc}): ' + s
 assert '%USERPROFILE%\\shadercache for <user>' in err, err
 url = url_file.read_text()
-assert url.startswith('https://github.com/mathewdouglas/Project-Tourline-5/issues/new?title=') and len(url) <= 7000
+assert url.startswith('https://github.com/404beast/Project-Slipstream/issues/new?title=') and len(url) <= 7000
 query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
 assert query['title'] == ['Crash: crashed (access violation, 0xC0000005)'], query['title']
 body = query['body'][0]
@@ -608,36 +608,36 @@ for s in secrets():
     assert s.lower() not in url.lower()
 print('PASS: crash: report saved, names scrubbed, issue link carries the fault chain')
 
-freeze = report_run({'PT5_TEST_FREEZE': '1'}, True, 'freeze')
+freeze = report_run({'SLIPSTREAM_TEST_FREEZE': '1'}, True, 'freeze')
 query = urllib.parse.parse_qs(urllib.parse.urlsplit(url_file.read_text()).query)
 assert query['title'] == ['Freeze: froze (no new picture for 11 s)'], query['title']
-report_run({'PT5_TEST_HITCH': '1'}, True, None)
-report_run({'PT5_TEST_FREEZE': '1', 'PT5_CRASH_FREEZE_MS': '20000'}, True, None)
+report_run({'SLIPSTREAM_TEST_HITCH': '1'}, True, None)
+report_run({'SLIPSTREAM_TEST_FREEZE': '1', 'SLIPSTREAM_CRASH_FREEZE_MS': '20000'}, True, None)
 print('PASS: freeze of 11 s reported; a 3 s hitch and a raised threshold are not')
 
-report_run({'PT5_TEST_EXIT': '3'}, False, 'error')
+report_run({'SLIPSTREAM_TEST_EXIT': '3'}, False, 'error')
 query = urllib.parse.parse_qs(urllib.parse.urlsplit(url_file.read_text()).query)
 assert query['title'] == ['Error exit: exited with code 3 (abort) (0x00000003)'], query['title']
 assert 'fatal: something went wrong' in query['body'][0]
-report_run({'PT5_TEST_SCRIPT_ERROR': '1'}, False, 'error')
+report_run({'SLIPSTREAM_TEST_SCRIPT_ERROR': '1'}, False, 'error')
 query = urllib.parse.parse_qs(urllib.parse.urlsplit(url_file.read_text()).query)
 assert query['title'] == ['Error exit: stopped on a game script error (nil object cannot be used as Foo.), exit code 1'], query['title']
 assert query['body'][0].index('[script-error] FatalError') < query['body'][0].index('[null-read] noise')
-report_run({'PT5_TEST_CRASH': '1', 'PT5_CRASH_REPORT': '0'}, False, None)
+report_run({'SLIPSTREAM_TEST_CRASH': '1', 'SLIPSTREAM_CRASH_REPORT': '0'}, False, None)
 report_run({}, True, None)
-print('PASS: error exit reported; PT5_CRASH_REPORT=0 and a clean exit make no report')
+print('PASS: error exit reported; SLIPSTREAM_CRASH_REPORT=0 and a clean exit make no report')
 print('Evidence:', WORK)
 
 # Both versions coexist, and a managed F1-style request crosses engine/root.
-shutil.copyfile(WORK/'gt5.exe', WORK/'gt5_211.exe')
-with (WORK/'pt5-release.ini').open('a') as f:
-    f.write('\n[BCUS98114-v211]\nengine_sha256='+hashlib.sha256((WORK/'gt5_211.exe').read_bytes()).hexdigest()+'\nvolmap=1\n')
+shutil.copyfile(WORK/'gt6.exe', WORK/'gt6_211.exe')
+with (WORK/'slipstream-release.ini').open('a') as f:
+    f.write('\n[BCUS98114-v211]\nengine_sha256='+hashlib.sha256((WORK/'gt6_211.exe').read_bytes()).hexdigest()+'\nvolmap=1\n')
 installed211=WORK/'installed 2.11'
 shutil.copytree(installed,installed211)
 sfo(installed211/'PARAM.SFO',TITLE_ID='BCUS98114',APP_VER='02.11')
 elf211=WORK/'update211.elf';elf211.write_bytes(ELF211)
 both_home=WORK/'both versions'
-env_both={'PT5_LAUNCHER_HOME':str(both_home)}
+env_both={'SLIPSTREAM_LAUNCHER_HOME':str(both_home)}
 run('--configure','--game',disc,'--game-data',installed,'--elf',executable,extra=env_both)
 run('--configure','--game',disc,'--game-data',installed211,'--elf',elf211,extra=env_both)
 run('--check','--target=01.04',extra=env_both)
@@ -645,7 +645,7 @@ run('--check','--target=02.11',extra=env_both)
 assert (both_home/'input/EMAIN.ELF').read_bytes()==ELF
 assert (both_home/'targets/BCUS98114-v211/input/EMAIN.ELF').read_bytes()==ELF211
 request=WORK/'version-switch'
-run('--target=01.04',extra={**env_both,'PT5_TEST_SWITCH':str(request)})
+run('--target=01.04',extra={**env_both,'SLIPSTREAM_TEST_SWITCH':str(request)})
 launches=Path(str(request)+'.runs').read_text().splitlines()
 assert len(launches)==2 and launches[0].startswith('01.04 ') and launches[1].startswith('02.11 '),launches
 assert 'targets' in launches[1] and 'targets' not in launches[0]
@@ -668,11 +668,11 @@ for d,payload in (('BCUS98114-GAME',b'01.04 progress'),('BCUS98114-BKUP',b'01.04
 original104=snapshot(save104)
 run('--target=02.11',extra=env_both)                       # silent run: never asks, records nothing
 assert not save211.exists() and not answer.exists()
-run('--target=02.11',extra={**env_both,'PT5_SAVE_COPY':'0'})
+run('--target=02.11',extra={**env_both,'SLIPSTREAM_SAVE_COPY':'0'})
 assert not save211.exists() and not answer.exists()
-run('--target=01.04',extra={**env_both,'PT5_SAVE_COPY':'1'})  # only before 2.11
+run('--target=01.04',extra={**env_both,'SLIPSTREAM_SAVE_COPY':'1'})  # only before 2.11
 assert not save211.exists() and not answer.exists()
-run('--target=02.11',extra={**env_both,'PT5_SAVE_COPY':'1'})
+run('--target=02.11',extra={**env_both,'SLIPSTREAM_SAVE_COPY':'1'})
 assert (save211/'BCUS98114-GAME/GT5.0').read_bytes()==b'01.04 progress'
 assert (save211/'BCUS98114-BKUP/GT5.0').read_bytes()==b'01.04 backup'
 assert 'copied' in answer.read_text(encoding='utf-16')
@@ -681,7 +681,7 @@ assert not [p for p in save211.iterdir() if '.copy-' in p.name], 'no staging lef
 # Answered once: a later launch does not copy again.
 (save104/'BCUS98114-GAME/GT5.0').write_bytes(b'01.04 later')
 (save211/'BCUS98114-GAME/GT5.0').write_bytes(b'2.11 progress')
-run('--target=02.11',extra={**env_both,'PT5_SAVE_COPY':'1'})
+run('--target=02.11',extra={**env_both,'SLIPSTREAM_SAVE_COPY':'1'})
 assert (save211/'BCUS98114-GAME/GT5.0').read_bytes()==b'2.11 progress'
 # --copy-104-save replaces 2.11's save and keeps it under backups/.
 run('--copy-104-save','--target=02.11',success=False,extra=env_both)
@@ -690,8 +690,8 @@ assert (save211/'BCUS98114-GAME/GT5.0').read_bytes()==b'01.04 later'
 kept=list((both_home/'backups').glob('save-211-*/00000001/BCUS98114-GAME/GT5.0'))
 assert len(kept)==1 and kept[0].read_bytes()==b'2.11 progress', kept
 nosave_home=WORK/'no 01.04 save'
-run('--copy-104-save',success=False,extra={'PT5_LAUNCHER_HOME':str(nosave_home)})
-print('PASS: 01.04 save copied to 2.11 once (PT5_SAVE_COPY=1), never when silent or =0, --copy-104-save keeps a backup')
+run('--copy-104-save',success=False,extra={'SLIPSTREAM_LAUNCHER_HOME':str(nosave_home)})
+print('PASS: 01.04 save copied to 2.11 once (SLIPSTREAM_SAVE_COPY=1), never when silent or =0, --copy-104-save keeps a backup')
 
 # Data mods (launcher/mods.h): install from a ZIP, refuse other bases, select, overlay, remove.
 import zipfile
@@ -704,7 +704,7 @@ def mod_zip(name,entries):
     with zipfile.ZipFile(z,'w',zipfile.ZIP_DEFLATED) as f:
         for n,d in entries.items(): f.writestr(n,d)
     return z
-good=mod_zip('GT5_2.11_Synthetic_Mod_1.0_(US-BCUS98114).zip',{
+good=mod_zip('GT6_2.11_Synthetic_Mod_1.0_(US-BCUS98114).zip',{
     'PDIPFS/K/4D':b'modded header','PDIPFS/9/AA/BB':b'mod file',
     'Debug_Cam_Addon/PDIPFS/K/4D':b'addon header',
     'PDIPFS_ORIGINAL/K/4D':b'original volume header','readme.txt':b'not kept'})
@@ -730,35 +730,35 @@ assert len(backups)==1, backups   # turned on from Off: the save was copied firs
 run('--install-mod',good,'--target=02.11',success=False,extra=env_both)   # already installed
 # Each start gets the choices and overlay; F1's choice (exit code) is kept for the next start.
 pick=WORK/'mod-pick'
-run('--target=02.11',extra={**env_both,'PT5_TEST_MOD':str(pick),'PT5_TEST_MOD_PICK':'2'})
+run('--target=02.11',extra={**env_both,'SLIPSTREAM_TEST_MOD':str(pick),'SLIPSTREAM_TEST_MOD_PICK':'2'})
 starts=[l.split('\t') for l in Path(str(pick)+'.runs').read_text().splitlines()]
 assert starts[0]==['Off|Synthetic Mod 1.0|Synthetic Mod + Debug Cam','1',str(mod)], starts
 assert starts[1]==['Off|Synthetic Mod 1.0|Synthetic Mod + Debug Cam','2',str(mod/'addons/Debug_Cam_Addon')+';'+str(mod)], starts
 assert len(starts)==2
 assert len(list((both_home/'backups').glob('save-before-mod-*')))==1, 'switching between mods copies no save'
-# PT5_MODS=0 loads nothing and offers nothing; a developer's own overlay wins.
-for extra,want in (({'PT5_MODS':'0'},['<unset>','0','<unset>']),({'PS3_FS_OVERLAY':'C:\\dev overlay'},None)):
+# SLIPSTREAM_MODS=0 loads nothing and offers nothing; a developer's own overlay wins.
+for extra,want in (({'SLIPSTREAM_MODS':'0'},['<unset>','0','<unset>']),({'PS3_FS_OVERLAY':'C:\\dev overlay'},None)):
     log=WORK/('mod-env-'+'-'.join(extra));Path(str(log)+'.runs').unlink(missing_ok=True)
-    run('--target=02.11',extra={**env_both,**extra,'PT5_TEST_MOD':str(log)})
+    run('--target=02.11',extra={**env_both,**extra,'SLIPSTREAM_TEST_MOD':str(log)})
     got=Path(str(log)+'.runs').read_text().splitlines()[0].split('\t')
     assert (got==want) if want else got[2]=='C:\\dev overlay', got
-run('--target=01.04',extra={**env_both,'PT5_TEST_MOD':str(WORK/'mod-104')})
+run('--target=01.04',extra={**env_both,'SLIPSTREAM_TEST_MOD':str(WORK/'mod-104')})
 got=Path(str(WORK/'mod-104')+'.runs').read_text().splitlines()[0].split('\t')
 assert got==['Off','0','<unset>'], got   # mods belong to a version
 run('--remove-mod','no-such-mod','--target=02.11',success=False,extra=env_both)
 run('--remove-mod','synthetic-mod-1.0','--target=02.11',extra=env_both)
 assert not mod.exists() and snapshot(pdipfs211)==installed_before
 log=WORK/'mod-after-remove'
-run('--target=02.11',extra={**env_both,'PT5_TEST_MOD':str(log)})
+run('--target=02.11',extra={**env_both,'SLIPSTREAM_TEST_MOD':str(log)})
 assert Path(str(log)+'.runs').read_text().splitlines()[0].split('\t')==['Off','0','<unset>']
-print('PASS: mods: ZIP install (PDIPFS only, add-on), other base/no data/path escape refused, save copied when turned on, F1 choice kept, PT5_MODS=0, overlay override, per version, remove')
+print('PASS: mods: ZIP install (PDIPFS only, add-on), other base/no data/path escape refused, save copied when turned on, F1 choice kept, SLIPSTREAM_MODS=0, overlay override, per version, remove')
 
 # Before each start the launcher checks whether the installed data changed
 # (virtual install, launcher/volmap.h). It reads the directory listing only:
 # opening every file took 67 s on a cold cache. An older launcher's signature
 # is compared the old way once, then replaced.
-release_ini=(WORK/'pt5-release.ini').read_text()
-(WORK/'pt5-release.ini').write_text(release_ini.replace('[game]\n','[game]\nvolmap=1\n',1))
+release_ini=(WORK/'slipstream-release.ini').read_text()
+(WORK/'slipstream-release.ini').write_text(release_ini.replace('[game]\n','[game]\nvolmap=1\n',1))
 sig_ini=both_home/'volmap.ini'
 pdipfs104=both_home/'gamedata/dev_hdd0/game/BCUS98114/USRDIR/PDIPFS'
 def stored_sig():
@@ -787,10 +787,10 @@ assert candidates(run('--target=01.04',extra=env_both))==1   # only the new file
 assert stored_sig()!=first and stored_sig().startswith('v2:')   # new data is noticed
 (pdipfs104/'00/NEW2').write_bytes(b'written later')
 everything=len([q for q in pdipfs104.rglob('*') if q.is_file()])
-assert candidates(run('--target=01.04',extra={**env_both,'PT5_VOLMAP_ALL':'1'}))==everything>1   # old behaviour
+assert candidates(run('--target=01.04',extra={**env_both,'SLIPSTREAM_VOLMAP_ALL':'1'}))==everything>1   # old behaviour
 (pdipfs104/'00/NEW').unlink(); (pdipfs104/'00/NEW2').unlink()
-(WORK/'pt5-release.ini').write_text(release_ini)
-print('PASS: installed-data check reads the listing only, replaces an old signature once, notices new data, considers only files written since the last pass (PT5_VOLMAP_ALL=1: all)')
+(WORK/'slipstream-release.ini').write_text(release_ini)
+print('PASS: installed-data check reads the listing only, replaces an old signature once, notices new data, considers only files written since the last pass (SLIPSTREAM_VOLMAP_ALL=1: all)')
 
 # Run the production package-chain installer with tiny synthetic package pins.
 # Every stage is handled by the fixture RPCS3, never by a real emulator.
@@ -812,24 +812,24 @@ for n in range(21):
     inventory=[p for p in stage.rglob('*') if p.is_file()]
     rows.append('{L"'+version+'",L"'+name+'",L"'+hashlib.sha1(payload).hexdigest()+'",'+str(len(payload)+32)+'ull,'+str(len(inventory))+'ull,'+str(sum(p.stat().st_size for p in inventory))+'ull}')
 (WORK/'fixture-updates.h').write_text('struct UpdatePackage { const wchar_t *version,*file,*sha1; unsigned long long bytes,files,installed_bytes; };\nstatic const UpdatePackage update_packages[]={'+','.join(rows)+'};\n')
-with (WORK/'pt5_launcher_config.h').open('a') as f:
-    f.write('#define PT5_UPDATE_PACKAGES_HEADER "fixture-updates.h"\n')
+with (WORK/'slipstream_launcher_config.h').open('a') as f:
+    f.write('#define SLIPSTREAM_UPDATE_PACKAGES_HEADER "fixture-updates.h"\n')
     base_files=[p for p in base_source.rglob('*') if p.is_file()]
-    f.write('#undef PT5_DISC_PKG_INSTALLED_FILES\n#undef PT5_DISC_PKG_INSTALLED_BYTES\n'
-            f'#define PT5_DISC_PKG_INSTALLED_FILES {len(base_files)}ull\n'
-            f'#define PT5_DISC_PKG_INSTALLED_BYTES {sum(p.stat().st_size for p in base_files)}ull\n')
+    f.write('#undef SLIPSTREAM_DISC_PKG_INSTALLED_FILES\n#undef SLIPSTREAM_DISC_PKG_INSTALLED_BYTES\n'
+            f'#define SLIPSTREAM_DISC_PKG_INSTALLED_FILES {len(base_files)}ull\n'
+            f'#define SLIPSTREAM_DISC_PKG_INSTALLED_BYTES {sum(p.stat().st_size for p in base_files)}ull\n')
 subprocess.run(['cmd','/c',str(WORK/'build_launcher.cmd')],check=True)
 chain_home=WORK/'chain profile'
 chain_log=WORK/'chain log'
-chain_env={**env_both,'PT5_LAUNCHER_HOME':str(chain_home),'PT5_RPCS3_DOWNLOAD':'1',
-           'PT5_RPCS3_ARCHIVE':str(rpcs3_archive),'PT5_KEEP_RPCS3':'1',
-           'PT5_TEST_INSTALL_SOURCE':str(base_source),'PT5_TEST_CHAIN_SOURCE':str(chain_source),
-           'PT5_TEST_CHAIN_LOG':str(chain_log),'PT5_TEST_DECRYPT_SOURCE':str(elf211)}
+chain_env={**env_both,'SLIPSTREAM_LAUNCHER_HOME':str(chain_home),'SLIPSTREAM_RPCS3_DOWNLOAD':'1',
+           'SLIPSTREAM_RPCS3_ARCHIVE':str(rpcs3_archive),'SLIPSTREAM_KEEP_RPCS3':'1',
+           'SLIPSTREAM_TEST_INSTALL_SOURCE':str(base_source),'SLIPSTREAM_TEST_CHAIN_SOURCE':str(chain_source),
+           'SLIPSTREAM_TEST_CHAIN_LOG':str(chain_log),'SLIPSTREAM_TEST_DECRYPT_SOURCE':str(elf211)}
 # Preserve an existing 01.04 profile across update failure and retry.
 run('--configure','--game',disc,'--game-data',installed,'--elf',executable,extra=chain_env)
 original=snapshot(chain_home/'gamedata')
 chain_args=('--recomplauncher-prepare','--game',disc,'--updates='+str(chain_folder))
-run(*chain_args,success=False,extra={**chain_env,'PT5_TEST_CHAIN_FAIL':'fixture-02.03.pkg'})
+run(*chain_args,success=False,extra={**chain_env,'SLIPSTREAM_TEST_CHAIN_FAIL':'fixture-02.03.pkg'})
 assert original==snapshot(chain_home/'gamedata')
 assert not (chain_home/'targets/BCUS98114-v211/setup.ini').exists()
 assert (chain_home/'tools-v211').is_dir()
@@ -850,12 +850,12 @@ print('PASS: 21-package validation/install, failed-stage retention, resume, 01.0
 
 # A complete extraction alone must not hide an unrelated tool failure.
 unknown_home=WORK/'unknown headless failure'
-unknown={**chain_env,'PT5_LAUNCHER_HOME':str(unknown_home),'PT5_TEST_HEADLESS_EXIT':'unknown'}
+unknown={**chain_env,'SLIPSTREAM_LAUNCHER_HOME':str(unknown_home),'SLIPSTREAM_TEST_HEADLESS_EXIT':'unknown'}
 run(*chain_args,success=False,extra=unknown)
 assert not (unknown_home/'targets/BCUS98114-v211/setup.ini').exists()
 # The pinned teardown signature is accepted only together with complete output.
 known_home=WORK/'known headless teardown'
-known={**chain_env,'PT5_LAUNCHER_HOME':str(known_home),'PT5_TEST_HEADLESS_EXIT':'known'}
+known={**chain_env,'SLIPSTREAM_LAUNCHER_HOME':str(known_home),'SLIPSTREAM_TEST_HEADLESS_EXIT':'known'}
 run(*chain_args,extra=known)
 run('--check','--target=02.11',extra=known)
 print('PASS: complete output with unrelated tool failure rejected; exact pinned headless teardown accepted')
@@ -864,7 +864,7 @@ print('PASS: complete output with unrelated tool failure rejected; exact pinned 
 check_disc = WORK/'disc check copy/PS3_GAME'
 shutil.copytree(disc, check_disc)
 check_home = WORK/'disc check'
-check_env = {'PT5_LAUNCHER_HOME': str(check_home)}
+check_env = {'SLIPSTREAM_LAUNCHER_HOME': str(check_home)}
 
 
 def disc_run(*args, success=True, extra=None):
@@ -873,7 +873,7 @@ def disc_run(*args, success=True, extra=None):
 
 def play_status():
     out = (check_home/'logs/play.out').read_text(errors='replace')
-    return [l.split('=', 1)[1] for l in out.splitlines() if l.startswith('GT5P_DISC_CHECK=')][-1]
+    return [l.split('=', 1)[1] for l in out.splitlines() if l.startswith('GT6_DISC_CHECK=')][-1]
 
 
 setup = disc_run('--configure', '--game', check_disc, '--game-data', installed, '--elf', executable)
@@ -897,13 +897,13 @@ assert b'[disc-check] read' not in damaged.stderr, 'the sample alone must find i
 assert disc_run('--verify-disc', success=False).returncode == 3
 manifest_doc = json.loads((ROOT/'launcher/recomplauncher.json').read_text())
 assert 'disc-check.txt' in manifest_doc['exit_codes']['3']
-# Setup refuses the damaged copy and keeps the previous one; PT5_DISC_CHECK=0 skips the check.
+# Setup refuses the damaged copy and keeps the previous one; SLIPSTREAM_DISC_CHECK=0 skips the check.
 before_check = (check_home/'setup.ini').read_bytes()
 refused = disc_run('--configure', '--game', check_disc, '--game-data', installed, '--elf', executable, success=False)
 assert b'GT.VOL is damaged' in refused.stderr and (check_home/'setup.ini').read_bytes() == before_check
-disc_run('--configure', '--game', check_disc, '--game-data', installed, '--elf', executable, extra={'PT5_DISC_CHECK': '0'})
-disc_run(extra={'PT5_DISC_CHECK': '0'})
-assert play_status() == 'not checked (PT5_DISC_CHECK=0)', play_status()
+disc_run('--configure', '--game', check_disc, '--game-data', installed, '--elf', executable, extra={'SLIPSTREAM_DISC_CHECK': '0'})
+disc_run(extra={'SLIPSTREAM_DISC_CHECK': '0'})
+assert play_status() == 'not checked (SLIPSTREAM_DISC_CHECK=0)', play_status()
 vol.write_bytes(good_vol)
 disc_run()
 assert play_status() == 'verified' and not (check_home/'logs/disc-check.txt').exists()
@@ -926,19 +926,19 @@ print('PASS: game copy: sampled pieces catch a changed byte without a full read;
 write_disc_manifest(['123 ' + '0'*64 + ' - USRDIR/MOVIE/tv_missing.pam'])
 (check_disc/'USRDIR/MOVIE/tv_1.pam').write_bytes(b'short')
 prepared = prepare(source=check_disc.parent, optional=executable, success=False,
-                   extra={'PT5_LAUNCHER_HOME': str(WORK/'disc check prepare')})
+                   extra={'SLIPSTREAM_LAUNCHER_HOME': str(WORK/'disc check prepare')})
 err = prepared.stderr.decode(errors='replace')
 assert 'tv_missing.pam is missing' in err and 'tv_1.pam is the wrong size' in err, err
 write_disc_manifest()
 shutil.copyfile(disc/'USRDIR/MOVIE/tv_1.pam', check_disc/'USRDIR/MOVIE/tv_1.pam')
-prepare(source=check_disc.parent, optional=executable, extra={'PT5_LAUNCHER_HOME': str(WORK/'disc check prepare')})
+prepare(source=check_disc.parent, optional=executable, extra={'SLIPSTREAM_LAUNCHER_HOME': str(WORK/'disc check prepare')})
 print('PASS: game copy: RecompLauncher preparation refuses missing and wrong-sized files, accepts the repaired copy')
 
 # Startup status (launcher/start_status.h): every Play start appends its step
 # times to logs/launcher-start.txt; a slow start shows a status window that
 # closes when the game window appears.
 start_log = check_home/'logs/launcher-start.txt'
-disc_run(extra={'PT5_TEST_WINDOW': '0'})
+disc_run(extra={'SLIPSTREAM_TEST_WINDOW': '0'})
 last = start_log.read_text(encoding='utf-8').splitlines()[-1]
 assert 'game window shown' in last and 'Checking your game disc' in last and 'Waiting for the game window' in last, last
 disc_run()
@@ -964,15 +964,15 @@ def visible_titles(pid):
 
 
 # The game window comes 5 s after its process starts: the status window shows, then goes.
-slow = subprocess.Popen([str(WORK/'tourline5.exe')], cwd=WORK,
-                        env={**base_env, **check_env, 'PT5_SETUP_UI': '1', 'PT5_TEST_WINDOW': '5000'})
+slow = subprocess.Popen([str(WORK/'slipstream.exe')], cwd=WORK,
+                        env={**base_env, **check_env, 'SLIPSTREAM_SETUP_UI': '1', 'SLIPSTREAM_TEST_WINDOW': '5000'})
 shown_at = gone_at = None
 t0 = time.time()
 while time.time() - t0 < 20 and slow.poll() is None:
     titles = visible_titles(slow.pid)
-    if shown_at is None and 'Project Tourline 5' in titles:
+    if shown_at is None and 'Project Slipstream' in titles:
         shown_at = time.time() - t0
-    if shown_at is not None and 'Project Tourline 5' not in titles:
+    if shown_at is not None and 'Project Slipstream' not in titles:
         gone_at = time.time() - t0
         break
     time.sleep(0.1)
@@ -981,12 +981,12 @@ assert shown_at is not None and 1.0 <= shown_at < 5, shown_at
 assert gone_at is not None and gone_at < 8, gone_at
 last = start_log.read_text(encoding='utf-8').splitlines()[-1]
 assert 'game window shown' in last, last
-# A quick start shows no status window; PT5_START_STATUS=0 never does.
-for extra in ({'PT5_TEST_WINDOW': '0'}, {'PT5_TEST_WINDOW': '5000', 'PT5_START_STATUS': '0'}):
-    quick = subprocess.Popen([str(WORK/'tourline5.exe')], cwd=WORK, env={**base_env, **check_env, 'PT5_SETUP_UI': '1', **extra})
+# A quick start shows no status window; SLIPSTREAM_START_STATUS=0 never does.
+for extra in ({'SLIPSTREAM_TEST_WINDOW': '0'}, {'SLIPSTREAM_TEST_WINDOW': '5000', 'SLIPSTREAM_START_STATUS': '0'}):
+    quick = subprocess.Popen([str(WORK/'slipstream.exe')], cwd=WORK, env={**base_env, **check_env, 'SLIPSTREAM_SETUP_UI': '1', **extra})
     seen = False
     while quick.poll() is None:
-        seen = seen or 'Project Tourline 5' in visible_titles(quick.pid)
+        seen = seen or 'Project Slipstream' in visible_titles(quick.pid)
         time.sleep(0.1)
     assert quick.returncode == 0 and not seen, extra
 print(f'PASS: startup status: step times logged each start; slow start shows status at {shown_at:.1f} s, gone at {gone_at:.1f} s; none for a quick start or when off')

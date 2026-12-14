@@ -22,8 +22,8 @@ $hold = $ToDealers
 $t = 5000
 foreach ($m in ($Moves -split ",")) { if (-not $m) { continue }; $hold += ",@DealerSelectRoot+$t-$($t+$Press):$m"; $t += $Step }
 if ($Enter) { $t += 1000; $hold += ",@DealerSelectRoot+$t-$($t+300):CROSS" }
-$set = @{ GT5P_NO_SETTINGS = "1"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0"; PAD_HOLD = $hold; GT5P_PROFVIEW = "1" }
-if ($UseSettings) { $set.Remove("GT5P_NO_SETTINGS") }   # play with gt5p_settings.toml
+$set = @{ GT6_NO_SETTINGS = "1"; FS_HIDE = "grim/file/contents"; PS3_VERBOSE = "0"; PAD_HOLD = $hold; GT6_PROFVIEW = "1" }
+if ($UseSettings) { $set.Remove("GT6_NO_SETTINGS") }   # play with gt6_settings.toml
 foreach ($v in $Vars) { if (-not $v) { continue }; $k, $val = "$v" -split "=", 2; $set[$k] = $val }
 function Shot($p, $name) {
     $p.Refresh(); $h = $p.MainWindowHandle
@@ -36,7 +36,7 @@ function Shot($p, $name) {
 try {
 Stop-Stragglers
 foreach ($k in $set.Keys) { Set-Item "Env:$k" $set[$k] }
-$p = Start-Process -FilePath "$root\build\gt5p.exe" -WorkingDirectory $root -PassThru `
+$p = Start-Process -FilePath "$root\build\gt6.exe" -WorkingDirectory $root -PassThru `
     -RedirectStandardOutput "$dir\$Tag.out" -RedirectStandardError "$dir\$Tag.err"
 foreach ($k in $set.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
 $tl = New-LogTail "$dir\$Tag.out"
@@ -54,5 +54,5 @@ else {
     ($tl.Text -split "`n" | Select-String '\[milestone\]') -join "`n"
 }
 } finally {
-    Get-Process gt5p -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process gt6 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }

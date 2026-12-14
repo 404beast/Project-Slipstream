@@ -6,7 +6,7 @@ sources are copied. The player supplies the game (packaging/START-HERE.txt).
 Only the SHA-256 of the matching decrypted executable enters the ZIP.
 
     python scripts/release/package_player.py --build-dir build --elf input/EMAIN.ELF \
-        --runtime ../ps3recomp-tourline5 --vc-runtime-dir <VC Redist x64 CRT> --output out/pt5.zip
+        --runtime ../ps3recomp-slipstream --vc-runtime-dir <VC Redist x64 CRT> --output out/slipstream.zip
 
 Usually called by scripts/release/clean_build.py.
 """
@@ -20,9 +20,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = 'BCUS98114-v104'
-ENGINE = 'gt5.exe'
+ENGINE = 'gt6.exe'
 RUNTIME_DLLS = ('SDL2.dll', 'avcodec-61.dll', 'avutil-59.dll', 'swresample-5.dll', 'dxcompiler.dll', 'dxil.dll')
-VC_DLLS = ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')   # what gt5.exe imports
+VC_DLLS = ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')   # what gt6.exe imports
 DXC_NOTICES = ('LICENSE-LLVM.txt', 'LICENSE-MIT.txt', 'LICENSE-MS.txt', 'VERSION.txt')
 # Leading bytes of files that must never be distributed: ELF (decrypted
 # executables, SPU images), SELF/SPRX, PARAM.SFO, PS3 package, PUP.
@@ -61,12 +61,12 @@ not covered by this port's licence. If they are removed, install the
 AT3_NOTICE = '''ATRAC3 / ATRAC3plus decoder
 ===========================
 
-gt5.exe contains the at3_standalone decoder from the ps3recomp runtime
+gt6.exe contains the at3_standalone decoder from the ps3recomp runtime
 (third_party/at3_standalone, derived from FFmpeg), licensed under the GNU
 LGPL 2.1 (at3_standalone-COPYING.LGPLv2.1.txt). The complete source of this
 program, including that library, the runtime pin (config/ps3recomp.json)
 and the runtime patch, is public at
-https://github.com/mathewdouglas/Project-Tourline-5 at tag v{version}, so
+https://github.com/404beast/Project-Slipstream at tag v{version}, so
 you can modify the library and rebuild the program (README, "Building from
 source").
 '''
@@ -74,8 +74,8 @@ source").
 DLSS_NOTICE = '''NVIDIA DLSS / DLSS Frame Generation
 ===================================
 
-pt5_upscale_dlss.dll is an optional dynamic plug-in built from this port's
-source (src/pt5_upscale_dlss.cpp) that bridges the renderer to NVIDIA NGX.
+slipstream_upscale_dlss.dll is an optional dynamic plug-in built from this port's
+source (src/slipstream_upscale_dlss.cpp) that bridges the renderer to NVIDIA NGX.
 {dlss_bins} from the NVIDIA RTX / DLSS SDK, distributed under the NVIDIA RTX
 SDKs License (NVIDIA-DLSS-LICENSE.txt). They are NVIDIA's and are not covered
 by this port's licence. Removing them disables DLSS/DLAA/Frame Generation
@@ -138,18 +138,18 @@ def recomplauncher_manifest():
     path = text(ROOT / 'launcher/recomplauncher.json')
     document = json.loads(path.read_text(encoding='utf-8'))
     if (not isinstance(document, dict) or document.get('format') != 1 or
-            document.get('start', {}).get('program') != ['tourline5.exe']):
-        raise ValueError('recomplauncher.json must start tourline5.exe')
+            document.get('start', {}).get('program') != ['slipstream.exe']):
+        raise ValueError('recomplauncher.json must start slipstream.exe')
     return path
 
 
 def collect_dlss(build, deps, files, generated):
     """Add the optional NVIDIA DLSS/DLSS-G plug-in and release DLLs when built."""
-    plugin = build / 'pt5_upscale_dlss.dll'
+    plugin = build / 'slipstream_upscale_dlss.dll'
     if not plugin.is_file():
         return
     dlss_rel = deps / 'dlss/lib/Windows_x86_64/rel'
-    files['pt5_upscale_dlss.dll'] = pe_x64(plugin)
+    files['slipstream_upscale_dlss.dll'] = pe_x64(plugin)
     sr = pe_x64(build / 'nvngx_dlss.dll')
     if sha(sr) != sha(regular(dlss_rel / 'nvngx_dlss.dll')):
         raise ValueError(f'nvngx_dlss.dll beside the engine differs from {dlss_rel / "nvngx_dlss.dll"}')
@@ -171,13 +171,13 @@ def collect_dlss(build, deps, files, generated):
 def collect(args, version):
     build = args.build_dir.resolve()
     cache = regular(build / 'CMakeCache.txt').read_text(encoding='utf-8', errors='replace')
-    if not re.search(rf'^GT5P_TARGET:STRING={re.escape(TARGET)}$', cache, re.M):
+    if not re.search(rf'^GT6_TARGET:STRING={re.escape(TARGET)}$', cache, re.M):
         raise ValueError(f'The build must target {TARGET}')
     if not re.search(r'^CMAKE_BUILD_TYPE:STRING=Release$', cache, re.M):
         raise ValueError('Only a completed Release build can be packaged')
     deps = args.third_party.resolve()
     files = {ENGINE: pe_x64(build / ENGINE),
-             'tourline5.exe': pe_x64(build / 'tourline5.exe'),
+             'slipstream.exe': pe_x64(build / 'slipstream.exe'),
              'LICENSE.txt': text(ROOT / 'LICENSE'),
              'START-HERE.txt': text(ROOT / 'launcher/START-HERE.txt'),
              'CHANGELOG.md': text(ROOT / 'CHANGELOG.md')}
@@ -212,7 +212,7 @@ def collect(args, version):
     files[lic + 'at3_standalone-COPYING.LGPLv2.1.txt'] = text(at3 / 'COPYING.LGPLv2.1')
     files[lic + 'at3_standalone-README.txt'] = text(at3 / 'README.txt')
     files[lic + 'tomlplusplus-LICENSE.txt'] = text(ROOT / 'external/tomlplusplus/LICENSE')
-    # Native SPU fast blocks (src/gt5p_native_mixer.c) and steering wheel emulation (libs/hardware/wheel_*.c) adapted from gt5-recomp.
+    # Native SPU fast blocks (src/gt6_native_mixer.c) and steering wheel emulation (libs/hardware/wheel_*.c) adapted from gt5-recomp.
     files[lic + 'gt5-recomp-LICENSE.txt'] = text(ROOT / 'third_party_notices/gt5-recomp-LICENSE.txt')
     generated = {lic + 'FFmpeg-SOURCE.txt': FFMPEG_SOURCE.format(**ffmpeg_pin()),
                  lic + 'MSVC-NOTICE.txt': MSVC_NOTICE.format(folder=vc.name if vc.name else str(vc)),
@@ -268,7 +268,7 @@ def main():
         header = f.read(20)
     if header[:6] != b'\x7fELF\x02\x02' or header[18:20] != b'\x00\x15':
         raise ValueError('Expected the decrypted big-endian PowerPC64 ELF')
-    identity = json.loads((ROOT / 'config/pt5-player.json').read_text())
+    identity = json.loads((ROOT / 'config/slipstream-player.json').read_text())
     if elf.stat().st_size != identity['elf_bytes'] or sha(elf) != identity['elf_sha256']:
         raise ValueError('The supplied ELF does not match the launcher\'s BCUS98114 update 01.04 identity')
     files, generated = collect(args, version)
@@ -281,25 +281,25 @@ def main():
         if elf211.stat().st_size != pin['elf_bytes'] or sha(elf211) != pin['elf_sha256']:
             raise ValueError('The supplied 2.11 ELF does not match its pinned identity')
         cache211 = regular(args.build_211 / 'CMakeCache.txt').read_text()
-        if not re.search(r'^GT5P_TARGET:STRING=BCUS98114-v211$', cache211, re.M) or not re.search(r'^CMAKE_BUILD_TYPE:STRING=Release$', cache211,re.M):
+        if not re.search(r'^GT6_TARGET:STRING=BCUS98114-v211$', cache211, re.M) or not re.search(r'^CMAKE_BUILD_TYPE:STRING=Release$', cache211,re.M):
             raise ValueError('--build-211 must be a completed BCUS98114-v211 Release build')
-        files['gt5_211.exe'] = pe_x64(args.build_211 / 'gt5_211.exe')
+        files['gt6_211.exe'] = pe_x64(args.build_211 / 'gt6_211.exe')
         for name in RUNTIME_DLLS:
             if sha(regular(args.build_211 / name)) != sha(files[name]):
                 raise ValueError(f'2.11 runtime dependency differs: {name}')
-        additional = ('\n[BCUS98114-v211]\nengine_sha256=' + sha(files['gt5_211.exe']) + '\nvolmap=1\nexperimental=1\n')
+        additional = ('\n[BCUS98114-v211]\nengine_sha256=' + sha(files['gt6_211.exe']) + '\nvolmap=1\nexperimental=1\n')
         if args.pgo_profile_211:
             additional += 'pgo_profile_sha256=' + sha(regular(args.pgo_profile_211)) + '\n'
 
-    release = ('[release]\nschema=1\nproduct=Project Tourline 5\n'
+    release = ('[release]\nschema=1\nproduct=Project Slipstream\n'
                f'port_version={version}\ntarget={TARGET}\ngame=BCUS98114 01.04\n'
                f'elf_sha256={sha(elf)}\nengine_sha256={sha(files[ENGINE])}\n')
     if args.pgo_profile:
         release += f'pgo_profile_sha256={sha(regular(args.pgo_profile))}\n'
-    if 'pt5_upscale_dlss.dll' in files:
-        release += f'dlss_plugin_sha256={sha(files["pt5_upscale_dlss.dll"])}\n'
+    if 'slipstream_upscale_dlss.dll' in files:
+        release += f'dlss_plugin_sha256={sha(files["slipstream_upscale_dlss.dll"])}\n'
     # volmap=1: the engine serves virtual-install records (launcher/volmap.h).
-    generated['pt5-release.ini'] = f'[game]\ntarget={TARGET}\nengine_sha256={sha(files[ENGINE])}\nvolmap=1\n\n[{TARGET}]\nengine_sha256={sha(files[ENGINE])}\nvolmap=1\n' + additional
+    generated['slipstream-release.ini'] = f'[game]\ntarget={TARGET}\nengine_sha256={sha(files[ENGINE])}\nvolmap=1\n\n[{TARGET}]\nengine_sha256={sha(files[ENGINE])}\nvolmap=1\n' + additional
     release += additional
     before = {n: (p.stat().st_size, p.stat().st_mtime_ns) for n, p in files.items()}
     if stage:

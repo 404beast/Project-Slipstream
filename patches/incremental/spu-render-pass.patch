@@ -131,7 +131,7 @@ diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
                    extern volatile int g_spu_exp;
                    static int xab = -1; if (xab < 0) xab = getenv("SPU_EXP_AB") ? 1 : 0;
 -                  fprintf(stderr, "[lane-cyc] fast=%d pin=%d exp=%d", g_spu_fast, g_lane_pin, g_spu_exp);
-+                  { FILETIME ft; GetSystemTimePreciseAsFileTime(&ft);   /* wall clock, to match GT5P_FRAME_LOG */
++                  { FILETIME ft; GetSystemTimePreciseAsFileTime(&ft);   /* wall clock, to match GT6_FRAME_LOG */
 +                    const unsigned long long t100 = ((unsigned long long)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
 +                    fprintf(stderr, "[lane-cyc] t=%.0f fast=%d pin=%d exp=%d", (double)(t100 - 116444736000000000ull) / 10000.0,
 +                            g_spu_fast, g_lane_pin, g_spu_exp); }

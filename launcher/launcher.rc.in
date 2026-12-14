@@ -1,5 +1,5 @@
 #include <windows.h>
-101 ICON "@CMAKE_SOURCE_DIR@/assets/branding/pt5.ico"
+101 ICON "@CMAKE_SOURCE_DIR@/assets/branding/slipstream.ico"
 1 RT_MANIFEST "@CMAKE_SOURCE_DIR@/launcher/launcher.manifest"
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
@@ -11,10 +11,10 @@ BEGIN
  BEGIN
   BLOCK "040904b0"
   BEGIN
-   VALUE "FileDescription", "Project Tourline 5 setup and launcher\0"
-   VALUE "ProductName", "Project Tourline 5\0"
+   VALUE "FileDescription", "Project Slipstream setup and launcher\0"
+   VALUE "ProductName", "Project Slipstream\0"
    VALUE "FileVersion", "@PROJECT_VERSION@\0"
-   VALUE "OriginalFilename", "tourline5.exe\0"
+   VALUE "OriginalFilename", "slipstream.exe\0"
   END
  END
  BLOCK "VarFileInfo"

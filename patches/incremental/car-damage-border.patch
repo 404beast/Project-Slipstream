@@ -239,7 +239,7 @@ index dc8ba72..92b83dd 100644
 +    s_library_fp = NULL; s_pso_ghi = old_ghi; s_pso_shd = old_shd; s_pso_unhi = old_unhi; s_pso_border = old_border;
      fprintf(stderr, "[shader-library] finished: programs=%u attempts=%u rejected=%u compiled=%ld elapsed_ms=%llu\n",
              count, attempts, rejected, g_rsx_shaders_compiled - before, (unsigned long long)(GetTickCount64() - started));
-     win_set_title("Gran Turismo 5 Prologue (ps3recomp)");
+     win_set_title("Gran Turismo 6 (ps3recomp)");
 @@ -11756,18 +11877,33 @@ static int off_rt_find_in(u32 raw, u32* x0, u32* y0)
      return -1;
  }

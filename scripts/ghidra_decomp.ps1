@@ -23,9 +23,9 @@ $name = if (Test-Path "$root\input\target") { (Get-Content "$root\input\target" 
 $toc = "0x0133BC58"   # BCUS98158; read from a crash report's r2
 $headless = "$ghidra\support\analyzeHeadless.bat"
 $elf = "$root\input\EMAIN.ELF"
-if (-not (Test-Path "$proj\gt5p_$name.rep")) {
-    & $headless $proj "gt5p_$name" -import $elf -noanalysis 2>&1 | Select-String "ERROR|Import succeeded|REPORT" | ForEach-Object { $_.Line }
+if (-not (Test-Path "$proj\gt6_$name.rep")) {
+    & $headless $proj "gt6_$name" -import $elf -noanalysis 2>&1 | Select-String "ERROR|Import succeeded|REPORT" | ForEach-Object { $_.Line }
 }
-& $headless $proj "gt5p_$name" -process "EMAIN.ELF" -noanalysis -scriptPath "$root\scripts\ghidra" `
+& $headless $proj "gt6_$name" -process "EMAIN.ELF" -noanalysis -scriptPath "$root\scripts\ghidra" `
     -postScript DecompAt.java $out $toc @Addrs 2>&1 |
     Select-String "wrote |no function|ERROR|Exception" | ForEach-Object { $_.Line -replace '^.*DecompAt.java> ', '' }

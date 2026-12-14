@@ -15,12 +15,12 @@ package = importlib.util.module_from_spec(spec); spec.loader.exec_module(package
 work = Path(tempfile.mkdtemp(prefix='player-package-', dir=ROOT/'scratch'))
 fixture = work/'source'; fixture.mkdir()
 (fixture/'config').mkdir()
-(fixture/'CMakeLists.txt').write_text('project(pt5 VERSION 0.1.0)\n')
+(fixture/'CMakeLists.txt').write_text('project(slipstream VERSION 0.1.0)\n')
 elf = work/'private.elf'
 header = bytearray(20); header[:6] = b'\x7fELF\x02\x02'; header[18:20] = b'\0\x15'; elf.write_bytes(header)
-(fixture/'config/pt5-player.json').write_text(json.dumps({'elf_bytes':20,'elf_sha256':hashlib.sha256(header).hexdigest()}))
+(fixture/'config/slipstream-player.json').write_text(json.dumps({'elf_bytes':20,'elf_sha256':hashlib.sha256(header).hexdigest()}))
 files = {}
-for name, content in {'gt5.exe': b'MZsynthetic engine', 'tourline5.exe': b'MZsynthetic launcher',
+for name, content in {'gt6.exe': b'MZsynthetic engine', 'slipstream.exe': b'MZsynthetic launcher',
                       'START-HERE.txt': b'synthetic instructions'}.items():
     source=fixture/name; source.write_bytes(content); files[name]=source
 generated={'licenses/NOTICE.txt':'synthetic notice'}
@@ -28,7 +28,7 @@ files['recomplauncher.json'] = package.recomplauncher_manifest()
 # The production collector must refuse a manifest that bypasses native setup.
 (fixture/'launcher').mkdir()
 manifest = fixture/'launcher/recomplauncher.json'
-for program, valid in [('tourline5.exe', True), ('gt5.exe', False)]:
+for program, valid in [('slipstream.exe', True), ('gt6.exe', False)]:
     manifest.write_text(json.dumps({'format': 1, 'start': {'program': [program]}}))
     with patch.object(package, 'ROOT', fixture):
         try:
@@ -51,13 +51,13 @@ def run(*args, fails=False):
 
 stage=work/'player'; archive=work/'player.zip'
 run('--stage-dir',stage,'--output',archive)
-expected={*files,*generated,'release.ini','pt5-release.ini'}
+expected={*files,*generated,'release.ini','slipstream-release.ini'}
 assert {p.relative_to(stage).as_posix() for p in stage.rglob('*') if p.is_file()} == expected
 with zipfile.ZipFile(archive) as z:
     assert set(z.namelist()) == expected
-    assert z.read('gt5.exe') == files['gt5.exe'].read_bytes()
-    assert json.loads(z.read('recomplauncher.json'))['start']['program'] == ['tourline5.exe']
-    assert 'engine_sha256='+package.sha(files['gt5.exe']) in z.read('pt5-release.ini').decode()
+    assert z.read('gt6.exe') == files['gt6.exe'].read_bytes()
+    assert json.loads(z.read('recomplauncher.json'))['start']['program'] == ['slipstream.exe']
+    assert 'engine_sha256='+package.sha(files['gt6.exe']) in z.read('slipstream-release.ini').decode()
     assert all(not z.read(name).startswith(b'\x7fELF') for name in z.namelist())
 run('--stage-dir',stage,fails=True)
 run('--output',archive,fails=True)
@@ -70,15 +70,15 @@ original=package.shutil.copy2
 
 def changed(source,destination):
     original(source,destination)
-    if Path(source).name=='gt5.exe': Path(source).write_bytes(b'MZchanged during copy')
+    if Path(source).name=='gt6.exe': Path(source).write_bytes(b'MZchanged during copy')
 
 
 with patch.object(package.shutil,'copy2',changed):
     run('--stage-dir',work/'changed',fails=True)
 # Exercise source-build staging without configuring or rebuilding the shared build/.
 cmake_stage = work/'cmake-stage'; cmake_stage.mkdir()
-subprocess.run(['cmake', '-DPT5_ENGINE='+str(files['gt5.exe']), '-DPT5_DEST='+str(cmake_stage),
-                '-DPT5_SOURCE='+str(ROOT), '-P', str(ROOT/'scripts/stage_player.cmake')], check=True)
+subprocess.run(['cmake', '-DSLIPSTREAM_ENGINE='+str(files['gt6.exe']), '-DSLIPSTREAM_DEST='+str(cmake_stage),
+                '-DSLIPSTREAM_SOURCE='+str(ROOT), '-P', str(ROOT/'scripts/stage_player.cmake')], check=True)
 assert (cmake_stage/'recomplauncher.json').read_bytes() == files['recomplauncher.json'].read_bytes()
 print('PASS: stage/ZIP allowlist, launcher/engine manifests, no ELF, existing destinations, wrong identity and changing inputs')
 print('Evidence:',work)
@@ -86,22 +86,22 @@ print('Evidence:',work)
 # Unified ZIP: validate the secondary target/ELF and declare its own engine hash.
 header211=header+b'synthetic 2.11 identity'
 elf211=work/'private211.elf';elf211.write_bytes(header211)
-pins=json.loads((fixture/'config/pt5-player.json').read_text())
+pins=json.loads((fixture/'config/slipstream-player.json').read_text())
 pins['targets']={'BCUS98114-v211':{'elf_bytes':len(header211),'elf_sha256':hashlib.sha256(header211).hexdigest()}}
-(fixture/'config/pt5-player.json').write_text(json.dumps(pins))
+(fixture/'config/slipstream-player.json').write_text(json.dumps(pins))
 secondary=work/'build211';secondary.mkdir()
-(secondary/'CMakeCache.txt').write_text('GT5P_TARGET:STRING=BCUS98114-v211\nCMAKE_BUILD_TYPE:STRING=Release\n')
+(secondary/'CMakeCache.txt').write_text('GT6_TARGET:STRING=BCUS98114-v211\nCMAKE_BUILD_TYPE:STRING=Release\n')
 # Minimal valid x64 PE header for the production binary validator.
 pe=bytearray(134);pe[:2]=b'MZ';pe[60:64]=(128).to_bytes(4,'little');pe[128:134]=b'PE\0\0\x64\x86'
-(secondary/'gt5_211.exe').write_bytes(pe)
+(secondary/'gt6_211.exe').write_bytes(pe)
 for name in package.RUNTIME_DLLS:
     source=fixture/name;source.write_bytes(pe);files[name]=source
     (secondary/name).write_bytes(pe)
 dual_zip=work/'dual.zip'
 run('--output',dual_zip,'--build-211',secondary,'--elf-211',elf211)
 with zipfile.ZipFile(dual_zip) as z:
-    assert z.read('gt5_211.exe')==pe
-    ini=z.read('pt5-release.ini').decode()
+    assert z.read('gt6_211.exe')==pe
+    ini=z.read('slipstream-release.ini').decode()
     assert '[BCUS98114-v104]' in ini and '[BCUS98114-v211]' in ini and 'experimental=1' in ini
     assert all(not z.read(n).startswith(b'\x7fELF') for n in z.namelist())
 run('--output',work/'incomplete.zip','--build-211',secondary,fails=True)
@@ -109,9 +109,9 @@ elf211.write_bytes(b'wrong')
 run('--output',work/'bad211.zip','--build-211',secondary,'--elf-211',elf211,fails=True)
 print('PASS: unified ZIP includes both engines, independent hashes, experimental marker and no game executables')
 
-subprocess.run(['cmake','-DPT5_ENGINE='+str(secondary/'gt5_211.exe'),'-DPT5_TARGET=BCUS98114-v211',
-                '-DPT5_DEST='+str(cmake_stage),'-DPT5_SOURCE='+str(ROOT),'-P',str(ROOT/'scripts/stage_player.cmake')],check=True)
-metadata=(cmake_stage/'pt5-release.ini').read_text()
+subprocess.run(['cmake','-DSLIPSTREAM_ENGINE='+str(secondary/'gt6_211.exe'),'-DSLIPSTREAM_TARGET=BCUS98114-v211',
+                '-DSLIPSTREAM_DEST='+str(cmake_stage),'-DSLIPSTREAM_SOURCE='+str(ROOT),'-P',str(ROOT/'scripts/stage_player.cmake')],check=True)
+metadata=(cmake_stage/'slipstream-release.ini').read_text()
 assert '[BCUS98114-v104]' in metadata and '[BCUS98114-v211]' in metadata
 print('PASS: source staging preserves declarations for both engines')
 
@@ -121,12 +121,12 @@ dlss_deps  = work/'dlss-deps'
 dlss_rel   = dlss_deps/'dlss/lib/Windows_x86_64/rel'; dlss_rel.mkdir(parents=True)
 (dlss_deps/'dlss/LICENSE.txt').write_text('NVIDIA RTX SDKs LICENSE (synthetic)\n', encoding='utf-8')
 pe_sr = bytes(pe) + b'SR-REL'; pe_fg = bytes(pe) + b'FG-REL'; pe_pl = bytes(pe) + b'PLUGIN'
-(dlss_build/'pt5_upscale_dlss.dll').write_bytes(pe_pl)
+(dlss_build/'slipstream_upscale_dlss.dll').write_bytes(pe_pl)
 (dlss_build/'nvngx_dlss.dll').write_bytes(pe_sr); (dlss_rel/'nvngx_dlss.dll').write_bytes(pe_sr)
 (dlss_build/'nvngx_dlssg.dll').write_bytes(pe_fg); (dlss_rel/'nvngx_dlssg.dll').write_bytes(pe_fg)
 dfiles, dgen = {}, {}
 package.collect_dlss(dlss_build, dlss_deps, dfiles, dgen)
-assert set(dfiles) == {'pt5_upscale_dlss.dll', 'nvngx_dlss.dll', 'nvngx_dlssg.dll', 'licenses/NVIDIA-DLSS-LICENSE.txt'}
+assert set(dfiles) == {'slipstream_upscale_dlss.dll', 'nvngx_dlss.dll', 'nvngx_dlssg.dll', 'licenses/NVIDIA-DLSS-LICENSE.txt'}
 assert 'licenses/NVIDIA-DLSS-NOTICE.txt' in dgen and 'nvngx_dlssg.dll' in dgen['licenses/NVIDIA-DLSS-NOTICE.txt']
 # Mismatched nvngx_dlss.dll (e.g. dev/ DLL) must be refused.
 (dlss_build/'nvngx_dlss.dll').write_bytes(bytes(pe) + b'SR-DEV')

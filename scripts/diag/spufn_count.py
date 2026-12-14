@@ -31,7 +31,7 @@ def rep(m):
     global n
     n += 1
     return m.group(0) + HOOK.replace("BODY", body).replace("ADDR", m.group(1))
-out = re.sub(r"^void gt5p_%s_spu_func_([0-9A-F]{8})\(spu_context\* ctx\) \{\r?\n" % body, rep, src, flags=re.M)
+out = re.sub(r"^void gt6_%s_spu_func_([0-9A-F]{8})\(spu_context\* ctx\) \{\r?\n" % body, rep, src, flags=re.M)
 out = ("#include <stdio.h>\n#include <intrin.h>\n"
        "__declspec(dllimport) unsigned long long __stdcall GetTickCount64(void);\n") + out
 open(p, "w", encoding="latin-1", newline="").write(out)

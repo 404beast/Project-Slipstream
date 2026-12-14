@@ -5,7 +5,7 @@ without FMA. No game data."""
 from pathlib import Path
 import os, subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[2]
-runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-tourline5')).resolve()
+runtime = Path(os.environ.get('PS3RECOMP_DIR', root.parent / 'ps3recomp-slipstream')).resolve()
 src = root / 'scripts' / 'test' / 'spu_float_sse'
 folder = Path(tempfile.mkdtemp(prefix='spu-float-sse-', dir=root / 'scratch'))
 clang = r'C:\Program Files\LLVM\bin\clang.exe'
