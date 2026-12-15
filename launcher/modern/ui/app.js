@@ -1,6 +1,7 @@
-/* Project Slipstream launcher UI. Talks only to the local launcher process
- * (slipstream_launcher.py) on the same origin, with the per-run token it
- * put in the address. Keyboard, mouse and game controller all work. */
+/* Project Slipstream launcher UI. Talks only to the launcher that serves it,
+ * on the same origin: the Rust exe (launcher/rust) or the Python version
+ * (slipstream_launcher.py, which also needs the per-run token it puts in
+ * the address). Keyboard, mouse and game controller all work. */
 "use strict";
 
 /* ------------------------------------------------------------------ */
@@ -22,38 +23,6 @@ async function api(path, body) {
   try { j = await r.json(); } catch { j = { error: "The launcher sent an unreadable reply." }; }
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
-}
-
-/* ------------------------------------------------------------------ */
-/* Icons (simple line drawings, our own)                               */
-/* ------------------------------------------------------------------ */
-const svg = (p) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
-const ICONS = {
-  disc: svg('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3a9 9 0 0 1 9 9"/>'),
-  key: svg('<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>'),
-  drive: svg('<rect x="3" y="13" width="18" height="7" rx="2"/><path d="M5 13l2.5-8h9L19 13M7 16.5h.01M10 16.5h.01"/>'),
-  folder: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
-  chip: svg('<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>'),
-  link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
-  copy: svg('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
-  flag: svg('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/><path d="M9 4v8M13 4v8" opacity=".5"/>'),
-  sliders: svg('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'),
-  save: svg('<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>'),
-  doc: svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>'),
-  search: svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>'),
-  display: svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
-  graphics: svg('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>'),
-  shaders: svg('<path d="M12 3a9 9 0 1 0 9 9"/><path d="M12 7a5 5 0 1 0 5 5"/><circle cx="12" cy="12" r="1.5"/>'),
-  controls: svg('<path d="M7 9h10a5 5 0 0 1 4.6 7l-.6 1.4a2.3 2.3 0 0 1-3.8.6L15 16H9l-2.2 2a2.3 2.3 0 0 1-3.8-.6L2.4 16A5 5 0 0 1 7 9z"/><path d="M7 12v3M5.5 13.5h3M16 12.5h.01M18 14h.01"/>'),
-  keyboard: svg('<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>'),
-  wheel: svg('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M3.5 10.5l6.6 1M20.5 10.5l-6.6 1M12 14v7"/>'),
-  audio: svg('<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>'),
-  gameplay: svg('<path d="M3 17l4-10h10l4 10"/><path d="M5 17h14M8 13h8"/><circle cx="7.5" cy="19" r="1.5"/><circle cx="16.5" cy="19" r="1.5"/>'),
-  performance: svg('<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/><path d="M7 18h.01M17 18h.01"/>'),
-  debug: svg('<rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 11v5M4 13h3M17 13h3M5 7l3 2M19 7l-3 2M9 4l1.5 2M15 4l-1.5 2"/>'),
-};
-function paintIcons(root = document) {
-  root.querySelectorAll("[data-icon]").forEach((el) => { if (!el.firstChild) el.innerHTML = ICONS[el.dataset.icon] || ""; });
 }
 
 /* ------------------------------------------------------------------ */
@@ -93,21 +62,15 @@ function showView(name, opts = {}) {
   app.view = name;
   $$(".view").forEach((v) => (v.hidden = v.id !== "view-" + name));
   $$(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.view === name)));
-  moveInk();
   updateHints();
   const ready = name === "settings" ? renderSettings() : name === "home" ? renderHome() : Promise.resolve(name === "files" && renderFiles());
   if (!opts.keepFocus) ready.then(() => requestAnimationFrame(() => focusFirst()));
   return ready;
 }
-function moveInk() {
-  const ink = $("#tab-ink"), sel = $('.tab[aria-selected="true"]');
-  if (!sel) { ink.style.opacity = 0; return; }
-  ink.style.opacity = 1; ink.style.width = sel.offsetWidth + "px"; ink.style.transform = `translateX(${sel.offsetLeft}px)`;
-}
 function focusFirst() {
   const v = $(".view:not([hidden])");
   if (!v) return;
-  const first = v.querySelector(".wstep:not([hidden]) .btn.primary:not(:disabled), .wstep:not([hidden]) [data-go], #tile-play:not(:disabled), .tile, .cat[aria-selected=true], .btn.primary");
+  const first = v.querySelector(".wstep:not([hidden]) .btn.primary:not(:disabled), .wstep:not([hidden]) [data-go], #home-play:not(:disabled), .cat[aria-selected=true], .btn.primary");
   (first || focusables()[0])?.focus({ preventScroll: true });
 }
 
@@ -115,29 +78,24 @@ async function refreshState() {
   try {
     app.state = await api("state");
   } catch (e) {
-    $("#status-text").textContent = "Launcher not reachable";
-    $("#status-chip").className = "chip warn";
+    setStatus("warn", "Launcher not reachable");
     return;
   }
-  const s = app.state, chip = $("#status-chip"), txt = $("#status-text");
-  if (s.game.running) { chip.className = "chip live"; txt.textContent = "Running"; }
-  else if (!s.installed.ready) { chip.className = "chip warn"; txt.textContent = "Setup needed"; }
-  else if (!s.engine.exists) { chip.className = "chip warn"; txt.textContent = "Engine not built"; }
-  else { chip.className = "chip ok"; txt.textContent = "Ready"; }
-  $("#racing").hidden = !s.game.running;
-  if (s.game.running) $("#racing-sub").textContent = `Running for ${fmtTime(s.game.uptime)}. Close the game window to come back here.`;
+  const s = app.state;
+  if (s.game.running) setStatus("live", "Game running");
+  else if (!s.installed.ready) setStatus("warn", "Not set up");
+  else if (!s.engine.exists) setStatus("warn", "Engine not built");
+  else setStatus("ok", "Ready");
+  $("#running").hidden = !s.game.running;
+  if (s.game.running) $("#running-sub").textContent = `Running for ${fmtTime(s.game.uptime)}. Close the game window to come back here.`;
   if (app.lastRunning && !s.game.running && s.game.last_exit) toast(`The game closed with code ${s.game.last_exit}. Logs are in the Logs folder.`, true);
   app.lastRunning = s.game.running;
   if (app.view === "home") renderHomeStatus();
 }
 
-/* ------------------------------------------------------------------ */
-/* Clock                                                               */
-/* ------------------------------------------------------------------ */
-function tickClock() {
-  const d = new Date();
-  $("#clock").textContent = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) + "  " +
-    d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+function setStatus(kind, text) {
+  const el = $("#status");
+  el.className = "status " + kind; el.textContent = text;
 }
 
 /* ------------------------------------------------------------------ */
@@ -148,8 +106,8 @@ const WSTEPS = [
   { id: "source", label: "Your game" },
   { id: "executable", label: "Executable" },
   { id: "data", label: "Game data" },
-  { id: "prefs", label: "Picture" },
-  { id: "install", label: "Install" },
+  { id: "prefs", label: "Display" },
+  { id: "install", label: "Set up" },
 ];
 const wiz = { step: "welcome", kind: "iso", report: null, exe: "elf", exeOk: false, mode: "link", prefs: {}, polling: null };
 
@@ -157,7 +115,7 @@ function renderStepper() {
   const idx = WSTEPS.findIndex((s) => s.id === wiz.step);
   $("#stepper").replaceChildren(...WSTEPS.map((s, i) => {
     const skipped = s.id === "executable" && wiz.report && !wiz.report.needs_executable && i < idx;
-    return h("li", { "data-n": i + 1, class: i < idx || skipped ? "done" : i === idx ? "active" : "" }, s.label);
+    return h("li", { class: i < idx || skipped ? "done" : i === idx ? "active" : "" }, s.label);
   }));
 }
 
@@ -179,10 +137,10 @@ function setRadio(group, attr, value) {
 }
 
 function renderChecks(ul, checks) {
-  ul.replaceChildren(...checks.map((c, i) => {
+  ul.replaceChildren(...checks.map((c) => {
     const cls = c.wait ? "wait" : c.optional ? "info" : c.ok ? "ok" : "bad";
-    const li = h("li", { class: cls, style: `animation-delay:${i * 60}ms` },
-      h("span", { class: "mark" }, c.wait ? "" : c.optional ? (c.found ? "✓" : "–") : c.ok ? "✓" : "!"),
+    const li = h("li", { class: cls },
+      h("span", { class: "mark" }, c.wait ? "…" : c.optional ? (c.found ? "✓" : "–") : c.ok ? "✓" : "✗"),
       h("b", {}, c.label), h("span", { class: "d" }, c.detail || ""));
     return li;
   }));
@@ -268,9 +226,8 @@ async function startInstall() {
     try { app.settings = await api("settings", { changes: wiz.prefs }); } catch (e) { toast("Picture settings were not saved: " + e.message, true); }
   }
   wizGo("install");
-  $("#install-title").textContent = "Preparing your game…";
-  $("#install-eyebrow").textContent = "Setting up";
-  $("#install-actions").replaceChildren(h("button", { class: "btn ghost", id: "install-cancel", onclick: cancelInstall }, "Cancel"));
+  $("#install-title").textContent = "Setting up…";
+  $("#install-actions").replaceChildren(h("button", { class: "btn", id: "install-cancel", onclick: cancelInstall }, "Cancel"));
   try {
     renderInstall(await api("setup/start", body));
     clearInterval(wiz.polling);
@@ -303,22 +260,18 @@ function renderInstall(s) {
   if (s.running) return;
   const acts = $("#install-actions");
   if (s.done) {
-    $("#install-eyebrow").textContent = "Done";
-    $("#install-title").textContent = "You're all set.";
+    $("#install-title").textContent = "Setup finished";
     refreshState().then(() => {
       const engine = app.state?.engine?.exists;
       acts.replaceChildren(
-        h("button", { class: "btn ghost", onclick: () => showView("settings") }, "Settings"),
-        h("button", { class: "btn", onclick: () => showView("home") }, "Go to Home"),
-        h("button", { class: "btn primary big", disabled: !engine, onclick: play, title: engine ? "" : "Build the engine first" }, "Start game"));
-      acts.lastChild.focus();
+        h("button", { class: "btn", onclick: () => showView("home") }, "Done"),
+        h("button", { class: "btn primary", disabled: !engine, onclick: play, title: engine ? "" : "Build the engine first" }, "Play"));
+      acts.lastChild.disabled ? acts.firstChild.focus() : acts.lastChild.focus();
     });
   } else {
-    $("#install-eyebrow").textContent = s.cancelled ? "Cancelled" : "Setup stopped";
-    $("#install-title").textContent = s.cancelled ? "Setup was cancelled." : "Something needs your attention.";
-    if (s.error) toast(s.error, true);
+    $("#install-title").textContent = s.cancelled ? "Setup cancelled" : "Setup stopped";
     acts.replaceChildren(
-      h("button", { class: "btn ghost", onclick: () => wizGo("source") }, "Change my files"),
+      h("button", { class: "btn link", onclick: () => wizGo("source") }, "Choose other files"),
       h("button", { class: "btn primary", onclick: startInstall }, "Try again"));
     acts.lastChild.focus();
   }
@@ -353,7 +306,7 @@ function initSetup() {
   $("#install-cancel").addEventListener("click", cancelInstall);
   if (app.state?.memory?.last_source) {
     $("#source-path").value = app.state.memory.last_source;
-    if (!/\.iso$/i.test(app.state.memory.last_source)) { wiz.kind = "folder"; setRadio($(".option-row"), "data-kind", "folder"); }
+    if (!/\.iso$/i.test(app.state.memory.last_source)) { wiz.kind = "folder"; setRadio($(".choices"), "data-kind", "folder"); }
   }
   window.addEventListener("beforeunload", (e) => { if (wiz.polling && wiz.step === "install" && app.state?.setup_running) { e.preventDefault(); e.returnValue = ""; } });
 }
@@ -368,22 +321,19 @@ async function renderHome() {
   if (!app.settings) { q.replaceChildren(); return; }
   const idx = indexSchema(app.settings.schema);
   const show = ["video.resolution", "video.window", "video.msaa", "game.anisotropy", "input.button_prompts", "audio.output"];
-  q.replaceChildren(...show.map((k) => {
+  q.replaceChildren(...show.flatMap((k) => {
     const spec = idx[k], v = app.settings.values[k];
-    const label = spec.choices?.find((c) => c.value === v)?.label ?? String(v);
-    return h("button", { class: "pill", onclick: () => jumpToSetting(k) }, spec.label, h("b", {}, label));
+    const label = spec.choices?.find((c) => same(c.value, v))?.label ?? String(v);
+    return [h("dt", {}, spec.label), h("dd", {}, label)];
   }));
 }
 function renderHomeStatus() {
   const s = app.state; if (!s) return;
-  const play = $("#tile-play");
-  play.disabled = !s.engine.exists || s.game.running;
-  $("#tile-play-sub").textContent = s.game.running ? "Already running" : s.engine.exists ? "Launch in a new window" : "Engine not built yet (scripts\\build.cmd)";
-  $("#hero-eyebrow").textContent = `Gran Turismo 6 · ${s.target.title_id} · v${s.target.app_ver}`;
-  $("#hero-title").textContent = s.engine.exists ? "Ready to race." : "Almost there.";
-  $("#hero-sub").textContent = s.engine.exists
-    ? "Your game is set up. Settings apply the next time it starts."
-    : "Your game files are set up. Build the PC engine to play (see the README).";
+  $("#home-play").disabled = !s.engine.exists || s.game.running;
+  $("#home-meta").textContent = `${s.target.title_id}, ${s.target.region} disc, version ${s.target.app_ver}`;
+  $("#home-status").textContent = s.game.running ? "The game is running."
+    : s.engine.exists ? "Set up and ready. Settings changes apply the next time the game starts."
+    : "The game files are in place, but the engine isn't built yet. Run scripts\\build.cmd (see the README), then come back here.";
 }
 async function play() {
   try {
@@ -408,7 +358,7 @@ function settingRow(spec, value, onChange, opts = {}) {
   const isDefault = same(value, spec.default);
   const labelLine = h("div", { class: "row-label" }, spec.label,
     spec.warn ? h("span", { class: "warn-tag" }, "Experimental") : null,
-    !isDefault && !opts.noDefaultTag ? h("button", { class: "changed", tabindex: "-1", title: "Restore the default", onclick: (e) => { e.stopPropagation(); onChange(spec.default); } }, "Changed") : null);
+    !isDefault && !opts.noDefaultTag ? h("button", { class: "changed", tabindex: "-1", title: "Back to the default", onclick: (e) => { e.stopPropagation(); onChange(spec.default); } }, "reset") : null);
   const left = h("div", {}, opts.showCategory ? h("div", { class: "row-cat" }, spec.categoryLabel) : null, labelLine, spec.help ? h("div", { class: "row-help" }, spec.help) : null);
   const control = h("div", { class: "control" });
   row.adjust = () => {}; row.activate = () => {};
@@ -421,13 +371,12 @@ function settingRow(spec, value, onChange, opts = {}) {
       control.append(h("div", { class: "seg", role: "radiogroup", "aria-label": spec.label },
         spec.choices.map((c, j) => h("button", { tabindex: "-1", "aria-pressed": String(j === i), onclick: () => pick(j) }, c.label))));
     } else {
-      control.append(h("div", { class: "cycler", "aria-label": spec.label },
-        h("button", { tabindex: "-1", "aria-label": "Previous", onclick: () => pick(i - 1) }, "◀"),
-        h("div", { class: "v" }, spec.choices[i].label, h("div", { class: "dots" }, spec.choices.map((_, j) => h("i", { class: j === i ? "on" : "" })))),
-        h("button", { tabindex: "-1", "aria-label": "Next", onclick: () => pick(i + 1) }, "▶")));
+      const sel = h("select", { tabindex: "-1", "aria-label": spec.label, onchange: () => pick(sel.selectedIndex) },
+        spec.choices.map((c, j) => h("option", { selected: j === i }, c.label)));
+      control.append(sel);
     }
     row.adjust = (d) => { const j = i + d; if (j >= 0 && j < spec.choices.length) pick(j); };
-    row.activate = () => pick(i + 1);
+    row.activate = () => { const sel = control.querySelector("select"); if (sel) { sel.focus(); sel.showPicker?.(); } else pick(i + 1); };
   } else if (spec.type === "toggle") {
     const sw = h("button", { class: "switch", role: "switch", tabindex: "-1", "aria-checked": String(!!value), "aria-label": spec.label, onclick: () => onChange(!value) });
     control.append(h("span", { class: "switch-label" }, value ? "On" : "Off"), sw);
@@ -520,7 +469,7 @@ async function renderSettings() {
   $("#cat-list").replaceChildren(...cats.map((c) => h("li", {},
     h("button", { class: "cat", role: "tab", "data-cat": c.id, "aria-selected": String(c.id === app.category && !app.search),
       onclick: () => { app.category = c.id; app.search = ""; $("#settings-search").value = ""; renderSettingsRows(); markCats(); } },
-      h("span", { html: ICONS[c.icon] || "" }), c.label, h("span", { class: "count" }, String(c.settings.length))))));
+      c.label))));
   renderSettingsRows();
 }
 function markCats() { $$(".cat").forEach((b) => b.setAttribute("aria-selected", String(!app.search && b.dataset.cat === app.category))); }
@@ -529,21 +478,21 @@ function renderSettingsRows(keepFocus = false) {
   if (!app.settings) return;
   const focusedKey = keepFocus ? document.activeElement?.closest?.(".row")?.dataset.key : null;
   const schema = app.settings.schema, idx = indexSchema(schema);
-  let specs, title, blurb, eyebrow = "Settings";
+  let specs, title, blurb;
   if (app.search) {
     const q = app.search.toLowerCase();
     specs = Object.values(idx).filter((s) => (s.label + " " + (s.help || "") + " " + s.categoryLabel).toLowerCase().includes(q));
-    title = `“${app.search}”`; blurb = `${specs.length} setting${specs.length === 1 ? "" : "s"} found`; eyebrow = "Search";
+    title = `Search: ${app.search}`; blurb = `${specs.length} setting${specs.length === 1 ? "" : "s"}`;
     $("#panel-reset").hidden = true;
   } else {
     const cat = schema.categories.find((c) => c.id === app.category) || schema.categories[0];
     specs = cat.settings.map((s) => idx[s.key]); title = cat.label; blurb = cat.blurb;
     $("#panel-reset").hidden = false;
   }
-  $("#panel-eyebrow").textContent = eyebrow; $("#panel-title").textContent = title; $("#panel-blurb").textContent = blurb;
+  $("#panel-title").textContent = title; $("#panel-blurb").textContent = blurb;
   const rows = specs.map((spec) => settingRow(spec, app.settings.values[spec.key], (v) => queueSave(spec.key, v), { showCategory: !!app.search }));
   $("#setting-rows").replaceChildren(...(rows.length ? rows : [h("div", { class: "empty" }, "Nothing matches.")]));
-  $("#settings-foot").textContent = `Saved to ${app.settings.path}. Changes apply the next time the game starts; F1 in the game changes them too.`;
+  $("#settings-foot").textContent = `Changes are saved as you make them, to ${app.settings.path}, and apply the next time the game starts. F1 in the game changes them too.`;
   if (focusedKey) $(`.row[data-key="${CSS.escape(focusedKey)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -567,7 +516,7 @@ function initSettings() {
 /* ------------------------------------------------------------------ */
 function renderFiles() {
   const s = app.state; if (!s) return;
-  $("#files-title").textContent = s.installed.ready ? "Installed and checked" : "Not set up yet";
+  $("#files-title").textContent = s.installed.ready ? "Game files" : "Game files: not set up";
   renderChecks($("#files-checks"), s.installed.items);
   $("#files-setup").textContent = s.installed.ready ? "Set up again" : "Set up now";
   const kv = $("#engine-kv");
@@ -583,7 +532,7 @@ function renderFiles() {
 /* Navigation: keyboard and game controller                            */
 /* ------------------------------------------------------------------ */
 function focusables() {
-  const scope = $("#racing").hidden ? document : $("#racing");
+  const scope = $("#running").hidden ? document : $("#running");
   return $$("button:not(:disabled), input:not(:disabled), [tabindex='0']", scope)
     .filter((el) => el.offsetParent !== null && el.tabIndex >= 0 && !el.closest("[hidden]"));
 }
@@ -629,7 +578,7 @@ function activate() {
   el.click();
 }
 function back() {
-  if (!$("#racing").hidden) return;
+  if (!$("#running").hidden) return;
   if (document.activeElement?.tagName === "INPUT") { document.activeElement.blur(); return; }
   if (app.view === "setup") {
     const order = ["welcome", "source", "executable", "data", "prefs"];
@@ -694,42 +643,39 @@ function padPress(name, state) {
   if (name === "b") return back();
   if (name === "lb") return cycleTab(-1);
   if (name === "rb") return cycleTab(1);
-  if (name === "start" && app.view === "home" && !$("#tile-play").disabled) return play();
+  if (name === "start" && app.view === "home" && !$("#home-play").disabled) return play();
 }
 window.addEventListener("gamepadconnected", () => { pad.using = true; updateHints(); toast("Controller connected"); });
 window.addEventListener("gamepaddisconnected", () => { pad.using = false; updateHints(); });
 
+/* Button hints only for controller users; keyboard and mouse don't need them. */
 function updateHints() {
-  const P = pad.using;
-  const g = (k, round) => h("span", { class: "g" + (round ? " round" : "") }, k);
-  const hint = (keys, label) => h("span", { class: "hint" }, ...keys, label);
+  const bar = $("#hintbar");
+  bar.hidden = !pad.using;
+  if (!pad.using) return;
+  const hint = (k, label) => h("span", { class: "hint" }, h("b", {}, k), label);
   const list = [];
-  if (app.view === "settings") list.push(hint([g(P ? "◀▶" : "← →")], "Change"));
-  list.push(hint([g(P ? "✥" : "↑↓")], "Move"));
-  list.push(hint([g(P ? "A" : "Enter", P)], "Select"));
-  list.push(hint([g(P ? "B" : "Esc", P)], "Back"));
-  if (app.view !== "setup") list.push(hint([g(P ? "LB" : "Q"), g(P ? "RB" : "E")], "Section"));
-  if (app.view === "settings" && !P) list.push(hint([g("/")], "Search"));
-  $("#hintbar").replaceChildren(...list);
+  if (app.view === "settings") list.push(hint("Left/Right", "change"));
+  list.push(hint("A", "select"), hint("B", "back"));
+  if (app.view !== "setup") list.push(hint("LB/RB", "section"));
+  if (app.view === "home") list.push(hint("Start", "play"));
+  bar.replaceChildren(...list);
 }
 
 /* ------------------------------------------------------------------ */
 /* Boot                                                                */
 /* ------------------------------------------------------------------ */
 async function boot() {
-  paintIcons();
-  tickClock(); setInterval(tickClock, 15000);
   $$(".tab").forEach((t) => t.addEventListener("click", () => showView(t.dataset.view)));
   $$("[data-nav]").forEach((b) => b.addEventListener("click", () => showView(b.dataset.nav)));
   $$("[data-open]").forEach((b) => b.addEventListener("click", () => api("open", { what: b.dataset.open }).catch((e) => toast(e.message, true))));
-  $("#tile-play").addEventListener("click", play);
+  $("#home-play").addEventListener("click", play);
   $("#files-setup").addEventListener("click", () => { showView("setup"); wizGo("source"); });
-  window.addEventListener("resize", moveInk);
   initSettings();
   await refreshState();
   initSetup();
   if (!app.state) {
-    $("#main").replaceChildren(h("div", { class: "empty" }, "The launcher process is not running. Start it again with Slipstream Launcher.cmd."));
+    $("#main").replaceChildren(h("div", { class: "empty", style: "padding:40px" }, "Lost contact with the launcher. Close this window and start the launcher again."));
     return;
   }
   showView(app.state.installed.ready ? "home" : "setup");

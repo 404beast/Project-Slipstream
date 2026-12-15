@@ -2,6 +2,49 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-15 - Launcher: second design pass, removing the "AI-made" look
+
+- **Symptom:** the launcher looked generated. Compared against published lists
+  of AI-design tells (pixelslop's pattern catalog, the ux-skill "anti AI slop"
+  ban list, capitalandcompute's "fix AI slop" post), it had about 20 at once:
+  tracked caps "eyebrow" labels over every heading; slogan headlines ("Let's get
+  you on the grid.", "Ready to race."); icon-in-a-square + title + blurb cards;
+  a row of equal tiles numbered 01-05 with a "GO" watermark; glows, gradient
+  buttons and gradient (silver) text; glass blur on the bars; a blurred
+  background with radial washes and grain; staggered fade-and-rise on nearly
+  every element; looping start lights and pulsing dots; a theme motif (-10 deg
+  slant, kerb stripes) on every control; a decorative clock; keycaps in buttons.
+- **Fix:** rewrote `styles.css` and the markup as a plain desktop tool:
+  - One accent (red) for the main button and the current selection; flat
+    grey surfaces, hairline rules instead of cards; 3 px radius on controls only.
+  - Bahnschrift only for headings, sentence case, no italics or caps; Segoe UI
+    for the rest. No letter-spaced labels.
+  - Native-style controls: radio dots, a drop-down list for long choice lists
+    (was a left/right cycler with dots), a small round switch, the browser's
+    range slider in the accent colour.
+  - Home: the banner as a plain image, then the title, the disc details and a
+    status sentence, Play and two folder buttons on the left and a small
+    "Current settings" table on the right (7:4 split). The five tiles and the
+    "timing board" are gone.
+  - Setup: plain numbered step list; "You'll need" as a bullet list; check
+    results and progress as plain rows with ✓/✗. Headings say what the step
+    is ("Your copy of the game", "Setup finished", "Setup stopped").
+  - Motion: none, apart from 100-150 ms colour/opacity feedback.
+  - Removed: clock, eyebrows, icons, tile numbers, speed lines, start lights,
+    glows, blur, grain, sliding tab underline, kbd chip in buttons. The
+    controller hint bar now shows only after a controller is used.
+- **Checked:** in the browser pane at 1366x820 against the fake disc (Python
+  harness): home, every settings section, key bindings, Game files, all setup
+  steps through "Setup finished", the running screen and the hint bar (shown
+  by script). No console errors. `cargo test` (14) and
+  `scripts/test/launcher_modern.py` (46) pass; the Rust exe was rebuilt with
+  the new page.
+- **Left as is:** `assets/banner.png` is the project's own banner, so it was
+  kept, but its glossy chrome lettering and misty track are themselves typical
+  of generated art. A real screenshot of the game running would look more
+  genuine.
+- **Files:** `launcher/modern/ui/index.html`, `styles.css`, `app.js`.
+
 ## 2026-12-15 - Launcher rewritten in Rust (one exe, no Python)
 
 - **Why:** the Python launcher needs Python installed and opens Edge in app mode
