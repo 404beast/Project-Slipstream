@@ -897,8 +897,68 @@ static DWORD WINAPI vblank_thread(LPVOID p)
     }
 }
 
+/* GT6_WALK_SAMPLE_MS=<ms> (diagnostic, off): when one FIFO walk has run that
+ * long, print the present thread's host stack every 100 ms (up to 400 lines)
+ * as module+offset; build/gt6.map names them. For walks that wait rather than
+ * work: the loading pause on a track's first visit. */
+static volatile ULONGLONG s_walk_since;
+static HANDLE s_present_thread_h;
+static DWORD WINAPI walk_sampler(LPVOID p)
+{
+    const ULONGLONG lim = (ULONGLONG)(uintptr_t)p; int lines = 0;
+    for (;;) {
+        Sleep(100);
+        const ULONGLONG since = s_walk_since;
+        if (!since || GetTickCount64() - since < lim || !s_present_thread_h) continue;
+        static HANDLE replay = NULL;   /* the backend's present-replay thread */
+        if (!replay) {
+            HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0); THREADENTRY32 te; te.dwSize = sizeof te;
+            for (BOOL ok = Thread32First(snap, &te); ok && !replay; ok = Thread32Next(snap, &te)) {
+                if (te.th32OwnerProcessID != GetCurrentProcessId()) continue;
+                HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION, FALSE, te.th32ThreadID);
+                PWSTR d = NULL;
+                if (h && SUCCEEDED(GetThreadDescription(h, &d)) && d && !wcscmp(d, L"present-replay")) replay = h;
+                else if (h) CloseHandle(h);
+                if (d) LocalFree(d);
+            }
+            CloseHandle(snap);
+        }
+        for (int which = 0; which < 2; which++) {
+        HANDLE th = which ? replay : s_present_thread_h;
+        if (!th) continue;
+        char out[1024]; int o = 0;
+        CONTEXT c; memset(&c, 0, sizeof c); c.ContextFlags = CONTEXT_FULL;
+        if (SuspendThread(th) == (DWORD)-1) continue;
+        if (GetThreadContext(th, &c)) {
+            for (int f = 0; f < 16 && c.Rip && o < 960; f++) {
+                HMODULE m = NULL; char name[64] = "?";
+                if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                       (LPCSTR)c.Rip, &m) && m) {
+                    char full[MAX_PATH]; if (GetModuleFileNameA(m, full, sizeof full)) {
+                        const char* b = strrchr(full, '\\'); snprintf(name, sizeof name, "%s", b ? b + 1 : full); }
+                }
+                o += snprintf(out + o, sizeof out - o, " %s+%llX", name, (unsigned long long)(c.Rip - (DWORD64)m));
+                DWORD64 base = 0; PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(c.Rip, &base, NULL);
+                if (!rf) { c.Rip = *(DWORD64*)c.Rsp; c.Rsp += 8; continue; }
+                PVOID hd = NULL; DWORD64 est = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, rf, &c, &hd, &est, NULL);
+            }
+        }
+        ResumeThread(th);
+        if (lines < 400 && ++lines)
+            fprintf(stderr, "[walk-sample] %s %llu ms:%s\n", which ? "replay" : "walker", (unsigned long long)(GetTickCount64() - since), out);
+        }
+    }
+}
+
 static DWORD WINAPI present_thread(LPVOID)
 {
+    if (const char* ws = getenv("GT6_WALK_SAMPLE_MS")) {
+        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &s_present_thread_h,
+                        THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
+        HANDLE h = CreateThread(NULL, 64 * 1024, walk_sampler, (LPVOID)(uintptr_t)atoi(ws), 0, NULL);
+        if (h) CloseHandle(h);
+    }
     fprintf(stderr, "[hostthread] present hosttid=%lu\n", (unsigned long)GetCurrentThreadId());
     ps3_name_thread(L"present");
     gt6_start_sampler();
@@ -949,7 +1009,9 @@ static DWORD WINAPI present_thread(LPVOID)
         LARGE_INTEGER a, b; ULONG64 ca = 0, cb = 0;
         const bool cyc = walk_cpu || g_tl_on;
         QueryPerformanceCounter(&a); if (cyc) QueryThreadCycleTime(GetCurrentThread(), &ca);
+        s_walk_since = GetTickCount64();
         cellGcm_rsx_process_fifo();
+        s_walk_since = 0;
         if (cyc) QueryThreadCycleTime(GetCurrentThread(), &cb); QueryPerformanceCounter(&b);
         const double d = (double)(b.QuadPart - a.QuadPart) / qf.QuadPart;
         const double cpu = cyc_per_s > 0 ? (double)(cb - ca) / cyc_per_s : 0;
