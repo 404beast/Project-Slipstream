@@ -2,6 +2,26 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-15 - Launcher: design pass
+
+- **Why:** the first launcher look was clean but generic (system font, soft
+  rounded cards).
+- **Change:** one direction throughout, "night race from the pit wall".
+  Bahnschrift (ships with Windows, nothing bundled or downloaded) for
+  headings, condensed caps for labels and tabular figures for numbers;
+  buttons, chips, toggles, sliders and step numbers lean at -10 degrees like
+  the logo; red/white kerb stripes under the brand, along the hero and on the
+  Start tile; numbered menu tiles with a cut corner; a timing-board strip for
+  the current settings; speed lines on the Start tile on hover; views slide
+  in sideways, content in a short stagger. Reduced-motion still turns
+  animation off.
+- **Fixed on the way:** the browser's focus outline showed as a stray white
+  line under a focused settings row (the row clips it); rows use their own
+  marker instead. Tiles draw focus inside, since their cut corner clips an outline.
+- **Checked:** home, settings, setup welcome and step 1 in the browser pane
+  at 1366x820, keyboard focus, no console errors; `scripts/test/launcher_modern.py` passes.
+- **Files:** `launcher/modern/ui/styles.css`, `launcher/modern/ui/index.html`.
+
 ## 2026-12-15 - New: a launcher with first-time setup and settings
 
 - **Need:** GT6 had no player-facing setup. `slipstream.exe` (inherited) still
