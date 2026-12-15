@@ -2,6 +2,45 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-15 - New: a launcher with first-time setup and settings
+
+- **Need:** GT6 had no player-facing setup. `slipstream.exe` (inherited) still
+  checks for the GT5 disc and update, so the only route was the manual steps in
+  `docs/DEV_SETUP.md` (extract, decrypt with RPCS3, copy into `input/`).
+- **What it is:** `Slipstream Launcher.cmd` runs `launcher/modern/slipstream_launcher.py`
+  (Python standard library only), which serves `launcher/modern/ui/` on
+  127.0.0.1 and opens it in a chromeless Edge window (`--browser` for the
+  default browser). Layout ideas from the game's own menus (status bar, hero,
+  row of big tiles, list-style options with values on the right), in the
+  project's own charcoal / silver / red. No game logos or art.
+- **Setup:** takes an `.iso` (mounted read-only with Windows' `Mount-DiskImage`)
+  or an extracted folder; checks `PARAM.SFO` (title ID and version), `EMAIN.SELF`
+  (SHA-256) and `GT.VOL` (size) against `docs/TARGET.md`; takes the decrypted
+  `EMAIN.ELF` from beside the dump, from the player, or makes it with the
+  player's own `rpcs3.exe --decrypt` on a temporary copy (ELF SHA-256 checked);
+  hard-links `GT.VOL` when the dump is on the same drive, else copies it
+  (progress, cancel, no partial file left). Writes `input/EMAIN.ELF`,
+  `input/pkg/PARAM.SFO`, `input/pkg/USRDIR/GT.VOL`, `input/target`. Nothing is
+  downloaded. Wrong game, version or a short `GT.VOL` is refused before anything is written.
+- **Settings:** 70 options in 10 groups, edited in `gt6_settings.toml` line by
+  line so comments and unknown keys survive. `launcher/modern/settings_schema.json`
+  lists them with the engine's defaults and accepted values; the test checks
+  every key is one `src/gt6_settings.cpp` reads.
+- **Play:** starts `build/gt6.exe` with `GT6_ROOT` and `GT6_SETTINGS`; output in
+  `logs/play.out` / `play.err`.
+- **Safety:** API calls need a per-run random token and our own `Host` header
+  (no other web page can drive it); static files only from `ui/`.
+- **Tested:** `scripts/test/launcher_modern.py` (46 checks, game-free: fake
+  dumps through the real pipeline, link/copy/cancel, refusals, TOML editing,
+  schema vs engine, server token/Host checks). UI walked through in a browser
+  against a fake dump: setup to done, settings saved, key rebinding, search,
+  keyboard navigation. First try had focus landing on the wrong settings row
+  (focus set before the rows loaded); fixed by focusing after they render.
+  **Not tested:** a real `.iso`, the RPCS3 decrypt route, a real 15 GB copy,
+  starting the real engine from the launcher, a physical game controller.
+- **Files:** `Slipstream Launcher.cmd`, `launcher/modern/` (new),
+  `scripts/test/launcher_modern.py`, `README.md`, `docs/LOG.md`.
+
 ## 2026-12-14 - Checks: track sweep
 
 - One fresh start per track, arcade race, rental car, three pictures each:

@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Project Slipstream</title>
+<link rel="icon" href="/icon.ico">
+<link rel="stylesheet" href="styles.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"><div class="backdrop-img"></div><div class="backdrop-grain"></div></div>
+
+<header class="topbar">
+  <div class="brand" aria-label="Project Slipstream">
+    <svg class="brand-mark" viewBox="0 0 48 24" aria-hidden="true"><path d="M6 20 L18 4 H44 L40 9 H21 L12 20 Z" fill="currentColor"/><path d="M15 20 L23 12 H36 L32 16 H25 L21 20 Z" fill="currentColor" opacity=".55"/><path d="M38 4 H46 L42 9 H34 Z" class="brand-red"/></svg>
+    <div class="brand-text"><span class="brand-small">Project</span><span class="brand-big">Slipstream</span></div>
+  </div>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Sections">
+    <button class="tab" role="tab" data-view="home" id="tab-home">Home</button>
+    <button class="tab" role="tab" data-view="settings" id="tab-settings">Settings</button>
+    <button class="tab" role="tab" data-view="files" id="tab-files">Game files</button>
+    <span class="tab-ink" id="tab-ink" aria-hidden="true"></span>
+  </nav>
+  <div class="topbar-right">
+    <span class="chip" id="status-chip"><span class="dot"></span><span id="status-text">Checking…</span></span>
+    <time class="clock" id="clock"></time>
+  </div>
+</header>
+
+<main id="main">
+  <!-- ======================= FIRST-TIME SETUP ======================= -->
+  <section class="view" id="view-setup" hidden>
+    <aside class="stepper" aria-label="Setup steps">
+      <div class="stepper-title">First-time setup</div>
+      <ol id="stepper"></ol>
+      <p class="stepper-note">Your disc files stay where they are and are never uploaded. Nothing is downloaded.</p>
+    </aside>
+    <div class="wizard" id="wizard">
+
+      <div class="wstep" data-step="welcome">
+        <p class="eyebrow">Welcome</p>
+        <h1 class="display">Let's get you<br>on the grid.</h1>
+        <p class="lead">Project Slipstream runs your own copy of Gran Turismo&nbsp;6 for PlayStation&nbsp;3 natively on this PC. Point it at your disc once and it sets everything up.</p>
+        <div class="need-grid">
+          <div class="need"><span class="need-icon" data-icon="disc"></span><div><b>Your game disc</b><span>The US disc, BCUS98296, as an <code>.iso</code> image or an extracted folder.</span></div></div>
+          <div class="need"><span class="need-icon" data-icon="key"></span><div><b>A decrypted executable</b><span>Usually <code>EMAIN.ELF</code>, or your own <code>rpcs3.exe</code> so setup can make it.</span></div></div>
+          <div class="need"><span class="need-icon" data-icon="drive"></span><div><b>About 15&nbsp;GB of space</b><span>Only if the game data has to be copied. An extracted folder on the same drive is linked instead.</span></div></div>
+        </div>
+        <div class="actions"><button class="btn primary big" data-go="source">Begin setup <span class="kbd">Enter</span></button></div>
+      </div>
+
+      <div class="wstep" data-step="source" hidden>
+        <p class="eyebrow">Step 1</p>
+        <h2 class="title">Where is your game?</h2>
+        <p class="lead small">Choose the disc image, or the folder that contains <code>PS3_GAME</code>.</p>
+        <div class="option-row" role="radiogroup" aria-label="Kind of copy">
+          <button class="option" role="radio" data-kind="iso" aria-checked="true"><span class="option-icon" data-icon="disc"></span><b>Disc image</b><span>A single <code>.iso</code> file</span></button>
+          <button class="option" role="radio" data-kind="folder" aria-checked="false"><span class="option-icon" data-icon="folder"></span><b>Extracted folder</b><span>Contains <code>PS3_GAME</code></span></button>
+        </div>
+        <div class="pathbox">
+          <input id="source-path" type="text" spellcheck="false" autocomplete="off" placeholder="C:\Games\disc.iso" aria-label="Path to your game">
+          <button class="btn" id="source-browse">Browse…</button>
+        </div>
+        <ul class="checks" id="source-checks" aria-live="polite"></ul>
+        <div class="actions">
+          <button class="btn ghost" data-go="welcome">Back</button>
+          <button class="btn" id="source-check">Check my copy</button>
+          <button class="btn primary" id="source-next" disabled>Continue</button>
+        </div>
+      </div>
+
+      <div class="wstep" data-step="executable" hidden>
+        <p class="eyebrow">Step 2</p>
+        <h2 class="title">The game executable</h2>
+        <p class="lead small">The disc's <code>EMAIN.SELF</code> is encrypted. The port needs the decrypted version. Pick how to get it.</p>
+        <div class="option-row" role="radiogroup" aria-label="How to get the executable">
+          <button class="option" role="radio" data-exe="elf" aria-checked="true"><span class="option-icon" data-icon="key"></span><b>I have EMAIN.ELF</b><span>Decrypted already, e.g. with RPCS3's <i>Decrypt PS3 Binaries</i></span></button>
+          <button class="option" role="radio" data-exe="rpcs3" aria-checked="false"><span class="option-icon" data-icon="chip"></span><b>Use my RPCS3</b><span>Setup asks your <code>rpcs3.exe</code> to decrypt a temporary copy</span></button>
+        </div>
+        <div class="pathbox">
+          <input id="exe-path" type="text" spellcheck="false" autocomplete="off" placeholder="C:\…\EMAIN.ELF" aria-label="Path to the executable or rpcs3.exe">
+          <button class="btn" id="exe-browse">Browse…</button>
+        </div>
+        <ul class="checks" id="exe-checks" aria-live="polite"></ul>
+        <div class="actions">
+          <button class="btn ghost" data-go="source">Back</button>
+          <button class="btn primary" id="exe-next" disabled>Continue</button>
+        </div>
+      </div>
+
+      <div class="wstep" data-step="data" hidden>
+        <p class="eyebrow">Step 3</p>
+        <h2 class="title">Game data</h2>
+        <p class="lead small"><code>GT.VOL</code> holds the cars, tracks and sound: about 14.3&nbsp;GB.</p>
+        <div class="option-row" role="radiogroup" aria-label="How to place the game data">
+          <button class="option" role="radio" data-mode="link" aria-checked="true"><span class="option-icon" data-icon="link"></span><b>Link it</b><span>Uses no extra space. Keep the extracted folder where it is.</span><em class="tag">Recommended</em></button>
+          <button class="option" role="radio" data-mode="copy" aria-checked="false"><span class="option-icon" data-icon="copy"></span><b>Copy it</b><span>Independent of the disc folder. Needs about 14.3&nbsp;GB free.</span></button>
+        </div>
+        <p class="note" id="data-note"></p>
+        <div class="actions">
+          <button class="btn ghost" id="data-back">Back</button>
+          <button class="btn primary" data-go="prefs">Continue</button>
+        </div>
+      </div>
+
+      <div class="wstep" data-step="prefs" hidden>
+        <p class="eyebrow">Step 4</p>
+        <h2 class="title">Picture</h2>
+        <p class="lead small">A few starting choices. Everything else is under Settings, any time.</p>
+        <div class="rows" id="prefs-rows"></div>
+        <div class="actions">
+          <button class="btn ghost" id="prefs-back">Back</button>
+          <button class="btn primary big" id="install-start">Set up the game</button>
+        </div>
+      </div>
+
+      <div class="wstep" data-step="install" hidden>
+        <p class="eyebrow" id="install-eyebrow">Setting up</p>
+        <h2 class="title" id="install-title">Preparing your game…</h2>
+        <ol class="progress-steps" id="install-steps"></ol>
+        <div class="meter" id="install-meter" hidden><div class="meter-fill" id="install-fill"></div></div>
+        <p class="meter-text" id="install-meter-text"></p>
+        <details class="log"><summary>Details</summary><pre id="install-log"></pre></details>
+        <div class="actions" id="install-actions">
+          <button class="btn ghost" id="install-cancel">Cancel</button>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ============================ HOME ============================ -->
+  <section class="view" id="view-home" hidden>
+    <div class="hero" id="hero">
+      <div class="hero-shade"></div>
+      <div class="hero-copy">
+        <p class="eyebrow" id="hero-eyebrow">Gran Turismo 6 · BCUS98296</p>
+        <h1 class="display" id="hero-title">Ready to race.</h1>
+        <p class="lead" id="hero-sub">Your game is set up. Settings apply the next time it starts.</p>
+      </div>
+    </div>
+    <div class="tiles" id="tiles" role="list">
+      <button class="tile tile-play" id="tile-play" role="listitem">
+        <span class="tile-icon" data-icon="flag"></span>
+        <span class="tile-label">Start game</span>
+        <span class="tile-sub" id="tile-play-sub">Launch in a new window</span>
+        <span class="tile-go" aria-hidden="true">▶</span>
+      </button>
+      <button class="tile" data-nav="settings" role="listitem"><span class="tile-icon" data-icon="sliders"></span><span class="tile-label">Settings</span><span class="tile-sub">Display, controls, wheel, audio</span></button>
+      <button class="tile" data-nav="files" role="listitem"><span class="tile-icon" data-icon="disc"></span><span class="tile-label">Game files</span><span class="tile-sub">Check or set up again</span></button>
+      <button class="tile" data-open="saves" role="listitem"><span class="tile-icon" data-icon="save"></span><span class="tile-label">Saves</span><span class="tile-sub">Open the save folder</span></button>
+      <button class="tile" data-open="logs" role="listitem"><span class="tile-icon" data-icon="doc"></span><span class="tile-label">Logs</span><span class="tile-sub">For problem reports</span></button>
+    </div>
+    <div class="quick" id="quick"></div>
+  </section>
+
+  <!-- ========================== SETTINGS ========================== -->
+  <section class="view" id="view-settings" hidden>
+    <aside class="cats">
+      <label class="search"><span data-icon="search"></span><input id="settings-search" type="search" placeholder="Search settings" aria-label="Search settings"></label>
+      <ul id="cat-list" role="tablist" aria-label="Setting categories"></ul>
+    </aside>
+    <div class="panel" id="settings-panel">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow" id="panel-eyebrow">Settings</p>
+          <h2 class="title" id="panel-title"></h2>
+          <p class="lead small" id="panel-blurb"></p>
+        </div>
+        <button class="btn ghost small" id="panel-reset">Restore defaults</button>
+      </div>
+      <div class="rows" id="setting-rows"></div>
+      <p class="panel-foot" id="settings-foot"></p>
+    </div>
+  </section>
+
+  <!-- ========================= GAME FILES ========================= -->
+  <section class="view" id="view-files" hidden>
+    <div class="files">
+      <div class="card">
+        <p class="eyebrow">Installation</p>
+        <h2 class="title" id="files-title">Game files</h2>
+        <ul class="checks" id="files-checks"></ul>
+        <div class="actions left">
+          <button class="btn primary" id="files-setup">Set up again</button>
+          <button class="btn" data-open="root">Open game folder</button>
+        </div>
+      </div>
+      <div class="card">
+        <p class="eyebrow">Engine</p>
+        <h2 class="title">PC build</h2>
+        <dl class="kv" id="engine-kv"></dl>
+        <div class="actions left">
+          <button class="btn" data-open="shadercache">Shader cache</button>
+          <button class="btn" data-open="logs">Logs</button>
+          <button class="btn" data-open="saves">Saves</button>
+        </div>
+      </div>
+      <div class="card wide">
+        <p class="eyebrow">Legal</p>
+        <p class="fine">Project Slipstream is a fan project. It is not affiliated with, endorsed by, or connected to Sony Interactive Entertainment or Polyphony Digital. Gran Turismo is a trademark of Sony Interactive Entertainment. No game code, data, keys or firmware are included: you supply your own legally obtained copy.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="hintbar" id="hintbar" aria-hidden="true"></footer>
+
+<div class="racing" id="racing" hidden>
+  <div class="racing-card">
+    <div class="racing-lights"><span></span><span></span><span></span><span></span><span></span></div>
+    <p class="eyebrow">Running</p>
+    <h2 class="title">The game is running</h2>
+    <p class="lead small" id="racing-sub">Close the game window to come back here.</p>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

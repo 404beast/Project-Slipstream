@@ -92,6 +92,23 @@ The GT6 lift and build steps are not written yet. The inherited GT5 sequence
 is in `scripts/release/clean_build.py` and upstream's README; the GT6 version
 will be documented here once it works.
 
+## Launcher
+
+Double-click **`Slipstream Launcher.cmd`** (needs Python 3.10+; no packages).
+It opens a window with:
+
+- **First-time setup:** choose your own disc copy, as an `.iso` or the
+  extracted folder. The launcher checks that it is BCUS98296 v01.00, gets the
+  decrypted `EMAIN.ELF` (from beside the dump, from you, or made by your own
+  `rpcs3.exe`) and links or copies the game data into `input/`. Nothing is
+  downloaded and your disc files are not changed.
+- **Settings:** display, graphics, shaders, controls, keyboard keys, wheel,
+  audio, gameplay and performance, saved to `gt6_settings.toml`.
+- **Play:** starts `build\gt6.exe` (build it first). Logs go to `logs\`.
+
+Options: `--browser` opens it in your default browser, `--root DIR` keeps the
+game files in another folder. Tests: `python scripts/test/launcher_modern.py`.
+
 ## Credits
 
 - [Project Tourline 5](https://github.com/mathewdouglas/Project-Tourline-5)

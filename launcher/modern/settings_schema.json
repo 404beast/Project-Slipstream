@@ -1,0 +1,223 @@
+{
+  "_comment": "Settings the launcher shows. Every key is one src/gt6_settings.cpp reads from gt6_settings.toml, with the engine's own default (src/gt6_settings.h) and accepted values. Keep the three in step when either changes.",
+  "categories": [
+    {
+      "id": "display",
+      "label": "Display",
+      "icon": "display",
+      "blurb": "Resolution, window and picture shape.",
+      "settings": [
+        {"key": "video.resolution", "label": "Resolution", "type": "choice", "default": "720p",
+         "help": "Rendered natively at this size. The view is the same, only sharper. 720p is the console's own.",
+         "choices": [{"value": "720p", "label": "720p"}, {"value": "1080p", "label": "1080p"}, {"value": "1440p", "label": "1440p"}, {"value": "2160p", "label": "4K"}]},
+        {"key": "video.aspect", "label": "Aspect ratio", "type": "choice", "default": "16:9",
+         "help": "21:9 widens races for ultrawide monitors. Menus stay centred.",
+         "choices": [{"value": "16:9", "label": "16:9"}, {"value": "21:9", "label": "21:9 Ultrawide"}]},
+        {"key": "video.window", "label": "Window mode", "type": "choice", "default": "windowed",
+         "help": "Borderless covers the whole monitor and scales the picture to fit.",
+         "choices": [{"value": "windowed", "label": "Windowed"}, {"value": "borderless", "label": "Borderless"}]},
+        {"key": "video.vsync", "label": "V-Sync", "type": "toggle", "default": true,
+         "help": "Wait for the monitor's refresh before showing a frame. Off can tear, but never holds the game back."}
+      ]
+    },
+    {
+      "id": "graphics",
+      "label": "Graphics",
+      "icon": "graphics",
+      "blurb": "Anti-aliasing, filtering and colour.",
+      "settings": [
+        {"key": "video.msaa", "label": "Anti-aliasing (MSAA)", "type": "choice", "default": 4,
+         "help": "Samples for what the game anti-aliases. The console used 2x.",
+         "choices": [{"value": 1, "label": "Off"}, {"value": 2, "label": "2x"}, {"value": 4, "label": "4x"}, {"value": 8, "label": "8x"}]},
+        {"key": "game.anisotropy", "label": "Texture filtering", "type": "choice", "default": 16,
+         "help": "Anisotropic filtering keeps surfaces at a slant sharp into the distance. Trilinear is the game's own.",
+         "choices": [{"value": 1, "label": "Trilinear"}, {"value": 4, "label": "4x"}, {"value": 8, "label": "8x"}, {"value": 16, "label": "16x"}]},
+        {"key": "game.smooth_colour", "label": "Smooth colour", "type": "toggle", "default": true,
+         "help": "Render at 16 bits per channel and drop the dither noise, so dark areas stay clean without banding."},
+        {"key": "video.dlss", "label": "NVIDIA DLAA / DLSS", "type": "choice", "default": "off",
+         "help": "Needs an RTX GPU and the DLSS DLLs beside the game. Off on other cards.",
+         "choices": [{"value": "off", "label": "Off"}, {"value": "dlaa", "label": "DLAA"}, {"value": "quality", "label": "Quality"}, {"value": "balanced", "label": "Balanced"}, {"value": "performance", "label": "Performance"}, {"value": "ultra", "label": "Ultra Performance"}]},
+        {"key": "video.frame_gen", "label": "DLSS Frame Generation", "type": "choice", "default": "off",
+         "help": "RTX 40/50 only. 2x needs a display of about 120 Hz, 3x 175 Hz, 4x 240 Hz.",
+         "choices": [{"value": "off", "label": "Off"}, {"value": "2x", "label": "2x"}, {"value": "3x", "label": "3x"}, {"value": "4x", "label": "4x"}]}
+      ]
+    },
+    {
+      "id": "shaders",
+      "label": "Shaders",
+      "icon": "shaders",
+      "blurb": "Caching and background compiling, to avoid stutter.",
+      "settings": [
+        {"key": "video.shader_cache", "label": "Shader cache", "type": "toggle", "default": true,
+         "help": "Keep compiled shaders on disk so they are not rebuilt every run."},
+        {"key": "video.shader_compiler", "label": "Shader compiler", "type": "choice", "default": "dxc",
+         "help": "DXC (Shader Model 6.0) is the default. FXC (5.0) is for troubleshooting.",
+         "choices": [{"value": "dxc", "label": "DXC"}, {"value": "fxc", "label": "FXC"}]},
+        {"key": "video.shader_precompile", "label": "Compile in the background", "type": "toggle", "default": true,
+         "help": "Build new shaders on background threads instead of pausing the picture. Needs the shader cache."},
+        {"key": "video.shader_interp", "label": "Stand-in shaders", "type": "toggle", "default": true,
+         "help": "While a shader compiles, draw with a general one instead of skipping the draw. Fewer missing details on first visits."},
+        {"key": "video.shader_warmup", "label": "Warm up learned shaders", "type": "toggle", "default": true,
+         "help": "Prepare shaders the game has used before while it starts."},
+        {"key": "video.shader_warmup_before_start", "label": "Warm up before starting", "type": "toggle", "default": false,
+         "help": "Finish the warm-up on every core but one before the game appears. Slower start, smoother play."},
+        {"key": "video.pipeline_async", "label": "Background pipelines", "type": "toggle", "default": true,
+         "help": "Build unexpected driver pipelines on a background worker."},
+        {"key": "video.race_preload", "label": "Preload race pipelines", "type": "toggle", "default": true,
+         "help": "Prepare learned race pipelines while a race loads."},
+        {"key": "video.shader_indicator", "label": "\"Compiling shaders\" notice", "type": "toggle", "default": true,
+         "help": "Show a notice over the game while a draw waits on a shader."},
+        {"key": "video.preload_indicator", "label": "\"Loading shaders\" notice", "type": "toggle", "default": false,
+         "help": "Show a small notice while background preloading runs."}
+      ]
+    },
+    {
+      "id": "controls",
+      "label": "Controls",
+      "icon": "controls",
+      "blurb": "Controllers, prompts and triggers.",
+      "settings": [
+        {"key": "input.button_prompts", "label": "Button prompts", "type": "choice", "default": "auto",
+         "help": "Auto follows the controller in use. A PlayStation pad keeps the game's own prompts.",
+         "choices": [{"value": "auto", "label": "Auto"}, {"value": "playstation", "label": "PlayStation"}, {"value": "xbox", "label": "Xbox"}, {"value": "nintendo", "label": "Nintendo"}, {"value": "keyboard", "label": "Keyboard"}]},
+        {"key": "input.sdl_controllers", "label": "PlayStation, Switch and other pads", "type": "toggle", "default": true,
+         "help": "Use SDL2.dll beside the game for non-Xbox controllers. Xbox controllers work either way."},
+        {"key": "input.keyboard", "label": "Keyboard as controller", "type": "toggle", "default": true,
+         "help": "Play with the keyboard when no controller is connected."},
+        {"key": "input.trigger_deadzone", "label": "Trigger dead zone", "type": "range", "default": 0, "min": 0, "max": 20, "step": 1, "unit": "%",
+         "help": "Ignore the first part of trigger travel and rescale the rest."},
+        {"key": "input.trigger_curve", "label": "Trigger response", "type": "choice", "default": 0,
+         "help": "How throttle and brake follow your trigger.",
+         "choices": [{"value": 0, "label": "Linear"}, {"value": 1, "label": "Gentle"}, {"value": 2, "label": "Quick"}]},
+        {"key": "input.right_stick_dpad", "label": "Right stick as D-pad", "type": "choice", "default": "off",
+         "help": "Reach the in-race D-pad functions from the right stick.",
+         "choices": [{"value": "off", "label": "Off"}, {"value": "in_race", "label": "In races"}, {"value": "always", "label": "Always"}]},
+        {"key": "input.sdl_rumble", "label": "Rumble", "type": "toggle", "default": false,
+         "help": "Pass the game's vibration to controllers through SDL2. Unsupported pads ignore it."},
+        {"key": "input.trigger_rumble", "label": "Trigger rumble", "type": "toggle", "default": false,
+         "help": "Vibrate the triggers on controllers that have trigger motors."},
+        {"key": "input.adaptive_triggers", "label": "Adaptive triggers", "type": "toggle", "default": false,
+         "help": "Fixed trigger resistance on a DualSense. Experimental."},
+        {"key": "input.speed_hotkey_pad", "label": "Game speed button", "type": "choice", "default": "off",
+         "help": "Controller button that cycles game speed 1x / 2x / 3x, for long B-Spec races.",
+         "choices": [{"value": "off", "label": "Off"}, {"value": "l3", "label": "L3"}, {"value": "r3", "label": "R3"}, {"value": "select", "label": "Select"}, {"value": "start", "label": "Start"}, {"value": "l1", "label": "L1"}, {"value": "r1", "label": "R1"}, {"value": "l2", "label": "L2"}, {"value": "r2", "label": "R2"}, {"value": "triangle", "label": "Triangle"}, {"value": "square", "label": "Square"}]},
+        {"key": "input.speed_hotkey_key", "label": "Game speed key", "type": "choice", "default": "F2",
+         "help": "Keyboard key that cycles game speed 1x / 2x / 3x.",
+         "choices": [{"value": "Off", "label": "Off"}, {"value": "F2", "label": "F2"}, {"value": "F3", "label": "F3"}, {"value": "F4", "label": "F4"}, {"value": "F5", "label": "F5"}, {"value": "F6", "label": "F6"}, {"value": "F7", "label": "F7"}, {"value": "F8", "label": "F8"}, {"value": "F9", "label": "F9"}, {"value": "F10", "label": "F10"}, {"value": "F11", "label": "F11"}, {"value": "F12", "label": "F12"}]}
+      ]
+    },
+    {
+      "id": "keyboard",
+      "label": "Keyboard",
+      "icon": "keyboard",
+      "blurb": "Which key presses which controller button.",
+      "settings": [
+        {"key": "keyboard.cross", "label": "Cross", "type": "key", "default": "Z"},
+        {"key": "keyboard.circle", "label": "Circle", "type": "key", "default": "X"},
+        {"key": "keyboard.square", "label": "Square", "type": "key", "default": "A"},
+        {"key": "keyboard.triangle", "label": "Triangle", "type": "key", "default": "S"},
+        {"key": "keyboard.l1", "label": "L1", "type": "key", "default": "Q"},
+        {"key": "keyboard.r1", "label": "R1", "type": "key", "default": "W"},
+        {"key": "keyboard.l2", "label": "L2", "type": "key", "default": "1"},
+        {"key": "keyboard.r2", "label": "R2", "type": "key", "default": "2"},
+        {"key": "keyboard.l3", "label": "L3", "type": "key", "default": "None"},
+        {"key": "keyboard.r3", "label": "R3", "type": "key", "default": "None"},
+        {"key": "keyboard.start", "label": "Start", "type": "key", "default": "Enter"},
+        {"key": "keyboard.select", "label": "Select", "type": "key", "default": "Tab"},
+        {"key": "keyboard.up", "label": "D-pad up", "type": "key", "default": "Up"},
+        {"key": "keyboard.down", "label": "D-pad down", "type": "key", "default": "Down"},
+        {"key": "keyboard.left", "label": "D-pad left", "type": "key", "default": "Left"},
+        {"key": "keyboard.right", "label": "D-pad right", "type": "key", "default": "Right"}
+      ]
+    },
+    {
+      "id": "wheel",
+      "label": "Wheel",
+      "icon": "wheel",
+      "blurb": "Steering wheels and force feedback.",
+      "settings": [
+        {"key": "wheel.enabled", "label": "Use a steering wheel", "type": "toggle", "default": true,
+         "help": "Logitech, Thrustmaster, Fanatec and others are shown to the game as a Logitech G27. Plug it in before starting."},
+        {"key": "wheel.preset", "label": "Wheel layout", "type": "choice", "default": "auto",
+         "help": "Axis and button preset. Auto detects the model.",
+         "choices": [{"value": "auto", "label": "Auto"}, {"value": "g29", "label": "G29"}, {"value": "g920", "label": "G920"}, {"value": "g27", "label": "G27"}, {"value": "thrustmaster", "label": "Thrustmaster"}, {"value": "custom", "label": "Custom"}]},
+        {"key": "wheel.rotation", "label": "Wheel rotation", "type": "range", "default": 900, "min": 90, "max": 3600, "step": 30, "unit": "°",
+         "help": "Lock-to-lock degrees, as set in your wheel's own software."},
+        {"key": "wheel.ffb_strength", "label": "Force feedback strength", "type": "range", "default": 80, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"key": "wheel.ffb_springs", "label": "Centring, damping and friction", "type": "range", "default": 100, "min": 0, "max": 200, "step": 5, "unit": "%"},
+        {"key": "wheel.ffb_min_force", "label": "Minimum force", "type": "range", "default": 0, "min": 0, "max": 50, "step": 1, "unit": "%",
+         "help": "Lift weak forces so gear and belt wheels (G29, G920, T300) do not hide them."},
+        {"key": "wheel.ffb_invert", "label": "Invert force feedback", "type": "toggle", "default": false,
+         "help": "Turn on if the wheel pulls away from the centre."},
+        {"key": "wheel.ffb_pause", "label": "Mute forces in the background", "type": "toggle", "default": true,
+         "help": "No forces while the F1 menu is open or the game is not the active window."},
+        {"key": "wheel.steer", "label": "Custom steering axis", "type": "text", "default": "", "placeholder": "Auto (X)", "maxlength": 4,
+         "help": "Only for the Custom layout: X, Y, Z, RX, RY, RZ, S0 or S1."},
+        {"key": "wheel.pedals", "label": "Custom pedal axes", "type": "text", "default": "", "placeholder": "throttle=Y,brake=RZ,clutch=Z", "maxlength": 64},
+        {"key": "wheel.buttons", "label": "Custom wheel buttons", "type": "text", "default": "", "placeholder": "cross=1,circle=3,start=10", "maxlength": 200}
+      ]
+    },
+    {
+      "id": "audio",
+      "label": "Audio",
+      "icon": "audio",
+      "blurb": "Speaker layout.",
+      "settings": [
+        {"key": "audio.output", "label": "Sound output", "type": "choice", "default": "stereo",
+         "help": "Auto follows the Windows speaker setup.",
+         "choices": [{"value": "stereo", "label": "Stereo"}, {"value": "5.1", "label": "5.1"}, {"value": "7.1", "label": "7.1"}, {"value": "auto", "label": "Auto"}]}
+      ]
+    },
+    {
+      "id": "gameplay",
+      "label": "Gameplay",
+      "icon": "gameplay",
+      "blurb": "Camera, profile name and optional patches.",
+      "settings": [
+        {"key": "game.player_name", "label": "Player name", "type": "text", "default": "", "placeholder": "User", "maxlength": 16, "pattern": "^[A-Za-z0-9 ._'-]{0,16}$",
+         "help": "Your name in the game: up to 16 letters, digits, spaces or . - _ '"},
+        {"key": "game.skip_movie", "label": "Skip opening movie", "type": "toggle", "default": false},
+        {"key": "game.looser_chase_camera", "label": "Looser chase camera", "type": "toggle", "default": false,
+         "help": "Let the chase camera sway with steering and drift instead of staying locked behind the car."},
+        {"key": "game.chase_cam_damper", "label": "Chase camera damping", "type": "range", "default": 90, "min": 0, "max": 300, "step": 5,
+         "help": "Lower is looser. Used with the looser chase camera."},
+        {"key": "game.chase_cam_max_angle", "label": "Chase camera swing", "type": "range", "default": 35, "min": 0, "max": 100, "step": 1,
+         "help": "Largest angle the looser chase camera may swing."},
+        {"key": "game.throttle_linearity", "label": "Linear throttle", "type": "toggle", "default": false,
+         "help": "Throttle follows your controller input 1:1. Brake, steering and wheel pedals are unchanged."},
+        {"key": "game.unlock_fps", "label": "Unlock frame rate", "type": "toggle", "default": false,
+         "help": "Remove the 30/60 Hz frame cap. Experimental."}
+      ]
+    },
+    {
+      "id": "performance",
+      "label": "Performance",
+      "icon": "performance",
+      "blurb": "Frame pacing and CPU scheduling.",
+      "settings": [
+        {"key": "performance.vblank_hz", "label": "Frame clock", "type": "choice", "default": 59.94,
+         "help": "59.94 Hz is the console's own rate.",
+         "choices": [{"value": 59.94, "label": "59.94 Hz"}, {"value": 62.5, "label": "62.5 Hz"}]},
+        {"key": "performance.lane_pinning", "label": "Dedicated SPU cores", "type": "choice", "default": "strict",
+         "help": "Give each SPU render lane a CPU core of its own. Strict is fastest.",
+         "choices": [{"value": "strict", "label": "Strict"}, {"value": "hint", "label": "Hint"}, {"value": "off", "label": "Off"}]},
+        {"key": "performance.fifth_spu_lane", "label": "Fifth SPU lane", "type": "toggle", "default": false, "warn": true,
+         "help": "Testing only: known to freeze the dealer pages."}
+      ]
+    },
+    {
+      "id": "debug",
+      "label": "Troubleshooting",
+      "icon": "debug",
+      "blurb": "Logging for problem reports.",
+      "settings": [
+        {"key": "debug.verbose_log", "label": "Full runtime log", "type": "choice", "default": "auto",
+         "help": "On makes the game stutter. Leave on Auto unless asked for a log.",
+         "choices": [{"value": "auto", "label": "Auto"}, {"value": true, "label": "On"}, {"value": false, "label": "Off"}]},
+        {"key": "debug.export_enabled", "label": "Debug exports (F3)", "type": "toggle", "default": false,
+         "help": "Keep recent output in memory and let F3 save a debug ZIP."}
+      ]
+    }
+  ],
+  "keys": ["None", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "Up", "Down", "Left", "Right", "Enter", "Tab", "Space", "Backspace", "Shift", "Ctrl", "Alt", "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "Apostrophe", "Comma", "Period", "Minus", "Equals", "Semicolon", "Slash", "Backquote", "LeftBracket", "Backslash", "RightBracket"]
+}
