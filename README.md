@@ -94,7 +94,20 @@ will be documented here once it works.
 
 ## Launcher
 
-Double-click **`Slipstream Launcher.cmd`** (needs Python 3.10+; no packages).
+**`slipstream-launcher.exe`**, a single program with nothing to install
+(Windows 10/11 already include the WebView2 runtime it draws with). Build it
+once with [Rust](https://rustup.rs):
+
+```
+cd launcher\rust
+cargo build --release
+```
+
+The exe is `launcher\rust\target\release\slipstream-launcher.exe`; it finds
+the game folder by itself when run from inside the checkout, or takes
+`--root DIR`. The older Python version, **`Slipstream Launcher.cmd`** (Python
+3.10+, no packages), shows the same page and still works.
+
 It opens a window with:
 
 - **First-time setup:** choose your own disc copy, as an `.iso` or the
@@ -106,8 +119,9 @@ It opens a window with:
   audio, gameplay and performance, saved to `gt6_settings.toml`.
 - **Play:** starts `build\gt6.exe` (build it first). Logs go to `logs\`.
 
-Options: `--browser` opens it in your default browser, `--root DIR` keeps the
-game files in another folder. Tests: `python scripts/test/launcher_modern.py`.
+Options: `--root DIR` keeps the game files in another folder, `--exe PATH`
+uses another engine build; the Python version also takes `--browser`. Tests:
+`cargo test` in `launcher\rust`, and `python scripts/test/launcher_modern.py`.
 
 ## Credits
 

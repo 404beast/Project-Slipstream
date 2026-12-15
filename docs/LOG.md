@@ -2,6 +2,53 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-15 - Launcher rewritten in Rust (one exe, no Python)
+
+- **Why:** the Python launcher needs Python installed and opens Edge in app mode
+  beside a local HTTP server. Speed was not the reason: its slow parts are disk
+  copies and hashing, which take the same time in any language.
+- **What:** `launcher/rust`, a port of `launcher/modern/slipstream_launcher.py`
+  with the same API, so the same page (`launcher/modern/ui`) and settings list
+  (`settings_schema.json`) are built into the exe. Both launchers show one page.
+  - Window: tao + wry (WebView2), 1366x820, the project icon, dark until the
+    page draws. The page and API are served on the window's own `slipstream://`
+    protocol (`http://slipstream.localhost/` inside WebView2), so **no network
+    port is opened**. That replaces the Python version's token and Host checks.
+    Links cannot navigate away and no new windows open.
+  - Requests run off the window thread, so inspecting a disc or a file picker
+    never freezes the window. Pickers (rfd) open on top of the launcher.
+  - Closing during setup asks first; yes cancels setup (a half-made copy is
+    removed, a running RPCS3 decrypt is stopped) and the launcher exits once it
+    has stopped.
+  - Same rules as before: the disc is checked against `docs/TARGET.md` before
+    anything is written; ISO mounting is still Windows' `Mount-DiskImage`
+    (read-only, through an environment variable, never in the script text);
+    GT.VOL is hard-linked when it can be, else copied with progress, free-space
+    check and cancel; settings are edited line by line keeping comments.
+  - Release build: 3.1 MB, LTO, stripped. A debug build also reads
+    `SLIPSTREAM_TEST_TARGET=<json>` so it can be tried on a fake dump; a release
+    build accepts only the locked target.
+- **Tests:** `cargo test` (14, game-free): SFO parsing, the TOML line editor,
+  every setting is one `src/gt6_settings.cpp` reads, value checks, the settings
+  file, the full setup on fake dumps (link, copy, re-run, the player's ELF,
+  missing or wrong ELF, the SELF hint), wrong title / version / short GT.VOL
+  refused with nothing written, cancel mid-copy leaves nothing, and the API.
+  `python scripts/test/launcher_modern.py` still passes (46).
+- **Checked by hand** (debug build, fake disc, empty folder): welcome, folder
+  check (all five checks), executable step skipped (ELF beside the dump), link,
+  1440p + borderless, install to "You're all set"; GT.VOL is a hard link to the
+  dump; `gt6_settings.toml` got exactly the chosen keys; Settings > Graphics
+  MSAA 8x saved at once; the close button exits. Release build: opens and shows
+  "Setup needed" for the fake files, as it should.
+- **Not yet checked:** a real disc, an `.iso`, RPCS3 decryption, Play with a
+  built `gt6.exe`, a controller, file pickers by hand.
+- **Note:** a program started from a minimised console opens minimised
+  (Windows passes the console's start state to its first window). Double-click
+  or a shortcut is unaffected.
+- **Files:** `launcher/rust/` (Cargo.toml, Cargo.lock, build.rs, launcher.rc,
+  launcher.manifest, src/*.rs), `.gitignore` (`launcher/rust/target/`),
+  `README.md` (Launcher section).
+
 ## 2026-12-15 - Launcher: design pass
 
 - **Why:** the first launcher look was clean but generic (system font, soft

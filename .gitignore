@@ -42,6 +42,9 @@ __pycache__/
 .venv/
 venv/
 
+# Rust (launcher/rust): build output
+launcher/rust/target/
+
 # IDE
 .vs/
 .vscode/
