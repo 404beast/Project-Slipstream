@@ -34,12 +34,12 @@
 
       <div class="wstep" data-step="welcome">
         <h1>Set up the game</h1>
-        <p>The launcher runs your own PS3 copy of Gran Turismo&nbsp;6 through the Project Slipstream engine. Setup checks your copy, then puts its files where the engine looks for them. Nothing is downloaded and your disc files are left as they are.</p>
+        <p>The launcher runs your own PS3 copy of Gran Turismo&nbsp;6 through the Project Slipstream engine. Setup checks your copy, then puts its files where the engine looks for them. Your disc files are left as they are.</p>
         <h3>You'll need</h3>
         <ul class="plain">
           <li><b>The US disc, BCUS98296 v01.00,</b> as an <code>.iso</code> or an extracted folder.</li>
-          <li><b>The decrypted executable,</b> <code>EMAIN.ELF</code>. If you don't have it, setup can ask your own <code>rpcs3.exe</code> to make it.</li>
           <li><b>About 15&nbsp;GB free,</b> but only if the game data has to be copied. An extracted folder on the same drive is linked instead.</li>
+          <li><b>An internet connection,</b> unless you already have a decrypted <code>EMAIN.ELF</code>.</li>
         </ul>
         <div class="actions left"><button class="btn primary" data-go="source">Start</button></div>
       </div>
@@ -65,19 +65,20 @@
 
       <div class="wstep" data-step="executable" hidden>
         <h2>Decrypted executable</h2>
-        <p>The disc's <code>EMAIN.SELF</code> is encrypted and the engine needs the decrypted version.</p>
+        <p>The game's program on the disc is encrypted, and the engine needs a decrypted copy of it.</p>
         <div class="choices" role="radiogroup" aria-label="How to get the executable">
-          <button class="choice" role="radio" data-exe="elf" aria-checked="true"><b>I have EMAIN.ELF</b><span>For example from RPCS3's Utilities &gt; Decrypt PS3 Binaries</span></button>
-          <button class="choice" role="radio" data-exe="rpcs3" aria-checked="false"><b>Use my RPCS3</b><span>Setup asks your <code>rpcs3.exe</code> to decrypt a temporary copy</span></button>
+          <button class="choice" role="radio" data-exe="fetch" aria-checked="true"><b>Make it for me</b><span>Nothing else to choose. Downloads about 36&nbsp;MB.</span></button>
+          <button class="choice" role="radio" data-exe="own" aria-checked="false"><b>Use my own file</b><span>Your <code>EMAIN.ELF</code>, or an <code>rpcs3.exe</code> you already have</span></button>
         </div>
-        <div class="pathbox">
-          <input id="exe-path" type="text" spellcheck="false" autocomplete="off" placeholder="C:\…\EMAIN.ELF" aria-label="Path to the executable or rpcs3.exe">
+        <p class="note" id="exe-note">Setup downloads RPCS3, a free PS3 emulator, from its official GitHub page, uses it once to decrypt your copy, and then deletes it.</p>
+        <div class="pathbox" id="exe-own" hidden>
+          <input id="exe-path" type="text" spellcheck="false" autocomplete="off" placeholder="C:\…\EMAIN.ELF" aria-label="Path to EMAIN.ELF or rpcs3.exe">
           <button class="btn" id="exe-browse">Browse…</button>
         </div>
         <ul class="checks" id="exe-checks" aria-live="polite"></ul>
         <div class="actions">
           <button class="btn link" data-go="source">Back</button>
-          <button class="btn primary" id="exe-next" disabled>Next</button>
+          <button class="btn primary" id="exe-next">Next</button>
         </div>
       </div>
 

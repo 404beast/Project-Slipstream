@@ -14,6 +14,7 @@
 
 mod api;
 mod disc;
+mod fetch;
 mod game;
 mod paths;
 mod settings;

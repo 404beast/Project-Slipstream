@@ -133,7 +133,7 @@ pub fn inspect_game_dir(game: &Path, t: &Target) -> Value {
     report["needs_executable"] = json!(elf.is_none());
     checks.push(json!({
         "id": "decrypted", "label": "Decrypted executable", "ok": true, "optional": true, "found": elf.is_some(),
-        "detail": if elf.is_some() { "Found beside the disc files" } else { "Not found. You will be asked for it, or for RPCS3 to make it, next." }
+        "detail": if elf.is_some() { "Found beside the disc files" } else { "Not found. Setup can make it for you, next." }
     }));
 
     report["ok"] = json!(id_ok && ver_ok && vol_ok && self_ok);
@@ -154,7 +154,7 @@ pub fn check_elf(path: &Path, t: &Target) -> (bool, String) {
         .is_ok()
         && &head == b"SCE\0";
     if is_self {
-        (false, "That is the encrypted EMAIN.SELF. Choose the decrypted EMAIN.ELF, or let RPCS3 decrypt it.".into())
+        (false, "That is the encrypted EMAIN.SELF. Choose the decrypted EMAIN.ELF, or let setup make it for you.".into())
     } else {
         (false, format!("This executable does not match the {} {} disc executable.", t.title_id, t.app_ver))
     }

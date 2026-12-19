@@ -4,17 +4,20 @@
 //!     input/pkg/PARAM.SFO
 //!     input/pkg/USRDIR/GT.VOL    hard link when possible, else a copy
 //!     input/target               the title ID
-//! Nothing is downloaded. Anything wrong with the disc copy is refused
-//! before a file is written.
+//! Anything wrong with the disc copy is refused before a file is written.
+//! The decrypted executable comes from the player, or setup makes it with a
+//! temporary download of the official RPCS3 (see fetch.rs).
 
 use crate::disc::{check_elf, check_rpcs3, dismount_iso, find_ps3_game, inspect_game_dir, is_iso, mount_iso};
+use crate::fetch::{system_tool, Pinned, Tools};
 use crate::paths::{installed_state, Paths};
 use crate::target::Target;
-use crate::util::{file_size, free_bytes, hidden, human_bytes, same_volume};
+use crate::util::{file_size, free_bytes, hidden, human_bytes, same_volume, sha256_file};
 use serde_json::{json, Value};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -41,6 +44,26 @@ impl Mode {
             _ => Mode::Auto,
         }
     }
+}
+
+/// Where the decrypted executable comes from when there is none beside the
+/// disc files.
+#[derive(Clone)]
+pub enum Executable {
+    /// Nothing chosen: only an ELF already in place will do.
+    None,
+    Elf(PathBuf),
+    /// The player's own rpcs3.exe.
+    Rpcs3(PathBuf),
+    /// Download RPCS3, decrypt, delete it again.
+    Fetch(Tools),
+}
+
+/// Windows' exit code for a program whose DLLs are missing.
+const STATUS_DLL_NOT_FOUND: i32 = 0xC000_0135_u32 as i32;
+
+fn matches_pin(file: &Path, pin: &Pinned) -> bool {
+    file_size(file) == Some(pin.bytes) && sha256_file(file).is_ok_and(|h| h == pin.sha256)
 }
 
 enum Stop {
@@ -88,8 +111,7 @@ pub struct SetupJob {
     paths: Paths,
     target: Target,
     source: PathBuf,
-    elf: Option<PathBuf>,
-    rpcs3: Option<PathBuf>,
+    executable: Executable,
     mode: Mode,
     pub cancel: AtomicBool,
     started: Instant,
@@ -97,13 +119,12 @@ pub struct SetupJob {
 }
 
 impl SetupJob {
-    pub fn start(paths: Paths, target: Target, source: PathBuf, elf: Option<PathBuf>, rpcs3: Option<PathBuf>, mode: Mode) -> Arc<SetupJob> {
+    pub fn start(paths: Paths, target: Target, source: PathBuf, executable: Executable, mode: Mode) -> Arc<SetupJob> {
         let job = Arc::new(SetupJob {
             paths,
             target,
             source,
-            elf,
-            rpcs3,
+            executable,
             mode,
             cancel: AtomicBool::new(false),
             started: Instant::now(),
@@ -281,7 +302,7 @@ impl SetupJob {
         let dest = self.paths.elf();
         fs::create_dir_all(self.paths.input())?;
         let mut candidates: Vec<(&str, PathBuf)> = Vec::new();
-        if let Some(e) = &self.elf {
+        if let Executable::Elf(e) = &self.executable {
             candidates.push(("the file you chose", e.clone()));
         }
         if let Some(p) = report["elf_path"].as_str().filter(|p| !p.is_empty()) {
@@ -301,52 +322,141 @@ impl SetupJob {
                 return Err(detail.into());
             }
         }
-        let rpcs3 = self.rpcs3.as_ref().ok_or("A decrypted EMAIN.ELF is needed. Choose it, or choose your rpcs3.exe to make one.")?;
-        let (ok, detail) = check_rpcs3(rpcs3);
-        if !ok {
-            return Err(detail.into());
-        }
-        self.log("Decrypting a temporary copy with RPCS3");
         let tmp = std::env::temp_dir().join(format!("slipstream-decrypt-{}-{}", std::process::id(), self.started.elapsed().as_nanos()));
-        fs::create_dir_all(&tmp)?;
-        let result = self.decrypt_in(&tmp, game, rpcs3);
-        let _ = fs::remove_dir_all(&tmp); // our own temporary folder
+        let (result, detail) = match &self.executable {
+            Executable::Rpcs3(exe) => {
+                let (ok, detail) = check_rpcs3(exe);
+                if !ok {
+                    return Err(detail.into());
+                }
+                fs::create_dir_all(&tmp)?;
+                (self.decrypt_in(&tmp, game, exe, false), "Decrypted with your RPCS3")
+            }
+            Executable::Fetch(tools) => {
+                fs::create_dir_all(&tmp)?;
+                let r = self.fetch_rpcs3(&tmp, tools).and_then(|exe| self.decrypt_in(&tmp, game, &exe, true));
+                (r, "Decrypted; the temporary RPCS3 was deleted")
+            }
+            _ => return Err("A decrypted EMAIN.ELF is needed. Let setup make it, or choose your own.".into()),
+        };
+        let removed = fs::remove_dir_all(&tmp); // our own temporary folder
         result?;
-        self.step("executable", "done", "Decrypted with your RPCS3");
+        if removed.is_err() {
+            self.log(format!("Could not delete the temporary folder {}; you can delete it yourself", tmp.display()));
+            self.step("executable", "done", "Decrypted");
+        } else {
+            self.step("executable", "done", detail);
+        }
         Ok(())
     }
 
-    fn decrypt_in(&self, tmp: &Path, game: &Path, rpcs3: &Path) -> Result<(), Stop> {
-        fs::copy(game.join("USRDIR").join("EMAIN.SELF"), tmp.join("EMAIN.SELF"))?;
+    /// Runs a helper with its output in logs/<name>.out and .err. Cancelling
+    /// setup, or running past the limit, stops it. tick runs while it works.
+    fn run_tool(&self, cmd: &mut Command, name: &str, limit: Duration, tick: impl Fn()) -> Result<ExitStatus, Stop> {
         fs::create_dir_all(self.paths.logs())?;
-        let out = File::create(self.paths.logs().join("decrypt.out"))?;
-        let err = File::create(self.paths.logs().join("decrypt.err"))?;
-        let mut cmd = std::process::Command::new(rpcs3);
-        cmd.arg("--decrypt").arg(tmp.join("EMAIN.SELF")).current_dir(rpcs3.parent().unwrap_or(Path::new(".")))
-            .stdout(out).stderr(err);
-        let mut child = hidden(&mut cmd).spawn()?;
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(File::create(self.paths.logs().join(format!("{name}.out")))?)
+            .stderr(File::create(self.paths.logs().join(format!("{name}.err")))?);
+        let mut child = hidden(cmd).spawn()?;
         let t0 = Instant::now();
-        let status = loop {
+        loop {
             if let Some(s) = child.try_wait()? {
-                break s;
+                return Ok(s);
             }
-            if self.cancel.load(Ordering::Relaxed) {
-                let _ = child.kill(); // the RPCS3 we started
+            let cancelled = self.cancel.load(Ordering::Relaxed);
+            if cancelled || t0.elapsed() > limit {
+                let _ = child.kill(); // the helper we started
                 let _ = child.wait();
-                return Err(Stop::Cancelled);
+                return Err(if cancelled {
+                    Stop::Cancelled
+                } else {
+                    format!("Setup gave up after {} minutes. See logs\\{name}.err.", limit.as_secs() / 60).into()
+                });
             }
-            if t0.elapsed() > Duration::from_secs(600) {
-                let _ = child.kill(); // the RPCS3 we started
-                return Err("RPCS3 did not finish decrypting within 10 minutes. See logs\\decrypt.err.".into());
+            tick();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Downloads one pinned file into dir and checks it.
+    fn download(&self, what: &str, pin: &Pinned, dir: &Path, name: &str) -> Result<(), Stop> {
+        let file = dir.join(name);
+        let t0 = Instant::now();
+        let mut cmd = Command::new(system_tool("curl.exe"));
+        cmd.current_dir(dir)
+            .args(["--fail", "--location", "--silent", "--show-error", "--proto", "=https", "--proto-redir", "=https"])
+            .args(["--connect-timeout", "30", "--speed-limit", "1000", "--speed-time", "60", "--retry", "2"])
+            .args(["--user-agent", "slipstream-setup", "--output", name, &pin.url]);
+        let status = self.run_tool(&mut cmd, "download", Duration::from_secs(3600), || {
+            let done = file_size(&file).unwrap_or(0).min(pin.bytes);
+            self.progress(done, pin.bytes, done as f64 / t0.elapsed().as_secs_f64().max(1e-3));
+        });
+        self.progress(0, 0, 0.0);
+        if !status?.success() {
+            return Err(format!("{what} could not be downloaded. Check your internet connection and try again, or choose your own \
+                                EMAIN.ELF or rpcs3.exe. Details are in logs\\download.err.").into());
+        }
+        if !matches_pin(&file, pin) {
+            return Err(format!("The {what} download was incomplete or is not the expected file, so it was not used. Try again.").into());
+        }
+        Ok(())
+    }
+
+    /// Fetches, checks and unpacks RPCS3 under tmp. Returns its rpcs3.exe.
+    fn fetch_rpcs3(&self, tmp: &Path, tools: &Tools) -> Result<PathBuf, Stop> {
+        let dir = tmp.join("rpcs3");
+        fs::create_dir_all(&dir)?;
+        match &tools.archive {
+            Some(local) => {
+                if !matches_pin(local, &tools.rpcs3) {
+                    return Err(format!("{} is not the RPCS3 build this launcher expects.", local.display()).into());
+                }
+                fs::copy(local, tmp.join("rpcs3.7z"))?;
             }
-            std::thread::sleep(Duration::from_millis(200));
-        };
+            None => {
+                self.step("executable", "active", "Downloading RPCS3 from its official GitHub page");
+                self.download("RPCS3", &tools.rpcs3, tmp, "rpcs3.7z")?;
+            }
+        }
+        self.step("executable", "active", "Unpacking RPCS3");
+        let exe = dir.join("rpcs3.exe");
+        // Relative names: some Windows versions of tar cannot open paths with
+        // letters outside the system code page, such as a user name.
+        let limit = Duration::from_secs(600);
+        let tar = system_tool("tar.exe");
+        if tar.is_file() {
+            self.run_tool(Command::new(tar).args(["-xf", "../rpcs3.7z"]).current_dir(&dir), "unpack", limit, || {})?;
+        }
+        if !exe.is_file() {
+            // Windows 10's tar cannot read .7z.
+            self.download("The 7-Zip extractor", &tools.sevenzip, tmp, "7zr.exe")?;
+            self.run_tool(Command::new(tmp.join("7zr.exe")).args(["x", "-y", "../rpcs3.7z"]).current_dir(&dir), "unpack", limit, || {})?;
+        }
+        if !exe.is_file() {
+            return Err("RPCS3 could not be unpacked. See logs\\unpack.err, and check the free space on your system drive.".into());
+        }
+        Ok(exe)
+    }
+
+    fn decrypt_in(&self, tmp: &Path, game: &Path, rpcs3: &Path, fetched: bool) -> Result<(), Stop> {
+        self.step("executable", "active", "Decrypting a temporary copy of the executable");
+        let selfp = tmp.join("EMAIN.SELF");
+        fs::copy(game.join("USRDIR").join("EMAIN.SELF"), &selfp)?;
+        let mut cmd = Command::new(rpcs3);
+        if fetched {
+            cmd.arg("--allow-any-location"); // RPCS3 refuses to run from a temporary folder otherwise
+        }
+        cmd.arg("--decrypt").arg(&selfp).current_dir(rpcs3.parent().unwrap_or(Path::new(".")));
+        let status = self.run_tool(&mut cmd, "decrypt", Duration::from_secs(600), || {})?;
+        if status.code() == Some(STATUS_DLL_NOT_FOUND) {
+            return Err("RPCS3 needs the Microsoft Visual C++ runtime, which this PC does not have. Install it from \
+                        https://aka.ms/vs/17/release/vc_redist.x64.exe and try again.".into());
+        }
         let produced = fs::read_dir(tmp)?.flatten().map(|e| e.path())
             .find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("elf")));
         let produced = match produced {
             Some(p) if status.success() => p,
-            _ => return Err("RPCS3 could not decrypt EMAIN.SELF. See logs\\decrypt.err, or decrypt it with \
-                             RPCS3's Utilities > Decrypt PS3 Binaries and choose the result.".into()),
+            _ => return Err("RPCS3 could not decrypt EMAIN.SELF. See logs\\decrypt.err.".into()),
         };
         let (ok, detail) = check_elf(&produced, &self.target);
         if !ok {
@@ -454,7 +564,8 @@ mod tests {
     pub static CANCEL_BIG_COPIES: AtomicBool = AtomicBool::new(false);
 
     fn run(paths: &Paths, t: &Target, src: &Path, elf: Option<&Path>, mode: Mode) -> Value {
-        SetupJob::start(paths.clone(), t.clone(), src.into(), elf.map(Into::into), None, mode).wait()
+        let exe = elf.map(|e| Executable::Elf(e.into())).unwrap_or(Executable::None);
+        SetupJob::start(paths.clone(), t.clone(), src.into(), exe, mode).wait()
     }
 
     #[test]
@@ -535,9 +646,144 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let paths = Paths::new(root, None);
         CANCEL_BIG_COPIES.store(true, Ordering::Relaxed);
-        let st = SetupJob::start(paths.clone(), t, disc, None, None, Mode::Copy).wait();
+        let st = SetupJob::start(paths.clone(), t, disc, Executable::None, Mode::Copy).wait();
         CANCEL_BIG_COPIES.store(false, Ordering::Relaxed);
         assert_eq!(st["cancelled"], json!(true), "{st}");
         assert!(!paths.gtvol().exists() && !paths.gtvol().with_file_name("GT.VOL.part").exists());
+    }
+
+    /// A stand-in rpcs3.exe, zipped, with the pins that make it genuine. It
+    /// writes `answer` as EMAIN.elf beside the SELF it is told to decrypt.
+    fn fake_tools(dir: &Path, answer: &[u8]) -> Tools {
+        let w = dir.join("fake-rpcs3");
+        fs::create_dir_all(&w).unwrap();
+        fs::write(w.join("answer.bin"), answer).unwrap();
+        fs::write(w.join("rpcs3.rs"), r#"fn main() {
+            let a: Vec<String> = std::env::args().skip(1).collect();
+            assert_eq!(&a[..2], ["--allow-any-location", "--decrypt"]);
+            let p = std::path::Path::new(&a[2]);
+            assert!(std::fs::read(p).unwrap().starts_with(b"SCE\0"));
+            std::fs::write(p.with_extension("elf"), include_bytes!("answer.bin")).unwrap();
+        }"#).unwrap();
+        let rustc = Path::new(env!("CARGO")).with_file_name("rustc.exe");
+        assert!(Command::new(rustc).args(["rpcs3.rs", "-o", "rpcs3.exe"]).current_dir(&w).status().unwrap().success());
+        assert!(Command::new(system_tool("tar.exe")).args(["-a", "-cf", "rpcs3.zip", "rpcs3.exe"]).current_dir(&w).status().unwrap().success());
+        let archive = w.join("rpcs3.zip");
+        let pin = Pinned { url: "https://invalid.example/rpcs3.7z".into(), sha256: sha256_file(&archive).unwrap(), bytes: file_size(&archive).unwrap() };
+        Tools { sevenzip: pin.clone(), rpcs3: pin, archive: Some(archive) }
+    }
+
+    /// Held by tests that decrypt, so decrypt_leftovers sees only its own.
+    static DECRYPTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn decrypt_leftovers() -> Vec<PathBuf> {
+        let mine = format!("slipstream-decrypt-{}-", std::process::id());
+        fs::read_dir(std::env::temp_dir()).unwrap().flatten().map(|e| e.path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&mine)).collect()
+    }
+
+    #[test]
+    fn setup_fetches_rpcs3_decrypts_and_cleans_up() {
+        let _one = DECRYPTING.lock().unwrap_or_else(|e| e.into_inner());
+        let d = TempDir::new("fetch");
+        let disc = d.path().join("disc");
+        let (t, elf) = fake_disc(&disc, "BCUS98296", "01.00", false, 4096);
+        let go = |name: &str, tools: Tools| {
+            let root = d.path().join(name);
+            fs::create_dir_all(&root).unwrap();
+            let paths = Paths::new(root, None);
+            let st = SetupJob::start(paths.clone(), t.clone(), disc.clone(), Executable::Fetch(tools), Mode::Auto).wait();
+            (paths, st)
+        };
+        let good = fake_tools(d.path(), &elf);
+        let (paths, st) = go("ok", good.clone());
+        assert_eq!(st["done"], json!(true), "{st}");
+        assert_eq!(fs::read(paths.elf()).unwrap(), elf);
+        assert!(st["steps"][1]["detail"].as_str().unwrap().contains("deleted"));
+
+        // A changed archive is never unpacked or run.
+        let mut changed = good.clone();
+        changed.rpcs3.sha256 = "0".repeat(64);
+        let (paths, st) = go("changed", changed);
+        assert!(st["error"].as_str().unwrap().contains("not the RPCS3 build"), "{st}");
+        assert!(!paths.elf().exists() && !paths.logs().join("decrypt.out").exists());
+
+        // No connection: a clear way forward, nothing installed.
+        let mut offline = good;
+        offline.archive = None;
+        let (paths, st) = go("offline", offline);
+        assert!(st["error"].as_str().unwrap().contains("Check your internet connection"), "{st}");
+        assert!(!paths.elf().exists());
+
+        // A decrypt that gives the wrong executable is refused.
+        let (paths, st) = go("wrong", fake_tools(&d.path().join("w"), b"\x7fELF wrong"));
+        assert!(st["error"].as_str().unwrap().contains("does not match"), "{st}");
+        assert!(!paths.elf().exists());
+
+        assert_eq!(decrypt_leftovers(), Vec::<PathBuf>::new());
+    }
+
+    /// Cancelling while a helper runs (a download, the decrypt) stops that
+    /// helper at once and deletes the temporary folder.
+    #[test]
+    fn cancel_stops_the_decrypt() {
+        let _one = DECRYPTING.lock().unwrap_or_else(|e| e.into_inner());
+        let d = TempDir::new("fetchcancel");
+        let disc = d.path().join("disc");
+        let (t, _) = fake_disc(&disc, "BCUS98296", "01.00", false, 4096);
+        let w = d.path().join("slow");
+        fs::create_dir_all(&w).unwrap();
+        fs::write(w.join("rpcs3.rs"), r#"fn main() { std::thread::sleep(std::time::Duration::from_secs(60)) }"#).unwrap();
+        let rustc = Path::new(env!("CARGO")).with_file_name("rustc.exe");
+        assert!(Command::new(rustc).args(["rpcs3.rs", "-o", "rpcs3.exe"]).current_dir(&w).status().unwrap().success());
+        let root = d.path().join("root");
+        fs::create_dir_all(&root).unwrap();
+        let paths = Paths::new(root, None);
+        let exe = w.join("rpcs3.exe");
+        let job = SetupJob::start(paths.clone(), t, disc, Executable::Rpcs3(exe.clone()), Mode::Auto);
+        let t0 = Instant::now();
+        while !paths.logs().join("decrypt.err").exists() && t0.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        job.cancel.store(true, Ordering::Relaxed);
+        let st = job.wait();
+        assert_eq!(st["cancelled"], json!(true), "{st}");
+        assert!(t0.elapsed() < Duration::from_secs(25) && !paths.elf().exists());
+        fs::remove_file(&exe).expect("the helper is no longer running");
+        assert_eq!(decrypt_leftovers(), Vec::<PathBuf>::new());
+    }
+
+    /// The real thing: downloads the pinned RPCS3 (36 MB) and decrypts the
+    /// real EMAIN.SELF. Only small files are copied from the disc; GT.VOL is
+    /// a stand-in. Run it with SLIPSTREAM_TEST_DISC=<folder with PS3_GAME>:
+    ///     cargo test live_decrypt -- --ignored --nocapture
+    #[test]
+    #[ignore = "needs the player's own disc copy and downloads RPCS3"]
+    fn live_decrypt() {
+        let _one = DECRYPTING.lock().unwrap_or_else(|e| e.into_inner());
+        let real = find_ps3_game(Path::new(&std::env::var_os("SLIPSTREAM_TEST_DISC").expect("SLIPSTREAM_TEST_DISC is set"))).unwrap();
+        let d = TempDir::new("live");
+        let game = d.path().join("disc").join("PS3_GAME");
+        fs::create_dir_all(game.join("USRDIR")).unwrap();
+        fs::copy(real.join("PARAM.SFO"), game.join("PARAM.SFO")).unwrap();
+        fs::copy(real.join("USRDIR").join("EMAIN.SELF"), game.join("USRDIR").join("EMAIN.SELF")).unwrap();
+        fs::write(game.join("USRDIR").join("GT.VOL"), [0u8; 4096]).unwrap();
+        let mut t = Target::locked();
+        t.gtvol_bytes = 4096;
+        let root = d.path().join("root");
+        fs::create_dir_all(&root).unwrap();
+        let paths = Paths::new(root, None);
+        let job = SetupJob::start(paths.clone(), t.clone(), d.path().join("disc"), Executable::Fetch(Tools::pinned()), Mode::Copy);
+        while job.running() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let st = job.snapshot();
+        println!("{}", serde_json::to_string_pretty(&st).unwrap());
+        for name in ["download.err", "unpack.err", "decrypt.out", "decrypt.err"] {
+            println!("--- {name}\n{}", String::from_utf8_lossy(&fs::read(paths.logs().join(name)).unwrap_or_default()));
+        }
+        assert_eq!(st["done"], json!(true));
+        assert!(check_elf(&paths.elf(), &t).0);
+        assert_eq!(decrypt_leftovers(), Vec::<PathBuf>::new());
     }
 }

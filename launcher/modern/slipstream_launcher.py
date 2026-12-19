@@ -11,8 +11,10 @@ chromeless Microsoft Edge window. It does three things:
       input/pkg/PARAM.SFO
       input/pkg/USRDIR/GT.VOL    hard link when possible, else a copy
       input/target               "BCUS98296"
-  Nothing is downloaded. Decryption uses a decrypted EMAIN.ELF the player
-  already has, or the player's own rpcs3.exe (--decrypt on a temporary copy).
+  The decrypted EMAIN.ELF comes from the player, or RPCS3 makes it from a
+  temporary copy (--decrypt): the player's own rpcs3.exe, or the official
+  build pinned in config/slipstream-player.json, which setup downloads, checks
+  (SHA-256), uses once and deletes. RPCS3 holds the PS3 keys; none are here.
 * Settings: reads and edits gt6_settings.toml line by line, keeping comments
   and keys it does not know. settings_schema.json lists what it shows.
 * Play: starts build/gt6.exe with GT6_ROOT and GT6_SETTINGS set.
@@ -46,6 +48,8 @@ HERE = Path(__file__).resolve().parent
 UI_DIR = HERE / "ui"
 REPO = HERE.parent.parent
 SCHEMA_FILE = HERE / "settings_schema.json"
+PINS_FILE = REPO / "config" / "slipstream-player.json"
+SYSTEM32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 VERSION = "1.0.0"
 
 # The locked target, from docs/TARGET.md. Change both together.
@@ -248,7 +252,7 @@ def inspect_game_dir(game: Path) -> dict:
     checks.append({"id": "decrypted", "label": "Decrypted executable", "ok": True, "optional": True,
                    "found": bool(report["elf_path"]),
                    "detail": "Found beside the disc files" if report["elf_path"] else
-                   "Not found. You will be asked for it, or for RPCS3 to make it, next."})
+                   "Not found. Setup can make it for you, next."})
 
     report["ok"] = id_ok and ver_ok and vol_ok and self_ok
     return report
@@ -261,7 +265,7 @@ def check_elf(path: Path) -> dict:
     if size != TARGET["elf_bytes"] or sha256_file(path) != TARGET["elf_sha256"]:
         head = path.open("rb").read(4)
         if head == b"SCE\0":
-            return {"ok": False, "detail": "That is the encrypted EMAIN.SELF. Choose the decrypted EMAIN.ELF, or let RPCS3 decrypt it."}
+            return {"ok": False, "detail": "That is the encrypted EMAIN.SELF. Choose the decrypted EMAIN.ELF, or let setup make it for you."}
         return {"ok": False, "detail": f"This executable does not match the {TARGET['title_id']} {TARGET['app_ver']} disc executable."}
     return {"ok": True, "detail": "Matches the expected decrypted executable"}
 
@@ -536,12 +540,27 @@ class Cancelled(Exception):
     pass
 
 
+def pinned_tools() -> dict:
+    """The tools setup may download, and their expected size and SHA-256."""
+    v = json.loads(PINS_FILE.read_text(encoding="utf-8"))
+    pins = {n: {k: v[f"{n}_{k}"] for k in ("url", "sha256", "bytes")} for n in ("rpcs3", "sevenzip")}
+    # A local copy of the same archive, for offline use. It is checked too.
+    pins["archive"] = os.environ.get("SLIPSTREAM_RPCS3_ARCHIVE", "")
+    return pins
+
+
+def matches_pin(file: Path, pin: dict) -> bool:
+    return file.is_file() and file.stat().st_size == pin["bytes"] and sha256_file(file) == pin["sha256"]
+
+
 class SetupJob:
-    def __init__(self, paths: Paths, source: str, elf: str, rpcs3: str, mode: str):
+    def __init__(self, paths: Paths, source: str, elf: str, rpcs3: str, mode: str,
+                 fetch: bool = False):
         self.paths = paths
         self.source = Path(source)
         self.elf = Path(elf) if elf else None
         self.rpcs3 = Path(rpcs3) if rpcs3 else None
+        self.fetch = fetch
         self.mode = mode if mode in ("auto", "link", "copy") else "auto"
         self.cancel_flag = threading.Event()
         self.lock = threading.Lock()
@@ -674,33 +693,110 @@ class SetupJob:
                 return
             if where == "the file you chose":
                 raise SetupError(check_elf(path)["detail"])
-        if not self.rpcs3:
-            raise SetupError("A decrypted EMAIN.ELF is needed. Choose it, or choose your rpcs3.exe to make one.")
-        if not check_rpcs3(self.rpcs3)["ok"]:
+        if self.rpcs3 and not check_rpcs3(self.rpcs3)["ok"]:
             raise SetupError(check_rpcs3(self.rpcs3)["detail"])
-        self._log("Decrypting a temporary copy with RPCS3")
-        with tempfile.TemporaryDirectory(prefix="slipstream-decrypt-") as tmpdir:
-            tmp = Path(tmpdir)
-            shutil.copyfile(game / "USRDIR" / "EMAIN.SELF", tmp / "EMAIN.SELF")
-            self.paths.logs.mkdir(exist_ok=True)
-            with open(self.paths.logs / "decrypt.out", "w") as out, open(self.paths.logs / "decrypt.err", "w") as err:
+        if not self.rpcs3 and not self.fetch:
+            raise SetupError("A decrypted EMAIN.ELF is needed. Let setup make it, or choose your own.")
+        tmp = Path(tempfile.mkdtemp(prefix="slipstream-decrypt-"))
+        try:
+            rpcs3 = self.rpcs3 or self._fetch_rpcs3(tmp)
+            self._decrypt_in(tmp, game, rpcs3)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)  # our own temporary folder
+        if tmp.exists():
+            self._log(f"Could not delete the temporary folder {tmp}; you can delete it yourself")
+            self._step("executable", "done", "Decrypted")
+        else:
+            self._step("executable", "done", "Decrypted with your RPCS3" if self.rpcs3
+                       else "Decrypted; the temporary RPCS3 was deleted")
+
+    def _run_tool(self, args: list, cwd: Path, name: str, limit: float, tick=lambda: None) -> int:
+        """Runs a helper with its output in logs/<name>.out and .err. Cancelling
+        setup, or running past the limit, stops it. tick runs while it works."""
+        self.paths.logs.mkdir(exist_ok=True)
+        with open(self.paths.logs / f"{name}.out", "w") as out, open(self.paths.logs / f"{name}.err", "w") as err:
+            child = subprocess.Popen([str(a) for a in args], cwd=str(cwd), stdin=subprocess.DEVNULL,
+                                     stdout=out, stderr=err, creationflags=CREATE_NO_WINDOW)
+            t0 = time.time()
+            while True:
                 try:
-                    r = subprocess.run([str(self.rpcs3), "--decrypt", str(tmp / "EMAIN.SELF")],
-                                       cwd=str(self.rpcs3.parent), stdout=out, stderr=err, timeout=600,
-                                       creationflags=CREATE_NO_WINDOW)
+                    return child.wait(0.1)
                 except subprocess.TimeoutExpired:
-                    raise SetupError("RPCS3 did not finish decrypting within 10 minutes. See logs\\decrypt.err.")
-            produced = next((p for p in tmp.iterdir() if p.suffix.lower() == ".elf"), None)
-            if r.returncode != 0 or not produced:
-                raise SetupError("RPCS3 could not decrypt EMAIN.SELF. See logs\\decrypt.err, or decrypt it with "
-                                 "RPCS3's Utilities > Decrypt PS3 Binaries and choose the result.")
-            res = check_elf(produced)
-            if not res["ok"]:
-                raise SetupError("RPCS3 produced an executable that does not match: " + res["detail"])
-            tmp_dest = dest.with_name("EMAIN.ELF.part")
-            shutil.copyfile(produced, tmp_dest)
-            os.replace(tmp_dest, dest)
-        self._step("executable", "done", "Decrypted with your RPCS3")
+                    pass
+                late = time.time() - t0 > limit
+                if late or self.cancel_flag.is_set():
+                    child.kill()  # the helper we started
+                    child.wait()
+                    if late:
+                        raise SetupError(f"Setup gave up after {limit / 60:.0f} minutes. See logs\\{name}.err.")
+                    raise Cancelled()
+                tick()
+
+    def _download(self, what: str, pin: dict, folder: Path, name: str):
+        """Downloads one pinned file into folder and checks it."""
+        file = folder / name
+        t0 = time.time()
+
+        def tick():
+            done = min(file.stat().st_size if file.exists() else 0, pin["bytes"])
+            self._progress(done, pin["bytes"], done / max(time.time() - t0, 1e-3))
+        try:
+            code = self._run_tool(
+                [SYSTEM32 / "curl.exe", "--fail", "--location", "--silent", "--show-error",
+                 "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "30",
+                 "--speed-limit", "1000", "--speed-time", "60", "--retry", "2",
+                 "--user-agent", "slipstream-setup", "--output", name, pin["url"]], folder, "download", 3600, tick)
+        finally:
+            self._progress(0, 0, 0)
+        if code != 0:
+            raise SetupError(f"{what} could not be downloaded. Check your internet connection and try again, or choose "
+                             "your own EMAIN.ELF or rpcs3.exe. Details are in logs\\download.err.")
+        if not matches_pin(file, pin):
+            raise SetupError(f"The {what} download was incomplete or is not the expected file, so it was not used. Try again.")
+
+    def _fetch_rpcs3(self, tmp: Path) -> Path:
+        """Fetches, checks and unpacks RPCS3 under tmp. Returns its rpcs3.exe."""
+        pins = pinned_tools()
+        folder = tmp / "rpcs3"
+        folder.mkdir()
+        if pins["archive"]:
+            if not matches_pin(Path(pins["archive"]), pins["rpcs3"]):
+                raise SetupError(f"{pins['archive']} is not the RPCS3 build this launcher expects.")
+            shutil.copyfile(pins["archive"], tmp / "rpcs3.7z")
+        else:
+            self._step("executable", "active", "Downloading RPCS3 from its official GitHub page")
+            self._download("RPCS3", pins["rpcs3"], tmp, "rpcs3.7z")
+        self._step("executable", "active", "Unpacking RPCS3")
+        exe = folder / "rpcs3.exe"
+        # Relative names: some Windows versions of tar cannot open paths with
+        # letters outside the system code page, such as a user name.
+        if (SYSTEM32 / "tar.exe").is_file():
+            self._run_tool([SYSTEM32 / "tar.exe", "-xf", "../rpcs3.7z"], folder, "unpack", 600)
+        if not exe.is_file():  # Windows 10's tar cannot read .7z
+            self._download("The 7-Zip extractor", pins["sevenzip"], tmp, "7zr.exe")
+            self._run_tool([tmp / "7zr.exe", "x", "-y", "../rpcs3.7z"], folder, "unpack", 600)
+        if not exe.is_file():
+            raise SetupError("RPCS3 could not be unpacked. See logs\\unpack.err, and check the free space on your system drive.")
+        return exe
+
+    def _decrypt_in(self, tmp: Path, game: Path, rpcs3: Path):
+        self._step("executable", "active", "Decrypting a temporary copy of the executable")
+        shutil.copyfile(game / "USRDIR" / "EMAIN.SELF", tmp / "EMAIN.SELF")
+        # RPCS3 refuses to run from a temporary folder without the switch.
+        args = [rpcs3] + ([] if self.rpcs3 else ["--allow-any-location"]) + ["--decrypt", tmp / "EMAIN.SELF"]
+        code = self._run_tool(args, rpcs3.parent, "decrypt", 600)
+        if code == 0xC0000135:  # STATUS_DLL_NOT_FOUND
+            raise SetupError("RPCS3 needs the Microsoft Visual C++ runtime, which this PC does not have. Install it from "
+                             "https://aka.ms/vs/17/release/vc_redist.x64.exe and try again.")
+        produced = next((p for p in tmp.iterdir() if p.suffix.lower() == ".elf"), None)
+        if code != 0 or not produced:
+            raise SetupError("RPCS3 could not decrypt EMAIN.SELF. See logs\\decrypt.err.")
+        res = check_elf(produced)
+        if not res["ok"]:
+            raise SetupError("RPCS3 produced an executable that does not match: " + res["detail"])
+        part = self.paths.elf.with_name("EMAIN.ELF.part")
+        shutil.copyfile(produced, part)
+        os.replace(part, self.paths.elf)
 
     def _place_data(self, game: Path, from_iso: bool):
         src_vol = game / "USRDIR" / "GT.VOL"
@@ -836,8 +932,7 @@ if mode == 'folder':
     p = filedialog.askdirectory(mustexist=True, **kw)
 else:
     types = {'iso': [('Disc image', '*.iso'), ('All files', '*.*')],
-             'elf': [('Decrypted executable', '*.elf'), ('All files', '*.*')],
-             'rpcs3': [('RPCS3', 'rpcs3.exe')]}[mode]
+             'elf': [('EMAIN.ELF or rpcs3.exe', '*.elf *.exe'), ('All files', '*.*')]}[mode]
     p = filedialog.askopenfilename(filetypes=types, **kw)
 sys.stdout.write(p or '')
 """
@@ -845,8 +940,7 @@ sys.stdout.write(p or '')
 PICK_TITLES = {
     "iso": "Choose your disc image (.iso)",
     "folder": "Choose the folder you extracted your disc to",
-    "elf": "Choose the decrypted EMAIN.ELF",
-    "rpcs3": "Choose rpcs3.exe",
+    "elf": "Choose EMAIN.ELF or rpcs3.exe",
 }
 
 
@@ -982,7 +1076,8 @@ class App:
                 return 409, {"error": "Close the game before running setup."}
             self.job = SetupJob(p, str(body.get("source", "")).strip().strip('"'),
                                 str(body.get("elf", "")).strip().strip('"'),
-                                str(body.get("rpcs3", "")).strip().strip('"'), str(body.get("mode", "auto")))
+                                str(body.get("rpcs3", "")).strip().strip('"'), str(body.get("mode", "auto")),
+                                fetch=body.get("fetch") is True)
             self.job.thread.start()
             return 200, self.job.snapshot()
         if route == "setup/status" and method == "GET":

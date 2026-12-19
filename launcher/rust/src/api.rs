@@ -6,7 +6,8 @@ use crate::disc::{check_elf, check_rpcs3, dismount_iso, find_ps3_game, inspect_g
 use crate::game::Game;
 use crate::paths::{installed_state, Paths};
 use crate::settings::{self, Settings};
-use crate::setup::{Mode, SetupJob};
+use crate::fetch::Tools;
+use crate::setup::{Executable, Mode, SetupJob};
 use crate::target::Target;
 use crate::util::{clean_path, free_bytes, local_app_dir, same_volume};
 use serde_json::{json, Map, Value};
@@ -157,7 +158,13 @@ impl App {
                     return Ok((409, json!({"error": "Close the game before running setup."})));
                 }
                 let opt = |k: &str| Some(s(k)).filter(|v| !v.trim().is_empty()).map(|v| clean_path(&v));
-                let job = SetupJob::start(p.clone(), self.target.clone(), clean_path(&s("source")), opt("elf"), opt("rpcs3"), Mode::parse(&s("mode")));
+                let exe = match (opt("elf"), opt("rpcs3")) {
+                    (Some(e), _) => Executable::Elf(e),
+                    (_, Some(r)) => Executable::Rpcs3(r),
+                    _ if body["fetch"] == json!(true) => Executable::Fetch(Tools::pinned()),
+                    _ => Executable::None,
+                };
+                let job = SetupJob::start(p.clone(), self.target.clone(), clean_path(&s("source")), exe, Mode::parse(&s("mode")));
                 *self.job.lock().unwrap_or_else(|e| e.into_inner()) = Some(job.clone());
                 Ok((200, job.snapshot()))
             }
@@ -287,8 +294,7 @@ fn pick(mode: &str, parent: Option<isize>) -> Result<String, String> {
     let picked = match mode {
         "iso" => d.set_title("Choose your disc image (.iso)").add_filter("Disc image", &["iso"]).add_filter("All files", &["*"]).pick_file(),
         "folder" => d.set_title("Choose the folder you extracted your disc to").pick_folder(),
-        "elf" => d.set_title("Choose the decrypted EMAIN.ELF").add_filter("Decrypted executable", &["elf"]).add_filter("All files", &["*"]).pick_file(),
-        "rpcs3" => d.set_title("Choose rpcs3.exe").add_filter("RPCS3", &["exe"]).pick_file(),
+        "elf" => d.set_title("Choose EMAIN.ELF or rpcs3.exe").add_filter("EMAIN.ELF or rpcs3.exe", &["elf", "exe"]).add_filter("All files", &["*"]).pick_file(),
         _ => return Err("unknown picker".into()),
     };
     Ok(picked.map(|p| p.display().to_string()).unwrap_or_default())

@@ -111,10 +111,12 @@ the game folder by itself when run from inside the checkout, or takes
 It opens a window with:
 
 - **First-time setup:** choose your own disc copy, as an `.iso` or the
-  extracted folder. The launcher checks that it is BCUS98296 v01.00, gets the
-  decrypted `EMAIN.ELF` (from beside the dump, from you, or made by your own
-  `rpcs3.exe`) and links or copies the game data into `input/`. Nothing is
-  downloaded and your disc files are not changed.
+  extracted folder. The launcher checks that it is BCUS98296 v01.00, makes the
+  decrypted `EMAIN.ELF` and links or copies the game data into `input/`. Your
+  disc files are not changed. To decrypt, it downloads the official RPCS3
+  (about 36 MB, pinned and checked by SHA-256), runs it once on a temporary
+  copy and deletes it. You can choose your own `EMAIN.ELF` or `rpcs3.exe`
+  instead, and then nothing is downloaded.
 - **Settings:** display, graphics, shaders, controls, keyboard keys, wheel,
   audio, gameplay and performance, saved to `gt6_settings.toml`.
 - **Play:** starts `build\gt6.exe` (build it first). Logs go to `logs\`.

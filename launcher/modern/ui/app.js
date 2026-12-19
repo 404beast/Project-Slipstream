@@ -109,7 +109,7 @@ const WSTEPS = [
   { id: "prefs", label: "Display" },
   { id: "install", label: "Set up" },
 ];
-const wiz = { step: "welcome", kind: "iso", report: null, exe: "elf", exeOk: false, mode: "link", prefs: {}, polling: null };
+const wiz = { step: "welcome", kind: "iso", report: null, exe: "fetch", mode: "link", prefs: {}, polling: null };
 
 function renderStepper() {
   const idx = WSTEPS.findIndex((s) => s.id === wiz.step);
@@ -173,15 +173,19 @@ async function browse(mode, input, after) {
   } catch (e) { toast(e.message, true); }
 }
 
+const isRpcs3 = (path) => /(^|[\\/])rpcs3\.exe"?$/i.test(path);
+const ownExe = () => wiz.report?.needs_executable && wiz.exe === "own" ? $("#exe-path").value.trim() : "";
+
 async function checkExe() {
   const path = $("#exe-path").value.trim();
   const ul = $("#exe-checks");
-  wiz.exeOk = false; $("#exe-next").disabled = true;
+  $("#exe-next").disabled = true;
   if (!path) { ul.replaceChildren(); return; }
   try {
-    const r = await api(wiz.exe === "elf" ? "check-elf" : "check-rpcs3", { path });
-    renderChecks(ul, [{ label: wiz.exe === "elf" ? "Executable" : "RPCS3", ok: r.ok, detail: r.detail }]);
-    wiz.exeOk = r.ok; $("#exe-next").disabled = !r.ok;
+    const r = await api(isRpcs3(path) ? "check-rpcs3" : "check-elf", { path });
+    if (wiz.exe !== "own" || path !== $("#exe-path").value.trim()) return; // changed while checking
+    renderChecks(ul, [{ label: isRpcs3(path) ? "RPCS3" : "Executable", ok: r.ok, detail: r.detail }]);
+    $("#exe-next").disabled = !r.ok;
   } catch (e) { renderChecks(ul, [{ label: "Problem", ok: false, detail: e.message }]); }
 }
 
@@ -218,8 +222,9 @@ async function renderPrefs() {
 async function startInstall() {
   const body = {
     source: $("#source-path").value.trim(),
-    elf: wiz.report?.needs_executable && wiz.exe === "elf" ? $("#exe-path").value.trim() : "",
-    rpcs3: wiz.report?.needs_executable && wiz.exe === "rpcs3" ? $("#exe-path").value.trim() : "",
+    elf: isRpcs3(ownExe()) ? "" : ownExe(),
+    rpcs3: isRpcs3(ownExe()) ? ownExe() : "",
+    fetch: !!wiz.report?.needs_executable && wiz.exe === "fetch",
     mode: wiz.mode,
   };
   if (Object.keys(wiz.prefs).length) {
@@ -291,10 +296,12 @@ function initSetup() {
 
   $$("[data-exe]").forEach((o) => o.addEventListener("click", () => {
     wiz.exe = o.dataset.exe; setRadio(o.parentElement, "data-exe", wiz.exe);
-    $("#exe-path").value = ""; $("#exe-checks").replaceChildren(); $("#exe-next").disabled = true;
-    $("#exe-path").placeholder = wiz.exe === "elf" ? "C:\\…\\EMAIN.ELF" : "C:\\…\\rpcs3.exe";
+    const own = wiz.exe === "own";
+    $("#exe-own").hidden = !own; $("#exe-note").hidden = own;
+    $("#exe-checks").replaceChildren(); $("#exe-next").disabled = own;
+    if (own) checkExe();
   }));
-  $("#exe-browse").addEventListener("click", () => browse(wiz.exe, $("#exe-path"), checkExe));
+  $("#exe-browse").addEventListener("click", () => browse("elf", $("#exe-path"), checkExe));
   let exeTimer;
   $("#exe-path").addEventListener("input", () => { clearTimeout(exeTimer); exeTimer = setTimeout(checkExe, 400); });
   $("#exe-next").addEventListener("click", () => wizGo("data"));

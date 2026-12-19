@@ -2,6 +2,37 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-19 - Launcher: setup makes EMAIN.ELF by itself
+
+- **Symptom.** First-time setup asked the player for a decrypted `EMAIN.ELF`
+  or their own `rpcs3.exe`, so most players had to install RPCS3 first.
+- **Change.** The executable step now defaults to "Make it for me". Setup
+  downloads the official RPCS3, checks its size and SHA-256, unpacks it in a
+  temporary folder, runs `--decrypt` on a copy of `EMAIN.SELF`, checks the
+  ELF's SHA-256, installs it and deletes the folder, also after a failure or
+  a cancel. "Use my own file" takes an `EMAIN.ELF` or an `rpcs3.exe`.
+- **Why not decrypt in the launcher.** That needs Sony's keys in our code.
+  The inherited GT5 launcher fetches RPCS3 the same way, and the pins are
+  shared with it (`rpcs3_*`, `sevenzip_*` in `config/slipstream-player.json`).
+  7-Zip's extractor is fetched only where Windows' tar cannot read `.7z`.
+- **Offline.** `SLIPSTREAM_RPCS3_ARCHIVE=<file>` uses a local copy of the same
+  pinned archive.
+- **Checked.** `cargo test` (17) and `scripts/test/launcher_modern.py`, with
+  stand-ins for RPCS3: success, no connection, changed archive, wrong result,
+  cancel, clean-up. The page was clicked through on a fake disc.
+- **Checked live (Rust launcher, Windows 11).** The real download, then the
+  real RPCS3 (v0.0.43-20583) on the real `EMAIN.SELF`, with no PS3 firmware
+  installed in it: the ELF matched its SHA-256 and RPCS3 was deleted. 12 s in
+  all, 8 s of it the download. `decrypt.err` then holds two harmless "Log file
+  open failed" lines. To repeat: set `SLIPSTREAM_TEST_DISC` to a folder with
+  `PS3_GAME` and run `cargo test live_decrypt -- --ignored --nocapture`.
+- **Not yet checked.** The Python launcher's own download, the 7-Zip fallback
+  (Windows 10), and the whole setup by hand from an `.iso`.
+- **Files.** `launcher/rust/src/{fetch,setup,api,disc,main}.rs`,
+  `launcher/rust/build.rs`, `launcher/modern/slipstream_launcher.py`,
+  `launcher/modern/ui/{index.html,app.js}`, `scripts/test/launcher_modern.py`,
+  `README.md`.
+
 ## 2026-12-15 - Launcher: second design pass, removing the "AI-made" look
 
 - **Symptom:** the launcher looked generated. Compared against published lists

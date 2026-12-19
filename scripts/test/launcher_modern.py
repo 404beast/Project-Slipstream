@@ -76,8 +76,8 @@ def make_fake_disc(root: Path, title="BCUS98296", app_ver="01.00", with_elf=True
             "gtvol_bytes": vol_bytes, "_elf": elfb}
 
 
-def run_job(paths, source, elf="", rpcs3="", mode="auto") -> dict:
-    job = L.SetupJob(paths, str(source), elf, rpcs3, mode)
+def run_job(paths, source, elf="", rpcs3="", mode="auto", fetch=False) -> dict:
+    job = L.SetupJob(paths, str(source), elf, rpcs3, mode, fetch=fetch)
     job.thread.start()
     job.thread.join(30)
     return job.snapshot()
@@ -234,6 +234,53 @@ def test_setup_pipeline():
             check(not st["done"] and "does not match" in st["error"], "a wrong ELF is refused")
             check(L.check_elf(disc2 / "PS3_GAME" / "USRDIR" / "EMAIN.SELF")["detail"].startswith("That is the encrypted"),
                   "choosing the encrypted SELF gets a specific hint")
+
+            # Setup fetches RPCS3 itself. Offline here: the pins point nowhere,
+            # and a small archive stands in for the download.
+            arc = d / "rpcs3.zip"
+            import zipfile
+            with zipfile.ZipFile(arc, "w") as z:
+                z.writestr("rpcs3.exe", b"stand-in")
+            pin = {"url": "https://invalid.example/x", "sha256": L.sha256_file(arc), "bytes": arc.stat().st_size}
+            tools = {"rpcs3": pin, "sevenzip": pin, "archive": str(arc)}
+            real_pins, real_run = L.pinned_tools, L.SetupJob._run_tool
+            calls, used, answer = [], [], [fake["_elf"]]
+
+            def stand_in(job, args, cwd, name, limit, tick=lambda: None):
+                calls.append(name)
+                if name != "decrypt":
+                    return real_run(job, args, cwd, name, limit, tick)
+                used.append(Path(args[-1]).parent)
+                assert args[1:3] == ["--allow-any-location", "--decrypt"] and Path(args[0]).is_file()
+                Path(args[-1]).with_suffix(".elf").write_bytes(answer[0])
+                return 0
+            L.pinned_tools, L.SetupJob._run_tool = lambda: tools, stand_in
+            try:
+                def fetch_job(name):
+                    calls.clear()
+                    r = d / name
+                    r.mkdir()
+                    return L.Paths(r, None), run_job(L.Paths(r, None), disc2, fetch=True)
+                fp, st = fetch_job("fetch-ok")
+                check(st["done"] and fp.elf.read_bytes() == fake["_elf"], "setup fetches RPCS3 and makes EMAIN.ELF"
+                      + (f": {st['error']}" if st["error"] else ""))
+                check(used and not used[0].exists(), "the fetched RPCS3 is deleted afterwards")
+                answer[0] = b"\x7fELF wrong"
+                fp, st = fetch_job("fetch-wrong")
+                check("does not match" in st["error"] and not fp.elf.exists(), "a wrong decrypt result is refused")
+                check(not used[1].exists(), "and RPCS3 is deleted after a failure too")
+                tools["archive"] = ""
+                fp, st = fetch_job("fetch-offline")
+                check("Check your internet connection" in st["error"] and calls == ["download"], "no connection gives a clear message")
+                tools["archive"] = str(arc)
+                tools["rpcs3"] = dict(pin, sha256="0" * 64)
+                fp, st = fetch_job("fetch-changed")
+                check("not the RPCS3 build" in st["error"] and not calls, "a changed archive is never unpacked or run")
+            finally:
+                L.pinned_tools, L.SetupJob._run_tool = real_pins, real_run
+            pins = L.pinned_tools()
+            check(pins["rpcs3"]["url"].startswith("https://github.com/RPCS3/") and len(pins["rpcs3"]["sha256"]) == 64,
+                  "the pinned RPCS3 is an official build with a checksum")
 
             # Wrong game, wrong version, truncated data.
             for name, kw, expect in (("other", {"title": "BCES01893"}, "Only the US disc"),
