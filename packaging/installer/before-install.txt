@@ -1,0 +1,16 @@
+Project Slipstream is an unofficial fan project. It is not affiliated with or endorsed by Sony Interactive Entertainment or Polyphony Digital.
+
+THIS SETUP CONTAINS NO GAME.
+
+You need:
+  - your own copy of the supported game: US disc, BCUS98296, version 01.00, as an .iso or an extracted folder
+  - Windows 10 or 11, 64-bit, and a graphics card with Direct3D 12
+  - 16 GB of memory or more is recommended for the build
+  - about 6 GB of free space, plus 15 GB if your game data is copied rather than linked, plus about 10 GB if the free build tools (Visual Studio Build Tools, LLVM, Python) are not installed yet
+
+After setup:
+  1. The launcher asks for your disc copy and checks it.
+  2. Choose "Build the game". Your PC converts the game's program from your own disc and compiles it. This is done once, takes a while, and asks before installing any missing tool.
+  3. Choose Play.
+
+This is a pre-alpha: expect faults, and keep backups of saves you care about.

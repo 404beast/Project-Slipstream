@@ -157,6 +157,9 @@ impl App {
                 if self.game.running() {
                     return Ok((409, json!({"error": "Close the game before running setup."})));
                 }
+                if self.game.building() {
+                    return Ok((409, json!({"error": "Wait until the game is built."})));
+                }
                 let opt = |k: &str| Some(s(k)).filter(|v| !v.trim().is_empty()).map(|v| clean_path(&v));
                 let exe = match (opt("elf"), opt("rpcs3")) {
                     (Some(e), _) => Executable::Elf(e),
@@ -192,6 +195,13 @@ impl App {
                 }
                 Ok((200, self.game.start(&self.target)?))
             }
+            ("POST", "build") => {
+                if self.busy() {
+                    return Ok((409, json!({"error": "Wait for setup to finish."})));
+                }
+                self.game.start_build(&self.target)?;
+                Ok((200, json!({"ok": true})))
+            }
             ("GET", "game") => Ok((200, self.game.status())),
             ("POST", "open") => {
                 let dir = match s("what").as_str() {
@@ -224,7 +234,7 @@ impl App {
             "version": env!("CARGO_PKG_VERSION"),
             "target": self.target.to_json(),
             "installed": installed_state(p, &self.target, false),
-            "engine": {"path": p.exe.display().to_string(), "exists": p.exe.is_file(), "built": built},
+            "engine": {"path": p.exe.display().to_string(), "exists": p.exe.is_file(), "built": built, "building": self.game.building()},
             "root": p.root.display().to_string(),
             "settings_path": p.settings().display().to_string(),
             "game": self.game.status(),
@@ -360,6 +370,14 @@ mod tests {
         assert_eq!(r.status(), 400);
         assert!(String::from_utf8_lossy(r.body()).contains("Anti-aliasing"));
         assert_eq!(app.respond(&req("POST", "/api/play", json!({}))).status(), 400);
+        assert_eq!(st["engine"]["building"], json!(false));
+        let r = app.respond(&req("POST", "/api/build", json!({})));
+        assert_eq!(r.status(), 400);
+        assert!(String::from_utf8_lossy(r.body()).contains("build files are missing"));
+        std::fs::create_dir_all(d.path().join("scripts/player")).unwrap();
+        std::fs::write(d.path().join("scripts/player/build_game.ps1"), "exit 0").unwrap();
+        let r = app.respond(&req("POST", "/api/build", json!({})));
+        assert!(String::from_utf8_lossy(r.body()).contains("not set up yet"));
         let r = app.respond(&req("POST", "/api/inspect", json!({"source": d.path().join("nowhere").display().to_string()})));
         assert!(String::from_utf8_lossy(r.body()).contains("not a folder or an .iso"));
     }

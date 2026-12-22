@@ -1,6 +1,6 @@
 <p align="center">
   <img src="assets/banner.png" width="1280"
-       alt="Project Slipstream. Silver and red wordmark over a dark, rainy forest race track with red-and-white kerbs.">
+       alt="Project Slipstream. Silver wordmark with a red underline over a dark, misty forest race track with a castle ruin and red-and-white kerbs.">
 </p>
 
 # Project Slipstream
@@ -13,7 +13,7 @@
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D6)
 ![Direct3D 12](https://img.shields.io/badge/graphics-Direct3D%2012-555)
 
-**[Status](#status)** · **[Roadmap](#roadmap)** · **[Building from source](#building-from-source)** · **[Development log](docs/LOG.md)**
+**[Install](#install)** · **[Status](#status)** · **[Roadmap](#roadmap)** · **[Building from source](#building-from-source)** · **[Development log](docs/LOG.md)**
 
 Project Slipstream aims to bring **Gran Turismo 6** (PS3) to Windows x64 as a
 static recompilation: the game's own PowerPC and SPU code, translated ahead of
@@ -25,18 +25,44 @@ by mathewdouglas, which does the same for Gran Turismo 5, and reuses its
 pipeline, runtime patches and renderer. Both are built on
 [ps3recomp](https://github.com/sp00nznet/ps3recomp).
 
+## Install
+
+1. Download **`Project-Slipstream-Setup-<version>.exe`** from the
+   [Releases page](https://github.com/404beast/Project-Slipstream/releases)
+   and run it. It installs for your Windows account only.
+2. The launcher opens. Choose your own disc copy (US disc **BCUS98296**,
+   version 01.00), as an `.iso` or an extracted folder.
+3. Choose **Build the game**. Your PC converts the program on your disc and
+   compiles it. This is done once, and again after an update.
+4. Choose **Play**.
+
+**The setup program contains no game**, and neither does this repository. The
+finished `gt6.exe` holds code converted from the disc, so it cannot be shared:
+every player's PC makes its own.
+
+You need Windows 10 or 11 (64-bit), a Direct3D 12 graphics card, about 6 GB of
+free space (15 GB more if the game data is copied instead of linked) and,
+for the build, 16 GB of memory or more. The build also needs Visual Studio
+2022 Build Tools, LLVM and Python (free, about 10 GB); it lists what is
+missing and asks before installing it with winget.
+
+Setup is not code-signed, so Windows may warn about an unknown publisher. Each
+release has a `.sha256` file to check the download against. Uninstall from
+Windows' Installed apps; it asks before removing saves.
+
 ## Status
 
-> **Pre-alpha. The game does not run yet.** There are no player builds and
-> nothing to download. This repository is for development only.
+> **Pre-alpha.** The game starts, its menus work and races can be driven, but
+> expect faults and slowdowns.
 
 - **Target locked:** US disc, title ID **BCUS98296**, disc version 01.00, no
   update. Details in [docs/TARGET.md](docs/TARGET.md).
-- **Done:** repository map ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)),
-  pinned ps3recomp runtime prepared, disc layout inspected.
-- **In progress:** installing the toolchain and passing the game-free unit
-  tests in `scripts/test/`, before lifting the GT6 executable.
-- **Not started:** PPU/SPU lifting for GT6, boot, graphics, audio, input.
+- **Works:** start-up, menus, races, sound, controllers, keyboard and mouse.
+- **Speed:** about 35-46 frames per second in 1080p races on a Ryzen 7 5700X
+  with an RTX 3070. That build was tuned with a recorded profile that cannot
+  be shared, so a build made by setup may be slower.
+- **Little or not tested:** finishing races, replays, photo mode, 4K, other
+  graphics cards.
 
 Every step, including failed attempts, is recorded in [docs/LOG.md](docs/LOG.md).
 
@@ -56,13 +82,6 @@ The upstream GT5 docs in `docs/` describe upstream behaviour, not this fork's.
 4. **Multiplayer, later:** new peer-to-peer netcode kept behind its own small
    interface. It will not use or emulate the original online services.
 
-## What you will need
-
-- **Your own legally obtained copy** of the game: the US disc, BCUS98296.
-  This repository contains no game code, data, assets, keys or firmware.
-- **Windows 10 or 11, 64-bit**, a GPU with Direct3D 12.
-- For building: see below.
-
 ## Building from source
 
 Toolchain (all at their default install paths, as `scripts/build.cmd`
@@ -72,7 +91,7 @@ expects them):
   workload
 - LLVM 18+ (`clang-cl`)
 - CMake 3.20+ and Ninja
-- Python 3.10+ (3.11+ for `scripts/release/clean_build.py`)
+- Git, and Python 3.10+ (3.11+ for `scripts/release/clean_build.py`)
 
 Then:
 
@@ -88,9 +107,17 @@ in a sibling folder, `../ps3recomp-slipstream`. `scripts\build.cmd` uses it
 unless `PS3RECOMP_DIR` is set. Game files and tools live outside the
 repository; expected locations are in [docs/DEV_SETUP.md](docs/DEV_SETUP.md).
 
-The GT6 lift and build steps are not written yet. The inherited GT5 sequence
-is in `scripts/release/clean_build.py` and upstream's README; the GT6 version
-will be documented here once it works.
+With your `EMAIN.ELF` in `input/`, this converts and compiles the game, as
+the launcher's **Build the game** does:
+
+```powershell
+python scripts/player/build_game.py
+```
+
+The setup program is made by `.github/workflows/release.yml` when a tag
+`slipstream-v<version>` is pushed: it collects the files with
+`scripts/release/stage_installer.py`, which refuses game files and firmware,
+and packs them with `packaging/installer/slipstream.iss` (Inno Setup 6).
 
 ## Launcher
 
@@ -119,7 +146,8 @@ It opens a window with:
   instead, and then nothing is downloaded.
 - **Settings:** display, graphics, shaders, controls, keyboard keys, wheel,
   audio, gameplay and performance, saved to `gt6_settings.toml`.
-- **Play:** starts `build\gt6.exe` (build it first). Logs go to `logs\`.
+- **Build the game:** converts and compiles the game in its own window.
+- **Play:** starts `build\gt6.exe`. Logs go to `logs\`.
 
 Options: `--root DIR` keeps the game files in another folder, `--exe PATH`
 uses another engine build; the Python version also takes `--browser`. Tests:

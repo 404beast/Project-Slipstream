@@ -880,6 +880,7 @@ class Game:
         self.proc: subprocess.Popen | None = None
         self.started = 0.0
         self.last_exit: int | None = None
+        self.build: subprocess.Popen | None = None
         self.lock = threading.Lock()
 
     def status(self) -> dict:
@@ -891,11 +892,30 @@ class Game:
             return {"running": running, "uptime": time.time() - self.started if running else 0,
                     "last_exit": self.last_exit}
 
+    def building(self) -> bool:
+        return self.build is not None and self.build.poll() is None
+
+    def start_build(self) -> None:
+        """Open scripts/player/build_game.ps1 in its own console window."""
+        script = self.paths.root / "scripts" / "player" / "build_game.ps1"
+        if not script.is_file():
+            raise ValueError("The build files are missing. Run setup again.")
+        if self.status()["running"]:
+            raise ValueError("Close the game before building it.")
+        if self.building():
+            raise ValueError("The build window is already open.")
+        if not installed_state(self.paths)["ready"]:
+            raise ValueError("Game files are not set up yet.")
+        self.build = subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                                      cwd=str(self.paths.root), creationflags=0x00000010)   # CREATE_NEW_CONSOLE
+
     def start(self) -> dict:
         if self.status()["running"]:
             raise ValueError("The game is already running.")
         if not self.paths.exe.is_file():
-            raise ValueError("The game engine is not built yet (build\\gt6.exe). Build it with scripts\\build.cmd.")
+            raise ValueError("The game is not built yet. Choose Build the game first.")
+        if self.building():
+            raise ValueError("Wait until the game is built.")
         if not installed_state(self.paths)["ready"]:
             raise ValueError("Game files are not set up yet.")
         self.paths.logs.mkdir(exist_ok=True)
@@ -1027,7 +1047,7 @@ class App:
             inst = installed_state(p)
             return 200, {
                 "version": VERSION, "target": TARGET, "installed": inst,
-                "engine": {"path": str(p.exe), "exists": p.exe.is_file(),
+                "engine": {"path": str(p.exe), "exists": p.exe.is_file(), "building": self.game.building(),
                            "built": time.strftime("%Y-%m-%d %H:%M", time.localtime(p.exe.stat().st_mtime)) if p.exe.is_file() else None},
                 "root": str(p.root), "settings_path": str(p.settings),
                 "game": self.game.status(), "setup_running": self.busy(),
@@ -1074,6 +1094,8 @@ class App:
                 return 409, {"error": "Setup is already running."}
             if self.game.status()["running"]:
                 return 409, {"error": "Close the game before running setup."}
+            if self.game.building():
+                return 409, {"error": "Wait until the game is built."}
             self.job = SetupJob(p, str(body.get("source", "")).strip().strip('"'),
                                 str(body.get("elf", "")).strip().strip('"'),
                                 str(body.get("rpcs3", "")).strip().strip('"'), str(body.get("mode", "auto")),
@@ -1103,6 +1125,11 @@ class App:
             if self.busy():
                 return 409, {"error": "Wait for setup to finish."}
             return 200, self.game.start()
+        if route == "build" and method == "POST":
+            if self.busy():
+                return 409, {"error": "Wait for setup to finish."}
+            self.game.start_build()
+            return 200, {"ok": True}
         if route == "game" and method == "GET":
             return 200, self.game.status()
         if route == "open" and method == "POST":

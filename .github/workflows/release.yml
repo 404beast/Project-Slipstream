@@ -1,0 +1,62 @@
+name: Setup program
+
+# Makes Project-Slipstream-Setup-<version>.exe. It holds the launcher and the
+# port's own code, never game files: stage_installer.py refuses those.
+#   push a tag slipstream-v0.1.0  -> a DRAFT release with the setup program,
+#                                    published by hand once it has been tried
+#   run it by hand                -> only a build artifact, nothing released
+on:
+  push:
+    tags: ["slipstream-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  setup:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Version
+        id: v
+        run: |
+          $v = if ($env:GITHUB_REF -like "refs/tags/slipstream-v*") { $env:GITHUB_REF_NAME.Substring(12) } else { "0.0.$env:GITHUB_RUN_NUMBER" }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Bad version: $v" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Launcher
+        working-directory: launcher/rust
+        run: cargo build --release --locked
+      - name: Runtime source
+        run: python scripts/setup_runtime.py --path "$env:RUNNER_TEMP/ps3recomp"
+      - name: Collect files
+        run: python scripts/release/stage_installer.py --runtime "$env:RUNNER_TEMP/ps3recomp" --out out/installer/app
+      - name: Setup program
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { exit 1 } }
+          & $iscc "/DAppVersion=${{ steps.v.outputs.version }}" packaging\installer\slipstream.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Install, check, uninstall
+        run: python scripts/release/check_installer.py "out/installer/Project-Slipstream-Setup-${{ steps.v.outputs.version }}.exe"
+      - name: Checksum
+        run: |
+          $f = Get-Item out\installer\Project-Slipstream-Setup-*.exe
+          "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLower())  $($f.Name)" | Out-File -Encoding ascii "$($f.FullName).sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup
+          path: out/installer/Project-Slipstream-Setup-*
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/slipstream-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME --draft --prerelease --title "Project Slipstream ${{ steps.v.outputs.version }} (pre-alpha)" --notes-file packaging/installer/release-notes.md (Get-Item out\installer\Project-Slipstream-Setup-*).FullName
+          if ($LASTEXITCODE) { exit 1 }

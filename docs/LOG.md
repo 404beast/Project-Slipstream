@@ -2,6 +2,505 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-22 - Setup program: download, install, build from your own disc
+
+- **Wanted.** A setup file on the GitHub page, so people can install the port.
+- **Limit.** `gt6.exe` holds code converted from the disc, so no setup program may
+  contain it. Setup installs the launcher, the port's source and the runtime; the
+  player's own PC lifts and compiles the game.
+- **What stood in the way.** `lift_spu_jobs.py` needed 16 SPU images captured by
+  running the game on this machine. All 16 are plain slices of `EMAIN.ELF`, so
+  `config/spu_images_bcus98296.json` lists address, size and fingerprint, and
+  `scripts/player/extract_spu_images.py` copies them out of the player's file.
+  Output is byte-identical to the captures.
+- **New.**
+  - `scripts/player/build_game.py`: checks the ELF, lifts, patches, compiles; log in
+    `logs/build_game.log`. Compiles at once: cores, but 3 GB of memory each.
+  - `scripts/player/build_game.ps1`: finds Visual Studio 2022 (any edition), LLVM 18+,
+    Python 3.10+, CMake and Ninja; asks before installing missing ones with winget.
+  - Launcher (both versions): **Build the game** button while there is no engine.
+  - `scripts/release/stage_installer.py`, `packaging/installer/`,
+    `scripts/release/check_installer.py`, `.github/workflows/release.yml`: a tag
+    `slipstream-v<version>` makes a draft release. The prefix keeps clear of
+    upstream's `v0.x` tags.
+  - `scripts/build.cmd`: uses Build Tools when Community is not at its default path.
+- **Found on the way.** The pinned ps3recomp repository carries PS3 firmware modules
+  (`fw_spu/*.prx`). The game-file check stopped them; the installer leaves the
+  folder out, and nothing in the build uses it.
+- **An update clears `build/` and `generated/`.** The compiler goes by file dates, and
+  an update's files can be older than the last build.
+- **Checked.**
+  - Files staged as setup installs them, in a path with a space: lift 4.8 min. SPU
+    code identical to the tested build's; PPU code differs only in the encoding of a
+    dash in comments (setup's builder reads and writes UTF-8).
+  - `gen_hle_nids.py --all` would add a few of the runtime's own helpers to
+    `src/gen/ppu_hle_nids.cpp`; the builder keeps the tested file instead.
+  - Setup (6.9 MB, Inno Setup 6.7.3): installs, updates over itself, uninstalls, keeps
+    saves, holds no game files. Launcher button tried in the real launcher window.
+  - That build compiled in 6 min (9 files at once, Ryzen 7 5700X; `--no-downloads`),
+    then ran 50 s from its own folder: 60 frames a second at the first screen,
+    15 job images registered, no job misses. No race driven with it.
+- **Not checked.** A PC without the tools (the winget step), other graphics cards, the
+  GitHub workflow itself. A setup build has no PGO profile, which cannot be shared.
+- **How to test.** Run the setup program on a PC with your disc copy: launcher, disc
+  check, Build the game, Play.
+
+## 2026-12-22 - Finding: at 1080p the graphics card slows itself down (no change to the game yet)
+
+- **Question.** The indoor kart hall drives at about 35-39 fps at 1080p. Is the
+  GPU the limit?
+- **Answer.** No. It is busy 27% of a race frame (kart hall 7.0 of 25.8 ms, city
+  6.1 of 21.5 ms). The main thread, the SPU jobs, the replay and the GPU mostly take
+  turns, so each millisecond on the GPU still counts.
+- **Cause of slow GPU work.** Because it is mostly idle, the driver runs the RTX
+  3070 at 825-1155 MHz (state P3, `nvidia-smi` each second in the kart hall race);
+  its limit is 2100 MHz.
+- **Estimates, not measurements** (`scratch/sim.py`, from recorded batch times; end
+  of the SPU wait to the scene copy; the model reads 0.5-1 ms short of the recording).
+  Kart hall 12.5 ms: GPU twice as fast 10.0, overlapping batches 11.0, both 9.5. City
+  9.3 ms: 7.0, 8.2, 6.6.
+- **Wrong guess on the way.** The wait for the GPU at the start of each replay looked
+  like the cause. It is 0.02 ms a batch: the walker has already waited in
+  `rt_submit`, because there are two sets of upload buffers. Overlap needs a third
+  set and care for texture staging, views and readbacks. Not started: small gain
+  once the clock is up.
+- **Between draws.** About 1.24 of 1.68 GPU ms a batch falls between draws (copies,
+  clears, resolves), measured with a timer around every draw, which itself adds some.
+- **To try.** NVIDIA Control Panel, program setting for `gt6.exe`, power management
+  "Prefer maximum performance". Not tried yet; uses more power.
+- **New diagnostics (off unless set).** Timeline kinds `z` (a batch's true start and
+  end on the GPU), `y` (replay), `u` (hand-over); `RSX_GPU_DRAWTIME=3` lists the GPU
+  time between draws.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`, `libs/spurs/cellSpurs.c`,
+  `include/ps3emu/timeline.h`; patches.
+
+## 2026-12-22 - Faster: the game no longer waits for the scene's copies (13-16% less time a frame at 1080p)
+
+- **Symptom.** About 9 ms of each race frame passed between the renderer reaching
+  the copies of the scene for the SPUs and the game's main thread waking.
+- **Cause.** GT6 copies the scene out in three pieces, one right after the other
+  (720p: 1024x648, 128x648, and 480x270 of the glow), then signals the game. Each
+  piece was replayed, waited for on the GPU and converted on its own, and the
+  signal came after all three. Nobody needs the pixels that soon: on three tracks
+  the first reader was always an SPU job, 5 ms or more after the signal
+  (`RSX_BLIT_READBACK_WATCH=1`, new, off by default).
+- **Fix.** `RSX_READBACK_MODE` (GT6: 2). 1: the pieces are one batch, still waited
+  for. 2: only the replay is waited for; the present thread writes the pixels when
+  the GPU is done, and an SPU transfer that touches them earlier waits. 0: as before.
+- **Limit.** Reads by the main processor are not held back. So 2 applies only after
+  the same group has come 60 times in a row, starting in a display buffer;
+  anything else (one-off pictures) is waited for as in 1. Not tried: replays,
+  photo mode, race end, GT Auto. A showroom was right.
+- **Result** (mean frame, modes taking turns each second within one race):
+  - 1080p, 0 then 2: city 26.65 to 22.41 ms (37.5 to 44.6 fps), permanent circuit
+    30.12 to 26.21 (33.2 to 38.2). The recordings may hold a few seconds from
+    before the start.
+  - Kart hall, 1080p: not measured while driving. Both recordings fell on the pages
+    before the race (no difference there). It drives at about 35 fps.
+  - Default build, city, 1080p, driving: about 47 fps.
+  - 720p city, 0, 1, 2: 22.09, 20.86, 19.05 ms (45.3, 47.9, 52.5 fps).
+- **Checked.** `scripts/test/readback_groups.py` (new): no early read in some 700
+  million; 11 other game-free tests; no D3D errors, pictures right.
+- **Wrong turn.** The first 720p runs on the other two tracks never entered mode 2:
+  switching to 0 every second reset the count of 60. Those figures are not used.
+- **Not a lead.** Job image `jCB9BD024` tops the profile again. It is audio.
+- **Next.** The kart hall at 1080p, slower than the other two.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`, `libs/video/cellGcmSys.c`,
+  `runtime/spu/spu_dma.h`, `runtime/spu/spu_channels.c`,
+  `include/ps3emu/timeline.h`; `src/main.cpp`, `src/gt6_debug_export.cpp`,
+  `scripts/test/readback_groups.py`.
+
+## 2026-12-22 - Correction: the race figures since 2026-12-20 are 720p, not 1080p
+
+- **What was wrong.** The race tests read the user's `gt6_settings.toml`, which has
+  said `resolution = "720p"` since 2026-12-19. The entries called it 1080p.
+- **How noticed.** The scene copy is 1024x648 in every recording since then; at
+  1080p it is 1024x972 (see 2026-12-15).
+- **Fix.** The figures below are relabelled 720p. The comparisons stand, for 720p.
+  "Race picture at the window's full size" (2026-12-20) set its own resolutions
+  and is not touched.
+- **Also.** A sleeping monitor holds the game to about 7.6 presents a second, from
+  the menus on; the GPU is idle meanwhile. The race scripts now wake it first and
+  stop when the menu is that slow. The game keeps the monitor on while it runs, so
+  this only happens when it is started on a dark one. Whether it explains the
+  21 fps race in the PGO entry is not known.
+
+## 2026-12-22 - Faster: the build learns from real races (PGO, about 4% more frames)
+
+- **Symptom.** The main thread works about 8 ms a frame before it starts the
+  picture jobs, with almost no waits: the lifted code itself has to be faster.
+- **Cause.** GT6 was built without a profile; `cmake/LocalPGO.cmake` only used one
+  for GT5 01.04.
+- **Fix.** A profile from two races on the counting build (city, permanent
+  circuit); BCUS98296 uses `scratch/pgo/gt6.profdata` when it is there.
+  `-DGT6_PGO_AUTO=OFF` builds without. The profile stays out of the repo.
+- **Result** (720p, driving only, normal then PGO): city 38.7 and 39.8 fps against
+  40.4 and 41.9; an earlier city set 40.4 against 41.4 and 41.5; indoor kart hall,
+  not in the profile, 36.6 against 38.5 (one race each). Pictures the same, no
+  D3D errors. One normal race at 21 fps was left out: it was slow from the menus
+  on, cause not found.
+- **Also.** A leftover crash probe (`[POISON-DMA]`) read every word each SPU stored
+  to memory, the most-run loop in the counts. It needs `SPU_POISON_DMA=1` now.
+  Offline 890 ns per 16 KB, an estimated 1.5% of one core; no visible gain claimed.
+- **Tried, dropped.** Looking render targets up in a packed list instead of the
+  table: 19 to 9 ns a lookup, an estimated 0.1 ms a frame or less.
+- **Files.** `cmake/LocalPGO.cmake`, `docs/pgo.md`; runtime `runtime/spu/spu_dma.h`.
+
+## 2026-12-22 - Faster: drawing starts after 75 draws, not 300 (about 5% more frames)
+
+- **Symptom.** The copy of the scene back for the SPUs still took about 6 ms of a
+  27 ms race frame.
+- **Cause.** The GPU only gets the scene once 300 draws are queued
+  (`RSX_EARLY_FLUSH`), so much of it is still to do at the copy.
+- **Fix.** `RSX_EARLY_FLUSH=75` for GT6 (`=300` is the old value, `=0` off).
+- **How measured.** New: a list (`RSX_EARLY_FLUSH=75,300`) takes turns, one second
+  each, within one race; timeline kind `x` marks the turns. Separate races differ
+  by more than the gain, which is likely why 150 looked no better than 300 before.
+- **Result** (mean frame, 720p, about 28 s of one race each, 300 then 75): city
+  27.66 to 25.74 ms, permanent circuit 27.44 to 26.24, indoor kart hall 28.07 to
+  26.78. City also: 150 gave 25.98, 40 gave 25.71 (no better than 75).
+- **Checked.** One full race at 75: no faults, pictures right, save unchanged.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`, `include/ps3emu/timeline.h`;
+  `src/main.cpp`.
+
+## 2026-12-20 - Faster: the five picture jobs go one to each SPU lane (about 8% more frames)
+
+- **Symptom.** Each race frame waits about 11 ms for SPU work; the last 3 ms of
+  it ran on one lane alone while the others found nothing.
+- **Cause.** Timeline kind `B` (new) times every job body. Workload 5 starts with
+  five equal jobs (body `0x012F2D00`, about 4 ms each) for five lanes. The job
+  manager takes its next job while one still runs, and the first lane starts
+  0.2 ms ahead to set the list up, so it took two and the fifth lane none: 263 of
+  264 frames. On the console the SPUs start together.
+- **Fix.** `SPURS_LANE_SHARE=5` (default for GT6; `=0` off). For that workload all
+  lanes are sent, 0.2 ms after the first, and a lane with a job waits before
+  taking another until every lane sent has taken one or left, at most 0.6 ms
+  after the dispatch. Two hooks in the job manager's take (`spu_native_hooks`,
+  `0x23F0` and `0x30D8`): run `scripts/spu_native_patch.py` after an SPU lift.
+- **Result** (city course, 720p, driving only, off/on/on/off; off is five lanes at
+  0.2 ms): 33.6, 36.7, 36.0, 33.8 fps. Recorded frame 29.8 to 26.7 ms, SPU wait
+  10.8 to 8.5 ms. No faults; pictures right; save unchanged.
+- **Other tracks** (off, then on; last 15 s): 32.1 and 35.5 fps on a permanent
+  circuit, 31.2 and 34.1 in the indoor kart hall (one run each). No faults.
+- **First version, corrected.** 36 of 295 frames were still uneven. The hook sat
+  at `0x24E0`, where the claim is stored, so a lane counted as served even when
+  that store failed (two lanes claiming at once) and had to be repeated; the
+  waiting lane was let go and took the last job. It sits at `0x30D8` now, after
+  the claim. Sending the empty lane back in at once was tried first: no change
+  (37 of 297), because it already counted as served. Removed. With the hook moved,
+  284 of 284 recorded frames were even.
+- **Failed on the way.** `spu_startup_clear.py` stopped linking (the hooks call the
+  runtime); it and four C tests that include `gt6_spu_native.c` have stand-ins now.
+- **Tests.** `scripts/test/spurs_lane_share.py` (new, real threads, no game files).
+- **Files.** Runtime `libs/spurs/cellSpurs.c`, `runtime/spu/spu_drain.c`,
+  `include/ps3emu/timeline.h`; `src/gt6_spu_native.c`, `src/main.cpp`,
+  `src/gt6_debug_export.cpp`, `config/targets.json`, tests, patches.
+
+## 2026-12-20 - Texture change checks: only written pages are hashed (replay 0.5 ms less, no fps gain)
+
+- **Symptom.** Hashing held textures was about a sixth of the replay thread's work.
+- **Cause.** `RSX_TEX_WW_STATS=1` now counts bytes hashed by reason: about 1,770 MB
+  in 5 s of driving (10 MB a game frame) because pages had been written, 50 MB for
+  the safety net, 5 MB for the rolling check. One written page had its whole
+  texture hashed, and only about 60 pages a game frame were written.
+- **Fix.** `RSX_TEX_WW_PAGES` (on; `=0` off): a hash per guest page, taken at upload;
+  a written texture has only its written pages compared. Textures read from a
+  draw-time copy are still hashed whole.
+- **Result** (city course, 720p, driving only, off/on/on/off): hashed for writes
+  1,770 to 7 MB in 5 s; replay 8.00, 7.60, 7.37, 8.01 ms a game frame; 32.7, 32.0,
+  33.3, 33.0 fps, so no measurable frame-rate gain. Kept: same answers, less work.
+- **Also kept.** `RSX_TEX_WW_SUBS` (on; `=0` off): the clean check steps over
+  unwritten 256 KB blocks whole; 92 to 11 ns a check in the test.
+- **Tried and removed.** A safety-net hash after 768 skips instead of 128 (the count
+  is per batch, about six a game frame). Together with the block skipping
+  32.9, 32.9, 32.6, 32.9 fps: no gain, and a missed write would have shown longer.
+- **Checks.** `scripts/test/tex_ww_pages.py` and `tex_ww_subs.py` (new, game-free)
+  and six other game-free tests; no faults, stale textures or D3D errors; pictures
+  right; save unchanged. One course, about 15 s of driving a run.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`; `src/gt6_debug_export.cpp`;
+  `scripts/test/tex_ww_pages.py`, `scripts/test/tex_ww_subs.py`; patches.
+
+## 2026-12-20 - Faster: each texture view is made once and copied (about 3% in a race)
+
+- **Symptom.** The replay thread's work (about 8.8 ms a game frame, most of it on
+  the frame's critical path at the scene copy) spent about 23% writing texture
+  views. `PERF=1000`: 3,000-4,000 `CreateShaderResourceView` calls a game frame.
+- **Cause.** `RSX_SRV_CACHE` skips a write when the draw's slot already holds the
+  view, by draw position. Every batch starts at slot 0 and GT6 makes about six
+  different batches a game frame, so each overwrote the slots of the one before:
+  about a third of the writes missed.
+- **Fix.** `RSX_SRV_VIEWS` (on; `=0` off): a view is created once in a CPU-only heap
+  and copied into the draw's slot and the interpreter's mirror. Entries hold a
+  reference on their texture and are dropped after 600 batches without use.
+- **Result** (city course, 720p, cockpit, driving only, off/on/on/off): 32.0, 33.1,
+  33.6, 32.8 fps; replay 9.0, 8.1, 7.7, 8.6 ms a game frame. All with
+  `SPURS_LANE_PRUNE=0 SPURS_LANE_STAGGER_US=200`. One course, about 15 s each.
+- **Checks.** `scripts/test/srv_views.py` (new, game-free: 600,000 random steps with
+  freed and reused addresses) and five other game-free tests; pictures right, no
+  faults, save unchanged.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`; `src/gt6_debug_export.cpp`;
+  `scripts/test/srv_views.py`; patches.
+
+## 2026-12-20 - Shorter path for indirect calls (no measurable gain), and all five SPU lanes (2-3%, off)
+
+- **Measured while driving.** The race of the test starts about 215 s into a
+  run, so earlier averages of the last eight 5 s windows mostly covered the
+  scene before the start, which looks capped at 30 fps. That includes the
+  26.5 to 30 fps of the vector loops below. From here on: the last four
+  windows (city course, 720p, cockpit view, about the first 15 s).
+- **The frame while driving** (`PS3_TIMELINE=215,8`, medians, 32.1 ms): 4.0 ms
+  from the end of the SPU wait to the large copy, 7.8 ms copy, main thread 8.6 ms
+  from waking to starting workload 5, 8.3 ms until the wait ends. The main
+  thread is not blocked in its 8.6 ms; its 150 or so SPU kicks mostly cost 1-3 us.
+- **Indirect calls.** Symptom: `ps3_indirect_call` and its helpers were 13% of
+  the working samples of a busy game thread, taken to be the main thread. Cause:
+  each call passed about a dozen diagnostic switches. Fix: `ps3_icall_fast`,
+  used when none is set and the target is known; anything else goes the old
+  way. `PPU_ICALL_FAST=0`: off. 17.6 to 10.9 ns per call in the test. Race,
+  off/on/on/off: 32.7, 32.0, 32.8, 31.8 fps: no measurable gain. Kept, because
+  behaviour is identical (`scripts/test/ppu_icall_fast.py`, 2.4 million calls).
+- **Five lanes for workload 5.** `SPURS_LANE_PRUNE=0 SPURS_LANE_STAGGER_US=200`:
+  32.5, 32.1, 31.4 fps against 31.4, 31.1, 31.2; the SPU wait went from 12.2 to
+  11.1 ms. Alone, prune 30.9 and stagger 31.5: no clear gain. Not the default:
+  a start delay of 0 once deadlocked a list set-up (`docs/progress.md`), and
+  200 us needs more running time. Seven races so far, no fault.
+- **Checks.** Pictures right, no faults, save unchanged in all runs.
+- **Files.** Runtime `runtime/ppu/ppu_loader.cpp`, `src/gt6_debug_export.cpp`
+  (names in the debug export), `scripts/test/ppu_icall_fast.py`, patches.
+
+## 2026-12-20 - Race picture at the window's full size (1080p, 1440p, 4K)
+
+- **Symptom.** At 1080p and above GT6 draws 1440x1080 and stretches it to the
+  window, so races and menus were soft sideways, with stair-stepped edges.
+  Antialiasing never applied to the race: the surface was not window-sized.
+- **Cause.** Native scaling only knew surfaces of the display's width or 2/3
+  of it. GT6's are 3/4. Scaling alone loses the glow: the SPUs take a
+  1296x972 copy of the scene, add the glow and store it over the picture.
+- **Change.** `RSX_SCENE_WIDE=1440` makes those surfaces window-sized. The
+  SPUs get a filtered copy of the size they expect; only the difference they
+  make to it is added to the sharp picture. `RSX_SCENE_WIDE=0`: as before.
+- **Defaults.** `src/main.cpp` sets it for BCUS98296 at 1080p, 1440p and
+  4K, not at 21:9; at 1080p it also turns native scaling on. 720p: nothing
+  changes. To switch it off set `RSX_SCENE_WIDE=0` before starting the game.
+- **Checked.** Races on High Speed Ring by day with the rebuilt game and its
+  own defaults at 720p, 1080p (on and off), 1440p and 4K. Glow, mirror and
+  interface right, no stalls.
+- **Cost.** 1080p, game flips per 5 s (last six): 139 on (27.9 fps), 146 off
+  (29.1 fps); 1440p 144 on (28.8 fps), 4K 131 on (26.2 fps). One run each
+  and the car stood in different places.
+- **Renderer tests.** 19 of 25 pass; the same 6 (`dxbc_bundle_native`,
+  `gpu_stamp`, `self_read_share`, `shader_compiler`,
+  `texture_slot_policy_native`, `vp_fallback_pso`) fail without the change.
+- **White band at 1440p** (also with the switch off, so older than this
+  change). The glow's 480x270 picture had junk in rows 247-269. Its levels
+  are packed in one surface and end at rows 540, 607 and 623. At 1440 rows
+  623 becomes 830.67, and a frame capture shows row 830 is not drawn: it
+  keeps an old, very bright picture. The edge clamp stopped at 830.0, half
+  way into it. `tex_window_edge` now stops at the last pixel centre that is
+  not past the guest's last texel centre, which the same draw must cover.
+  An unscaled target (1080 rows) keeps the same value.
+  Checked: 1440p race, glow rows clean and no band; 4316 level sizes at
+  1080, 1440, 1620 and 2160 rows (`scripts/test/texture_window_edge.py`).
+- **Failed attempt.** Stopping at the last pixel the level should fill by
+  its viewport (830.5) cleaned the 120x67 level only: the band stayed, less
+  its brightest four rows. Why the draw leaves out row 830 is not known.
+- **Not the cause.** A missing clamp on windows that don't start at the
+  target's corner: the passes all read from the corner (frame capture).
+- **Not tested.** With DLSS or at 21:9.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`; `src/main.cpp`,
+  `src/gt6_debug_export.cpp`; `scripts/test/texture_window_edge.py`;
+  `patches/incremental/gt6-scene-wide.patch`.
+
+## 2026-12-20 - Investigating: a 1080p race frame is one serial chain
+
+- **Source.** Two 6 s `PS3_TIMELINE` recordings of 2026-12-17 (city course,
+  the user's 1080p settings), read again. They are older than today's faster
+  SPU loops, so the SPU part is shorter now. No new run.
+- **One frame, about 38 ms (medians), each step after the one before:**
+  1. The scene is copied back for the SPUs: about 5 ms replaying recorded
+     draws, 2.5 ms waiting for the GPU, 0.6 ms converting; two small copies.
+  2. The game's main thread wakes about 0.4 ms after the last copy (that the
+     copy is what wakes it is an assumption from the timing) and works for
+     about 9 ms before it starts SPU workload 5. It sleeps 29 ms per frame.
+  3. Workload 5 runs about 14 ms. The renderer has been waiting for its label
+     since 3-3.5 ms before the workload was even started.
+  4. About 4.5 ms later the next copy begins.
+- **Lanes.** Workload 5 has 1.8 of its 5 lanes in on average during the wait,
+  never more than 3: lanes 1 and 2 come in 1.5 and 2.4 ms after the first,
+  lanes 3 and 4 about 14.5 ms after it, when the work is over. The sampler's
+  "4-5 contexts running" counts all workloads and says nothing about this one.
+- **So.** Time saved in any step should shorten the frame. Next: what the main
+  thread does in its 9 ms, and why lanes 3 and 4 come so late.
+- **Already tried.** Smaller early batches (150 draws, 2026-12-15): no better.
+  `SPURS_LANE_STAGGER_US=200`: no clear gain.
+
+## 2026-12-20 - Native memory fill at the start of most GT6 job bodies
+
+- **Symptom.** With the two picture loops faster, address 0x04124 of workload
+  5 still holds about 3% of the SPU samples taken during the frame's wait.
+- **Cause.** 51 of the lifted job bodies begin with the same loop, which
+  fills memory 16 bytes per pass, with its registers in memory.
+- **Change.** `gt6_spu_startup_clear` (`src/gt6_spu_native.c`) fills all but
+  the last 16 bytes at once; the lifted loop does the last pass.
+  `scripts/spu_native_patch.py` hooks it into every body whose block is that
+  loop word for word (`spu_startup_clear` in `config/targets.json`).
+  `GT6_SPU_NATIVE=0` turns it off. `spu_native_patch.py` and `spu_vecloop.py`
+  give the same file whichever runs last.
+- **Offline.** 64 KB: 14900 -> 500 ns.
+- **In a race: no measurable gain.** City course, 720p, one program
+  with the switch off, on, on, off: 29.8, 30.2, 30.3, 30.2 game frames per
+  second. The fill's 1-6% of the samples is gone from the sampler's list, but
+  the difference is within what two equal runs show. Kept, since the result is
+  identical and it costs nothing.
+- **Tests.** `scripts/test/spu_startup_clear.py` (no game files): 6000 states,
+  registers and local store the same, also with the switch off.
+- **Files.** `src/gt6_spu_native.c`, `scripts/spu_native_patch.py`,
+  `scripts/spu_vecloop.py`, `config/targets.json`,
+  `scripts/test/spu_startup_clear.py`.
+
+## 2026-12-20 - Two hot picture loops of job body 0x012F2D00 as vector code
+
+- **Symptom.** See 2026-12-19: at 1080p the game waits about 18 ms of each
+  40 ms race frame for SPU workload 5, and two loops at 0x06700 and 0x06E88
+  hold about 40% of the SPU samples taken during that wait.
+- **Cause.** As lifted, every SPU register lives in memory and several
+  operations work one value at a time, so each pass costs far more
+  instructions than the SPU needed.
+- **Change.** `scripts/spu_vecloop.py` (listed loops: `spu_vec_loops` in
+  `config/targets.json`) writes a copy of each loop, made from the user's own
+  lifted file, that keeps the registers in host registers and uses
+  `src/gt6_spu_vec.h`. It runs all passes but the last; the lifted block does
+  the last one. Needs AVX2 and FMA, otherwise it stays off.
+  `GT6_SPU_VECLOOP=0` turns it off. Run the script after every SPU lift, after
+  `spu_region.py`.
+- **Checked.** 96 recordings of each loop during a race: the second loop is
+  identical in registers and local store. The first differs in 9 bytes, 0
+  against 1, on nearly black pixels. There the loop divides by zero; the SPU
+  gives its largest number, the PC a NaN, and turning a NaN into an integer is
+  undefined in C: a plain rebuild of the same lifted text differs from the
+  original in the same 9 bytes. The new code holds the value to the largest
+  number. The lifted code still has the fault (last pass of each row, and
+  with the switch off).
+- **Offline speed, per pass.** First loop 69.5 -> 49.6 ns, second 53.4 ->
+  27.7 ns, with another game running beside it.
+- **In a race.** City course, 720p, one program with the
+  switch off, on, on, off; mean of the last eight 5 s windows:
+
+  | | off | on |
+  | --- | --- | --- |
+  | game frames per second | 26.5, 26.6 | 29.9, 29.6 |
+  | samples in the first loop | 19-20% | 16-18% |
+  | samples in the second loop | 15-16% | 8-9% |
+
+  About 12% more frames. The race pictures look the same in all four runs.
+  One course, one car view, and only the first 15 seconds of a race.
+- **Second step, after those races.** Shuffles that read one register twice or
+  need no constant bytes use fewer instructions (the copy checks the controls
+  on entry), and the integer-to-float and reciprocal steps are shorter. Same
+  results on the recordings; offline 49 -> 46 ns and about 25 -> 24 ns per
+  pass. Too small to show in a race, so not raced against the first step.
+  LLVM's analyser gives about 180 cycles per pass for the first loop on a
+  Ryzen 7 5700X, against about 200 measured: little is left there without
+  working on two passes at once.
+  The normal build with this step ran one race on the same course: 30.1 game
+  frames per second over the last eight windows, no faults logged.
+- **Failed on the way.** Registers in plain union locals: 0.76x on the first
+  loop. Vector helpers alone, registers still in memory: 1.06-1.15x. A first
+  set of recordings was taken before the race began and proved nothing.
+- **Tests.** `scripts/test/spu_vecloop.py` (no game files): every operation
+  against its helper, and a made-up loop patched against plain.
+- **Files.** `scripts/spu_vecloop.py`, `src/gt6_spu_vec.h`,
+  `src/gt6_spu_native.c`, `config/targets.json`, `scripts/pgo/pgo.py`,
+  `scripts/release/clean_build.py`, `scripts/test/spu_vecloop.py`.
+
+## 2026-12-20 - Fixed: most of the 3-7 s freeze on a track's first loading screen
+
+- **Symptom / cause.** See 2026-12-15: each draw into a one-off picture waited
+  for its own vertex shader before the next draw could ask for its shader, so
+  the compiles ran one after another.
+- **Fix.** Such a draw is recorded without waiting and noted with its program.
+  Before the batch goes to the replay, the walker waits once (at most 3 s) for
+  all noted shaders, which have been compiling side by side by then. A draw
+  whose shader is still missing is left out, as before. `RSX_VSWAIT_BATCH=0`
+  restores the one-by-one wait.
+- **Measured.** Second original course, empty shader cache, order old, new,
+  new, old:
+
+  | | shader waits | stall-report lines |
+  | --- | --- | --- |
+  | one by one | 5781 ms, 5718 ms | 331, 331 |
+  | batched | 1689 ms, 1734 ms | 0, 0 |
+
+  No shader missed the wait, and the race pictures look right in both new runs.
+- **Not checked.** One course only. The case the wait was first added for (the
+  car picture made when a car is bought or painted) was not repeated.
+- **Tests.** The 8 game-free tests that were run pass; the patch stack rebuilds
+  the runtime exactly.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`.
+
+## 2026-12-19 - Mouse and keyboard, fifth pass: edge scrolling, lists, nothing selected
+
+The user, after the fourth pass: My Home scrolls far too fast at the side of
+the screen; the Windows cursor shows over the game's; some menus (car select,
+race start, pause) take no clicks; with the cursor over nothing, nothing
+should be selected; "make the keyboard support absolutely seamless".
+
+- **My Home scrolling.**
+  - **Cause:** the game pans a pane by how far its cursor is outside the
+    middle quarter and pulls the cursor back (`func_0058D074`,
+    `func_0069E2C4`). We put the cursor back at the pointer every frame, so
+    the whole distance was added every frame.
+  - **Fix:** both are hooked. The pane's widgets are updated as before
+    (`func_0066632C`), then we set its place: still, until the pointer is
+    within 150 units (of 1920) of the edge, then speeding up to 1100 a second.
+    The wheel pans too. `GT6_KBM_EDGE`, `GT6_KBM_PAN` (0: the game's own),
+    `GT6_KBM_WHEEL=0`.
+- **Two cursors.** The Windows cursor is hidden over the picture while the
+  game's follows the mouse. `GT6_KBM_HIDE_CURSOR=0` shows it.
+- **No clicks on some menus.**
+  - **Cause:** `mListBox` (race start, pause, results, car list) and
+    `mIconBox` (courses) keep a selected index of their own, which hovering
+    does not move. A press acts on that index.
+  - **Fix:** the item under the cursor sets the index through the game's
+    setter and change event (`func_00607BE4` + `func_0060D294`,
+    `func_00630524` + `func_006364FC`). `GT6_KBM_ITEMS=0` turns it off.
+  - A list longer than its box re-centres on each selection, which slid the
+    next item under the cursor and ran to the end. Its alignment (`+0x1EC`)
+    is now set so that a visible item stays where it is; the wheel, or the
+    pointer held at an end, brings in the next.
+  - In the car list, clicking a row now also leaves the category column
+    first (Right, then Cross). `GT6_KBM_LIST=0`.
+  - Over the course grid the wheel and the side arrows turn the page, by
+    setting the index: the grid ignores L1/R1 while it has no focus.
+- **Nothing under the cursor, nothing selected.** The focus is cleared, and
+  Cross by click does nothing. A list's bar gets opacity 0; a grid's tile is
+  unlit by its change event with -1. The last items of each page are
+  remembered, so a key press starts from there.
+- **Name dialog:** a click on a name field did nothing. The label with the
+  example name (`mTextFace`) lies over the field (`mInputTextFace`, its
+  sibling) and took the focus. The field behind such a label now gets it.
+- **Keyboard gaps fixed:** holding W while a race loads called the start menu
+  back; after Continue, Escape went to Circle instead of Start and the cursor
+  stayed on screen; a drive key held while a menu opens no longer moves it;
+  Back with nothing selected closed the whole page; a right-click out of the
+  course grid left the focus on the hidden grid, so the next one did nothing
+  (Back by mouse is now timed from its release, like a key).
+- **Failed attempts:** faking the cursor position for the game's own pan (it
+  leaked into the drawn cursor); index -1 to unselect (a list draws no items,
+  a grid jumps to page 1); moving a list's bar directly (the script re-places
+  it in every draw, so its two halves are shifted inside it instead); Cross
+  on the car list's categories (does nothing; Right is needed).
+- **Known:** on page 2 and later of the course grid the page dots show page 1
+  while the cursor is off the tiles.
+- **Checked live, with posted input (not a real mouse):** My Home, Garage, car
+  list, course grid (hover, wheel, arrows, Back twice), race start, pause and
+  results menus; W, A, S, D and Escape in a race.
+  Also the name dialog up to its confirmation, Q/E and D on My Home, Q/E on
+  the course grid, and the off switches `GT6_KBM_ITEMS` and `GT6_KBM_WHEEL`.
+- **Not checked:** the hidden Windows cursor in real use; the other off
+  switches since these changes; a car list with several cars.
+- **Files:** `src/gt6_kbm.cpp`, `src/gt6_settings.cpp` (a comment).
+
 ## 2026-12-19 - Launcher: setup makes EMAIN.ELF by itself
 
 - **Symptom.** First-time setup asked the player for a decrypted `EMAIN.ELF`
@@ -32,6 +531,442 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   `launcher/rust/build.rs`, `launcher/modern/slipstream_launcher.py`,
   `launcher/modern/ui/{index.html,app.js}`, `scripts/test/launcher_modern.py`,
   `README.md`.
+
+## 2026-12-19 - Investigating: half of each 1080p race frame waits for the SPUs (no fix yet)
+
+- **Symptom.** 1080p race, user's settings: about 25 presents/s. The FIFO walk
+  waits about 18 ms of each ~40 ms frame for label 0x530/0x550, and about
+  8 ms for the picture copies before it. `RSX_MSAA=1` changes nothing, so
+  it isn't the GPU's pixel load.
+- **What the wait is for (from a 6 s `PS3_TIMELINE`).** Workload 5 has on
+  average 1.8 lanes in during the waits. Its long passes ask for five lanes,
+  but the first entry of each lane is at 0.0, 1.5, 2.6, 3.5 and 4.6 ms
+  (medians). That matches `SPURS_LANE_STAGGER_MS` (default 1: lane k starts
+  k ms late), which `main.cpp` turns off for GT5 only. Lanes 3 and 4 find
+  little work (14% and 9% of a pass).
+- **To try.** `SPURS_LANE_STAGGER_US=200` (all later lanes 0.2 ms after the
+  first). Not `SPURS_LANE_STAGGER_MS=0`: `docs/progress.md` records that it
+  deadlocked a job list's set-up in GT5 Prologue.
+- **Tried 2026-12-20, no clear gain.** City course, 720p, game flips per 5 s
+  over the last 20 s: 131 with the default, 131 and 134 with
+  `SPURS_LANE_STAGGER_US=200`. Two runs each were made, but the second
+  default run stopped on the starting grid and is not counted. The
+  default is unchanged. (A first set of four runs was void: the refreshed test
+  save opens on another menu position, so the scripted keys never reached a
+  race.)
+- **Where the time is (2026-12-20).** `SPU_PC_SAMPLE=1` in four runs: two
+  addresses of workload 5, 0x06700 and 0x06E88, hold about 22% and 18% of all
+  SPU samples taken during the waits. Only job body 0x012F2D00 has loops at
+  both. They work on four pixels per pass; from the code they look like the
+  edge smoothing and a later colour pass (assumption). Next: faster versions,
+  checked against recorded race data.
+- **Wrong turn.** Job image 13 (`jCB9BD024`) looked like the cause: 9.9 ms of
+  it ran inside each 18.7 ms wait. But it is busy 49% of the time, so chance
+  alone gives about 9 ms, and its 186 runs/s are the audio block rate
+  (48000 / 256). Its share inside and outside the waits is the same (ratio
+  1.03). No native version was written. Compare with the rate outside the
+  wait before calling an overlap a cause.
+- **New diagnostics (off by default).** `SPU_PC_SAMPLE=<ms>` samples which
+  lifted SPU code runs, per workload and image, counting samples during a
+  label wait apart from the rest. Timeline kind `N`: one lifted SPURS job
+  (image id, us).
+- **Files.** Runtime `runtime/spu/spurs_job.c`, `runtime/spu/spurs_policy.c`,
+  `libs/spurs/cellSpurs.c`, `libs/video/cellGcmSys.c`,
+  `include/ps3emu/timeline.h`.
+
+## 2026-12-17 - Fixed: white glow down the right side and bottom in races at 1080p+
+
+- **Symptom.** The user, with a screenshot: in races at 1080p and above, a
+  white glow fades in towards the right edge and along the bottom of the
+  picture. Menus are fine. My own 1080p runs never showed it.
+- **Why my runs missed it.** They boot with `GT6_NO_SETTINGS=1`. The user's
+  `gt6_settings.toml` has `shader_interp = true`. With the user's settings
+  and save (new `scratch/abdirt_u.ps1`, `scratch/sweepu2.sh`) the glow shows
+  on the first race picture.
+- **Where it comes from.** Dropping fragment programs one at a time in a
+  live race (`DRAW_LIMIT=@file` with program list): without 0x04E706C1,
+  the bloom combine that writes the 480x270 picture into 0x02200000, the
+  glow is gone. The bloom levels (480x270, 120x67, 30x16) sit in the
+  corner of a 1920x1458 half-float target. Right of column 480 and below
+  row 540 that target holds old, very bright pictures. The game reads each
+  level as a texture declared at the level's size with clamp-to-edge, so
+  on the PS3 those pixels are never sampled.
+- **Cause.** `RSX_TEX_WINDOW_CLAMP` (the backend's emulation of that edge
+  clamp, added for exactly this glow at 720p) was switched off whenever the
+  fragment interpreter is configured, because the interpreter read the
+  scale/origin constants without the clamp rule. `[RTTEX]` lines showed
+  origin 0 for every clamp-addressed window. With the clamp off, the blurs
+  sampled past the levels' right and bottom edges into the bright leftovers.
+- **Fix.** The interpreter's `rsx_i_unnorm` follows the same rule as the
+  compiled shaders' `rsx_uvw` (a negative origin is the last texel centre:
+  `min(uv, -origin)`), and the clamp stays on with the interpreter. The
+  packed border form (`RSX_TEX_WINDOW_BORDER`) stays off with the
+  interpreter, which can't decode it. `RSX_TEX_WINDOW_CLAMP=0` still turns
+  the clamp off.
+- **Side effect.** The shader cache is keyed by source text, so race
+  shaders compile again once (the "Compiling shaders" notice shows on the
+  first race of each course).
+- **Not it (ruled out on the way).** The early hand-over
+  (`RSX_EARLY_FLUSH=0`: glow stays); coordinate scale of the 1368x1026
+  view of the 1440x1080 scene (0.95, correct); the 8-bit/half-float
+  surfaces sharing 0x02200000 (each pass reads the format it declares).
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`
+  (`tex_window_clamp_on`, `tex_window_border_on`),
+  `libs/video/rsx_fp_interp_hlsl.inc` (regenerated);
+  `scripts/test/gen_fp_interp_hlsl.py`.
+- **Checked.** User's settings and save, 1080p, a city course: three race
+  pictures, no glow at the right or bottom edge; 118-142 game flips per 5 s.
+- **Test.** 1080p, `shader_interp = true`, any race: no glow at the right
+  or bottom edge.
+
+## 2026-12-17 - Mouse and keyboard, fourth pass: cursor lag, cursor drift, Escape
+
+The user, after the third pass: "there is still a lot of delay and the cursor
+doesn't always track exactly where the mouse is, it often gets offset after
+some use. Another issue is that the esc key doesn't always function as the
+pause/start button".
+
+- **Drift (symptom):** after some use the game's cursor sat away from the
+  pointer.
+  - **Cause:** the third pass mapped the mouse relative to where the cursor
+    had last been, and relocked an idle page, which put the cursor on the
+    item's hot spot. Each relock left a permanent offset.
+  - **Fix:** the mapping is absolute now: the pointer's place in the picture
+    gives the cursor's place, every frame. The idle relock is off by default
+    (`GT6_KBM_HOVER_MS=<ms>` turns it back on).
+- **Display area (cause found):** the game draws its menus at the size chosen
+  in its own screen-size option. Comparing a save drawn at 90% with one drawn
+  full size, the menu app object's `+0x274` holds that scale (0.9 or 1.0).
+  The mapping now reads it every frame instead of assuming 0.9.
+  `GT6_KBM_SAFE=<0.5..1>` still forces a value.
+  - Checked: Garage, full size: a click on Test Drive opened Test Drive
+    (kbmG5). My Home, 90%: the cursor landed on the aimed tile (kbmT6).
+- **Lag (symptom):** the drawn cursor eased towards the mouse.
+  - **Cause:** the stick move (`func_005A5BD0`) writes easing records at root
+    `+0x194..+0x1A8`. `setMousePosition` writes only the position, so the
+    drawn cursor glided after it.
+  - **Fix:** after placing the cursor, the records are set to their end value
+    as well (`GT6_KBM_SNAP`, on by default; `=0` turns it off).
+  - Not measurable from here: the user has to judge whether it now feels
+    immediate.
+- **Escape (symptom):** Escape sometimes went back instead of pausing.
+  - **Cause:** the race guess (driven within the last 15 s) was wrong in the
+    pre-race menu and on the second press.
+  - **Fix:**
+    - The menu framework's update runs 60 times a second in a drive too, but
+      with no focused item. Menus, the pause menu included, have one. So
+      Escape is Start when nothing has had the focus for 300 ms, and Start
+      again to resume the pause it opened. Elsewhere it is Circle.
+    - The resume timer counts from the press, not from when the focus went.
+  - Checked in a Free Run test drive: Escape paused, Escape again resumed
+    (kbmR7).
+- **Failed attempts:**
+  - **Relative mapping with a relock when idle:** it caused the drift above.
+  - **Moving the cursor with its item when the item moved
+    (`slide_with_item`):** meant for My Home's scrolling strip, but in the
+    Garage the focus passing to the next same-size button looks the same as a
+    move. The cursor ran down the whole list to Driver Number. Three variants
+    were tried and all removed:
+    - only small steps;
+    - only frames without mouse input;
+    - tracking the parent containers' rects.
+  - **Relocking the page while its content scrolls:** never fired and could
+    have relocked pages whose highlight animates. Removed.
+  - **Searching the page and window objects for the scale:** nothing there.
+    It was found in the app object by a memory diff between the two saves.
+- **Files touched:** `src/gt6_kbm.cpp`, `docs/LOG.md`.
+
+## 2026-12-16 - Mouse and keyboard, third pass: a free menu cursor on every page
+
+The user, after the second pass: "there is still no free mouse movement ...
+you must develop FULL mouse and keyboard support".
+
+- **Symptom.** The mouse moved the game's cursor only on pages where the
+  game itself leaves it free. My Home, the event lists and the dialogs are
+  all locked (traced: root +0x2A4/+0x2A5 = 1 1 on My Home), so there the
+  mouse did nothing and a click was Cross on whatever had the focus.
+- **Cause.** Free or locked is the page's own flag: bit 0x00200000 of the
+  word at page+0x1DC. `func_005BD8A4` sets the root's axis locks to "not
+  that bit", and the pad handler `func_005B149C` takes its free path (the
+  stick moves the cursor, the game's hover gives the focus to the widget
+  under it) only when it is set. The page that takes input is the topmost
+  on the root's stack (+0x118..+0x11C) with 0x00100000 set and 0x00004000
+  clear (`func_005AAB20`).
+- **Fix.** A mouse move sets that bit on the page and frees both axes, so
+  the game's own hover moves the focus to what is under the pointer. Once
+  the mouse has been still for 120 ms (`GT6_KBM_HOVER_MS`), the page is put
+  back to its lock, along with the root's +0x2A8 (a hover flag the game sets
+  and never clears on a locked page). A click is then Cross on the item the
+  mouse picked. Only pages this code freed are put back.
+  Checked: on My Home the cursor followed the mouse and focused the tile
+  under it (National B). A move from Novice across to Dealerships and a
+  click opened Dealerships; a click on Paint opened the Paint shop.
+- **Scrolling pages.** My Home scrolls the focused column into view. With
+  a free cursor, the item that slid under the still pointer took the focus,
+  then the next, and so on. The page ended on Tools when the mouse had only
+  moved onto Dealerships. Fixes, in the order tried:
+  1. Hover only while moving (above): it still chained during the move.
+  2. A hover that moves the focus locks the cursor at once, so it rides
+     with the item as it scrolls.
+  3. Moves after a lock continue from the focused item by the mouse's own
+     movement, not from where the pointer was left (relative from the
+     item).
+  4. While the lock holds, the hidden Windows pointer is moved onto the
+     cursor (`GT6_KBM_WARP`, only with the window in front and the pointer
+     over the picture; its own `WM_MOUSEMOVE` is ignored).
+  With 2 and 3 the trip to Dealerships landed on Dealerships. 4 can't be
+  checked by the background test runs; it needs the user.
+- **Mapping fix.** The menus are drawn at 90% of the picture, centred: the
+  cursor's 1920x1080 space covers only that inner part (from item rects:
+  the First Name field at 739,403 401x40 is drawn at 516,309 in 1280x720,
+  that is 64 + 0.6x, 36 + 0.6y). The earlier mapping used the whole picture,
+  so the cursor drifted from the pointer towards the edges. `GT6_KBM_SAFE`
+  overrides the 0.9. Also, my test clicks had been 31 px low (coordinates
+  read off screenshots that include the title bar).
+- **Pages that stay locked.** The name dialog's First Name field is five
+  sibling widgets: two `mFrameImageFace`, the `mInputTextFace` that acts,
+  an `mImageFace` (the pencil) and an `mTextFace` label over it all. The
+  hover takes the topmost, the label, and Cross then does nothing. So a page
+  whose focused widget has a label, picture or frame above it, covering half
+  of it or more, is not freed. On it the keys move the focus and a click is
+  Cross on the focused item (checked again: the click opened the First Name
+  box).
+- **Failed attempt: moving the focus by hand.** When the hover landed on a
+  label, writing the input widget into the focus words (root +0x15C, page
+  +0x1E8/+0x1EC) made Cross work for a moment. Then the game quit with a NULL
+  read in `func_005E74A8`: the input widget had been destroyed (its vtable
+  had become a base class's) while still referenced. These words are
+  references the game releases. Removed.
+- **Not verified:** the pointer warp (needs the window in front), pages
+  other than the name dialog, My Home, the Sunday Cup cards and Dealerships,
+  and racing with the mouse in use.
+- **Switches:** `GT6_KBM_FREEPAGE=0` (no freeing, the second pass's
+  behaviour), `GT6_KBM_HOVER_MS`, `GT6_KBM_WARP=0`, `GT6_KBM_SAFE`.
+  Diagnostic: `GT6_KBM_DUMP=1` lists the focused widget's siblings (class,
+  rect, whether under the cursor) when a page is freed and locked again.
+- **Files:** `src/gt6_kbm.cpp`, `docs/LOG.md`. No runtime change this pass.
+
+## 2026-12-16 - Mouse and keyboard, second pass: double presses, the menu cursor
+
+The user's first test: "the buttons tend to double press, the mouse also
+doesn't control the in-game cursor".
+
+- **Double press: symptom.** `logs/play.err` showed the text box reopening
+  straight after it closed: "confirmed by Enter", then a new box, sometimes
+  "confirmed by Enter (0 characters)" several times in a row.
+- **Cause.** Enter is Cross in the `[keyboard]` table. cellPad doesn't poll the
+  keyboard while the box is open, so when the box closed, the settings UI's
+  release wait saw no pad button held and gave the input straight back. The
+  game then got the Enter still held as Cross and opened the box again. Key
+  auto-repeat (`WM_CHAR` '\r') then confirmed the new box at once.
+- **Fix.** The release wait also waits for every `[keyboard]` table key and
+  Escape to come up (`keyboard_table_held`). A repeated Enter or Escape
+  character no longer counts in the box, only its first press.
+  `src/gt6_settings_ui.cpp`, `src/gt6_kbm.cpp`.
+- **Mouse: what the game does.** The menu cursor (an arrow, `MCursorFace`) is
+  a free cursor moved by the left stick: `func_005A56D0` reads the stick and
+  `func_005A5BD0` moves the cursor by that delta. Its root object keeps the
+  position at +0x29C/+0x2A0 in a 1920x1080 picture, axis locks at
+  +0x2A4/+0x2A5 (+0x2A6 is 1 while either is locked), and free-cursor mode at
+  +0x2A7. +0x280..+0x28C is the focused item's hot spot. The game's script
+  call `setMousePosition` is `func_005A7024` and moves only an unlocked axis.
+  Fed cellMouse moves never reached the cursor.
+- **Runtime fixes on the way.** `cellMouseGetDataList` wrote its entries 8
+  bytes apart, but `CellMouseData` is 6 and GT6 reads at 6, so every entry after
+  the first was garbage. It also dropped whatever exceeded ±127 per read.
+  Separately, buttons added to a pad by the port's hook (or by the keyboard
+  beside a controller) had their bit set but pressure 0; every other injector
+  in cellPad sets pressure 255. Both fixed (`cellMouse.c`, `cellPad.c`).
+- **Fix (port).** `func_005E74A8` (the menu framework's per-frame update, a
+  virtual method, so it can be hooked; its object's +0x1D4 is the cursor
+  root) now first puts the cursor where the Windows pointer is, through the
+  game's own `setMousePosition`, whenever the pointer has moved. A left click
+  is Cross and a right click Circle (from 100 ms to 260 ms after the button
+  goes down), so a click selects what the cursor is on. Switches:
+  `GT6_KBM_CURSOR=0`, `GT6_KBM_CLICK=0`.
+- **Locked pages.** The name dialog locks both axes: its cursor sits on the
+  focused item and the stick moves the focus. There the mouse leaves the
+  cursor alone, and a click is Cross on the focused item (checked: a click
+  opened the First Name box, `OskFinished` at 70.8 s with no scripted press
+  after 44 s).
+- **Failed attempt: unlocking locked pages** (`GT6_KBM_UNLOCK=1`, off). Clearing
+  the locks on a mouse move lets the pointer move the cursor there, and the
+  game's own hit test moves the focus (moving onto OK focused OK). But
+  afterwards the page took no Cross at all: not the click's, and not a
+  scripted Cross ten seconds later. It made no difference to put the lock and
+  +0x2A6 back, move the cursor onto the item's hot spot first, or wait
+  100 ms before the click's Cross. Also tried: forcing free-cursor mode
+  (+0x2A7, through `func_005A5CFC`). It was already on, so it changed nothing,
+  and it was removed.
+- **Not verified:** a page where the game itself leaves the cursor unlocked
+  (My Home and other menus, as far as the stick-moved arrow suggests;
+  assumption). The scripted runs only reach the name dialog. Whether a click's
+  Cross there selects the item under the cursor needs the user's test.
+- **Test aids:** `GT6_KBM_ASSUME_FOCUS=1` lets posted mouse messages count
+  without the window in front, and drops the real pointer's moves.
+  `GT6_KBM_SNAP_TRACE=1` traces reads of the game's mouse manager
+  (`func_00A4CFF4`). `GT6_KBM_TRACE=1` logs cursor placement and flags.
+- **Files:** `src/gt6_kbm.cpp`, `src/gt6_settings_ui.cpp`, `CMakeLists.txt`
+  (build-info include for `gt6_kbm.cpp`); runtime `libs/input/cellMouse.c`,
+  `libs/input/cellPad.c` (main patch sections and
+  `patches/incremental/gt6-kbm.patch` refreshed); `docs/LOG.md`.
+
+## 2026-12-16 - Mouse and keyboard play: no controller needed
+
+- **Goal:** boot, type a name, move through the menus with the mouse, race on
+  W/A/S/D and pause with Escape, all without a controller. On by default;
+  `[input] mouse_keyboard = false` (or `GT6_KBM=0`) turns all of it off.
+- **Mouse: symptom.** GT6 polls a USB mouse (`cellMouseInit`, then
+  `cellMouseGetInfo` / `cellMouseGetDataList` every frame on its input thread,
+  `func_00A4D11C`), and its menu framework has a mouse cursor (executable strings
+  `getMousePosition`, `setMousePosition`, `DefaultFreeCursorMode`,
+  `PDISTD::MouseManager`). Nothing fed cellMouse. Once moves were fed, the game
+  still never read them.
+- **Cause.** The game calls `cellMouseInit(7)`. The runtime refused
+  `max_connect > 2` (`CELL_MOUSE_MAX_MICE`), so the module stayed uninitialised,
+  `GetInfo` returned early and the game saw no mouse. Found by wrapping the poll
+  (object `0x0164AD18`, enabled byte 1, about 66 Hz) and `HLE_BT_NID` on GetInfo.
+- **Fix (runtime).** `cellMouseInit` accepts up to 127 and uses 2. A large move
+  that exceeds one read's ±127 now carries over to the next read instead of being
+  clamped and lost. Window-thread events and the game's reads are serialised by a
+  lock. Traces: `[cellMouse] GetInfo: N connected`, first GetDataList.
+- **Fix (port), `src/gt6_kbm.cpp`.** Subclasses the game window. Mouse moves go
+  in as deltas in the 1280x720 picture (`GT6_KBM_MOUSE_SCALE` percent). A PS3
+  mouse is relative, so when the cursor enters the picture the game's pointer is
+  sent into its top-left corner first, then to the cursor's place
+  (`GT6_KBM_HOME=0`: don't). Buttons go in as 1-3 and the wheel as notches.
+  `GT6_KBM_HIDE_CURSOR=1` hides the Windows cursor.
+- **Keys.** A new `g_pad_extra_hook` in cellPad adds the port's buttons and
+  sticks to pad 0. W/S are accelerate/brake (Cross/Square, or R2/L2 under Modern
+  controls) and A/D the left stick, eased over `GT6_KBM_STEER_MS` (default 110).
+  I/K/J/L are the right stick. Rebind them in `[keyboard]` (`throttle`, `brake`,
+  `steer_left`, `steer_right`, `look_*`). The sixteen pad buttons have new defaults
+  that don't collide with WASD: Cross Enter, Circle Backspace, Square F,
+  Triangle R, L1 Q, R1 E, L2 Z, R2 X, L3 C, R3 V, Start P, Select Tab, plus the
+  arrows. A settings file still holding the old defaults is moved to the new ones
+  (a note is printed); custom bindings are kept. The `[keyboard]` table now works
+  beside a connected controller too (`g_pad_keyboard_with_pad`).
+- **Escape.** Escape presses Start in a race (pause and resume) and Circle
+  elsewhere (back/cancel). Shift+Escape asks to quit, as Escape used to;
+  `[input] escape = "quit"` restores the old behaviour.
+- **Typing.** When the game opens its on-screen keyboard (`cellOskDialogLoadAsync`),
+  the runtime asks the port first (`g_osk_host_open`). The settings overlay then
+  draws a "Text Entry" box in the picture: type, Backspace, Ctrl+V pastes, Enter
+  confirms, Escape cancels, and the mouse or pad picks Cancel/OK. The text goes
+  back through `cellOskDialog_host_finish`. `PS3_OSK_TEXT` (tests) still wins.
+  `[input] type_in_game = false` (`GT6_KBM_OSK=0`) brings back the Windows input box.
+  Checked in a run: "Ben" typed in the box reached the game's name.
+- **Bug found while testing:** Enter and Backspace are bound to Cross and Circle,
+  so while typing, the keyboard pad confirmed or cancelled the box after one
+  letter. The box now drops pad buttons whose bound key is held.
+- **No race detection on BCUS98296.** `targets.json` has no `screen_roles` for
+  GT6 (GT.VOL files are opened by offset), so `s_in_race` is never set and the
+  port can't tell a race from a menu (checked with `GT6_SETTINGS_UI_DBG`: no screens
+  logged). So on GT6 W/A/S/D always drive: in menus W is Cross and S is Square,
+  not the stick. Escape counts as "in a race" when a drive key was held in the last
+  `GT6_KBM_RACE_MS` (default 15000 ms). That is a guess, not detection
+  (assumption: driving keys are held within 15 s of pressing Escape in a race,
+  and not in menus). Targets with screen roles use real detection.
+- **Native USB keyboard (finding, off by default).** With raw HID codes fed to
+  cellKb (`GT6_KBM_GAME_KB=1`), the game itself dismissed the boot banners on
+  Enter, moved focus on the arrows, and Enter on a name field started inline
+  typing with a caret (no on-screen keyboard). Not on by default, because the pad
+  route covers the same keys and what else the game does with a keyboard hasn't
+  been tested.
+- **Failed / unconfirmed:**
+  - Posted moves on the name dialog did not visibly move a pointer, and clicks on
+    the banners did nothing (the modal banner ignores the mouse). **Whether the
+    free cursor follows the mouse in My Home / Arcade is not yet confirmed**: the
+    scripted runs couldn't reach those menus. It needs a manual check.
+  - Escape as the game's own USB-keyboard Escape (`GT6_KBM_ESC=game`): two
+    presses in the intro race did not visibly pause it (the car still drove at
+    26 mph in the next picture). Left as an env-only option.
+  - Driving was checked: holding W in the intro race drove the car (21-26 mph,
+    on track).
+- **Tests:** `scripts\build.cmd` builds. Game-free tests passed:
+  `modern_controls.py`, `issues_89_91.py`, `recomplauncher_manifest.py`,
+  `launcher_modern.py`, `debug_export.ps1`. `controls_ports.ps1` and
+  `hotplug.ps1` could not run on this machine (no real `SDL2.dll` in `build/` or
+  `third_party/`); they compile `cellPad.c`, so run them where SDL2 is present.
+- **Files:** `src/gt6_kbm.cpp`, `src/gt6_kbm.h` (new), `src/gt6_keymap.cpp/.h`,
+  `src/gt6_settings.cpp/.h`, `src/gt6_settings_ui.cpp`, `CMakeLists.txt`;
+  runtime `libs/input/cellMouse.c`, `cellKb.c`, `cellPad.c`,
+  `libs/misc/cellOskDialog.c`, carried in `patches/ps3recomp-5244db9-local.patch`
+  (only those four sections were refreshed) and the new
+  `patches/incremental/gt6-kbm.patch` (+ README row); `docs/LOG.md`.
+
+## 2026-12-15 - New icon: the Slipstream "PS" mark replaces the PT5 logo
+
+- **What:** the program icon (Explorer, title bar, taskbar, Alt+Tab) was still
+  upstream's "PT5" logo. It is now the user's silver and red mark.
+- **How:** from the user's 135x100 picture, a 110x110 square around the mark (the
+  partial letter at its right edge left out; the rows above and below filled by
+  mirroring the dark background), scaled to 512x512 as
+  `assets/branding/slipstream-logo.png`, then to 16-256 pixels in
+  `assets/branding/slipstream.ico` (PNG entries, written without Pillow).
+- **Where it shows:** `gt6.exe` (rebuilt; the icon read back from the exe is the new
+  one) and the launcher (`launcher/rust/launcher.rc`; shows after the launcher is
+  rebuilt; it was running, so its exe could not be replaced).
+- **Limit:** scaled up from about 110 pixels, the large sizes are soft. A bigger
+  original would fix that; `scripts/make_app_icon.py` remakes the ICO from the PNG.
+- **Files:** `assets/branding/slipstream-logo.png`, `slipstream.ico`, `README.md`;
+  `docs/LOG.md`.
+
+## 2026-12-15 - New README and launcher banner
+
+- **What:** the user's new banner (silver wordmark, red underline, dark forest track
+  with a castle ruin) replaces the old one as `assets/banner.png`.
+- **How:** the 1983x793, 1.85 MB source was resized to 1280x512 (866 KB), the size
+  the README shows and the old banner had. The launcher builds this file into its
+  exe (`launcher/rust/src/api.rs`, `/hero.png`), so it only shows after the launcher
+  is rebuilt. The README's alt text now describes the new picture.
+- **Checked:** same 2.5:1 shape, so the launcher's crop (`.banner`, `object-fit:
+  cover`, `center 40%`, at most 380 px tall) keeps the wordmark in view. No trademarks
+  in it; `scripts/check_no_game_files.py` already allows the file.
+- **Files:** `assets/banner.png`, `README.md`, `docs/LOG.md`.
+
+## 2026-12-15 - Faster: the GPU starts on the scene while the frame is still recorded
+
+- **Symptom:** races ran at about 22 game frames a second at 720p and 17 at 1080p
+  (the window title's FPS counts batches, about four per game frame; the game's own
+  rate is the "N game flips" of `[present-thread]` / 5 s).
+- **Where the time went** (`PS3_TIMELINE`, city course, 1080p, per game frame of
+  about 60 ms), one after another on the FIFO walker:
+  - about 33 ms at the copy of the scene back to the guest for the SPUs (1024x972;
+    1024x648 at 720p, 18 ms): the walker replays everything recorded so far, then
+    waits for the GPU. About half replay, half GPU (new timeline mark `Q` a = 1).
+  - about 27 ms waiting at label `0x530`/`0x550` for the SPU chain that processes
+    that copy (18 ms at 720p). Workload 5 does most of it, about 2 lanes busy at a
+    time out of 5.
+- **Fix:** `RSX_EARLY_FLUSH=<draws>` (GT6 default 300, `src/main.cpp`): once the
+  frame being recorded holds that many draws, and the replay thread is idle and the
+  GPU past the batch before last (so the walker waits for nothing), the draws are
+  replayed now as an offscreen batch. At the copy only the last part is left.
+  `RSX_EARLY_FLUSH=0`: off.
+  - Not while the batch draws a one-off picture (the car picture), so that one
+    stays in one batch with its pipeline waits.
+  - Two ages counted in batches ("three batches ago" for the copy's source, the
+    one-off window) now count only the title's own cuts (`s_cut_epoch`), not the
+    early ones.
+- **Result** (same course and window, game frames per 5 s):
+  - 720p: about 109 -> 130 (22 -> 26 FPS).
+  - 1080p: about 87 -> 99 (17 -> 20 FPS); a second course 65-88 -> 91-106.
+  - The copy wait at 1080p: 33 -> 11 ms per frame. The SPU wait is unchanged and is
+    now the largest single cost.
+  - Chunks of 150 draws: no better than 300.
+  - 4x antialiasing off (`RSX_MSAA=1`): copy wait 33 -> 25 ms, but no change in the
+    game's rate, so not changed.
+- **Checked:** pictures of two races at 1080p; with an empty shader cache, a paint job
+  in GT Auto, then Arcade: the "Current Car" picture is in colour. 7 of 7 game-free
+  tests; 8 of 8 boots to the menu.
+- **1440p:** the right picture, about 92 game frames per 5 s on the same course. The
+  game's 1440x1080 frame is scaled up to 2560x1440 (not drawn at that size: the
+  backend's native scaling knows GT5's 1280-wide race surface, not GT6's 1440).
+  2160p (4K) not run.
+- **Next ideas, not done:** spread workload 5 over more lanes; draw GT6's 1440-wide
+  surfaces natively at 1440p/4K; cheaper replay (texture lookups).
+- **Files:** runtime `libs/video/rsx_d3d12_backend.c`,
+  `include/ps3emu/timeline.h`; `src/main.cpp`, `src/gt6_debug_export.cpp`.
 
 ## 2026-12-15 - Launcher: second design pass, removing the "AI-made" look
 
@@ -75,6 +1010,35 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   of generated art. A real screenshot of the game running would look more
   genuine.
 - **Files:** `launcher/modern/ui/index.html`, `styles.css`, `app.js`.
+
+## 2026-12-15 - Fixed: at 1080p the picture filled only the left three quarters
+
+- **Symptom:** with `resolution = "1080p"` the race and menus sat in the left
+  1440 columns of a 1920x1080 window, black on the right, everything too narrow.
+- **Cause:** told the display is 1080p, GT6 sets the video output to mode 11,
+  1440x1080 (`cellVideoOutConfigure`), and draws 1440x1080 frames. The console's
+  video output stretches such a mode to 1920 wide. The present (`RSX_DISPLAY_SPLIT`)
+  showed the display buffer pixel for pixel. GT5 sent full 1920 frames, so it
+  never came up there.
+- **Fix:** when the configured mode is narrower than the display at the same height,
+  the present stretches its columns to the full width (bicubic, the output pass's
+  filter). `RSX_SCANOUT_STRETCH=0`: pixel for pixel, as before. 720p is unchanged
+  (mode and display are both 1280 wide).
+- **Checked:** a race at 1080p fills the window at the right shape (round gauges),
+  inside the game's own 90 % display-size frame.
+- **Files:** runtime `libs/video/cellVideoOut.c`, `cellVideoOut.h`,
+  `rsx_d3d12_backend.c`.
+
+## 2026-12-15 - Checks: track sweep, part 2
+
+- Eight more tracks, one fresh start each (group 3, the dirt and snow courses,
+  and three more city courses): all loaded and raced, about 65 to 105 FPS.
+- One picture at the start of a dirt race (group 3, third course) showed black
+  stair-shaped blocks, a smeared course map and the car-intro banner still at the
+  top, in a frame of one draw call. The picture 6 s later was right. Probably the
+  game's tile wipe from the intro into the race, caught half-way; not compared
+  with a PS3 (assumption).
+- On this build: 7 of 7 game-free tests pass; 8 of 8 boots to the menu (no hang).
 
 ## 2026-12-15 - Launcher rewritten in Rust (one exe, no Python)
 
@@ -122,6 +1086,46 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
 - **Files:** `launcher/rust/` (Cargo.toml, Cargo.lock, build.rs, launcher.rc,
   launcher.manifest, src/*.rs), `.gitignore` (`launcher/rust/target/`),
   `README.md` (Launcher section).
+
+## 2026-12-15 - Investigated: the 3-7 s freeze on a track's first loading screen (not fixed)
+
+- **Symptom:** the first time a track loads (empty shader cache), the loading screen
+  and the window stop for 3 to 7 s, then carry on. Not every track; not seen on
+  the one second visit checked (2026-12-14).
+- **Where the time goes** (new diagnostic `GT6_WALK_SAMPLE_MS`, below): the FIFO
+  walker, which also presents, waits while recording draws into surfaces in use
+  for the first time. A one-off draw waits up to 500 ms for its vertex shader
+  (added with the white car picture fix, `RSX_PSO_WAIT_ONESHOT`). On the autumn
+  track 37 to 46 such waits came one after another, 110 to 190 ms each, 5.8 to
+  6.9 s in all. 30 of them draw into one 512x512 surface, probably something the
+  game composes once per race, so leaving those draws out is not safe.
+- **Why so slow:** each wait is one vertex shader compile. The next draw asks for
+  its shader only when the walker gets to it, so the compiles cannot overlap.
+- **Tried, no gain, taken out again:**
+  - The pre-pass also asks for the pipeline variant the replay will use (no depth
+    buffer on small targets, sample count). Total replay waits 2.0 to 2.3 s
+    either way, cold, the eighth original course, one run each.
+  - The walker's wait moves its shader to the front of the compile queue and
+    lifts the workers' race cap and low priority, as the replay's wait does.
+    Waits stayed 110 to 190 ms: the time is the compile itself.
+  - More shader workers (`RSX_PSO_DEMAND_THREADS=10`): no gain (2026-12-14 entry).
+- **What would fix it:** record such a draw without waiting, and wait for all of a
+  batch's pending vertex shaders together before the batch is replayed, so they
+  compile in parallel. That changes how draws are recorded; not done.
+- **Not a cause:** the pipeline disk cache works (each pipeline is written at
+  once); it misses on a second visit mostly because the rival cars differ.
+- **New diagnostics (off unless set):**
+  - `GT6_WALK_SAMPLE_MS=<ms>`: once one FIFO walk has run that long, the host
+    stacks of the present and present-replay threads every 100 ms, as
+    module+offset. A suspended thread is only copied (registers, stack); the
+    unwinding is done after it runs again, so a lock it holds cannot stop the
+    sampler. The first version (commit e9439a6) unwound while the thread was
+    suspended and hung a run within a minute. Names: `llvm-symbolizer
+    --obj=build/gt6.exe` on a build linked with `/DEBUG`.
+  - `RSX_VSWAIT_DBG=1`: each one-off vertex-shader wait with its surface and time;
+    `RSX_PSO_TIMING` adds a total every 5 s (`[pso-vswait]`).
+- **Files:** runtime `libs/video/rsx_d3d12_backend.c`; `src/gt6_present.cpp`,
+  `src/gt6_debug_export.cpp`.
 
 ## 2026-12-15 - Launcher: design pass
 

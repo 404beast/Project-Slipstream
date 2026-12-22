@@ -1,0 +1,21 @@
+{
+  "about": "Where the SPU images GT6 (BCUS98296 v01.00) runs lie inside the player's own EMAIN.ELF: folder, address, bytes, fingerprint. No image data. Used by scripts/player/extract_spu_images.py.",
+  "images": [
+    ["dump", "0x013AD080", 13840, "1B6BDAC375C5438D"],
+    ["dump", "0x01288400", 24064, "2836AF271EDB4CB2"],
+    ["dump", "0x01284F80", 13328, "459ACBD11F8BAFBE"],
+    ["dump", "0x013D9C80", 25232, "48AF2BC79A72CB50"],
+    ["dump", "0x013D3B80", 24720, "49C1D6C47E80AF43"],
+    ["dump", "0x013B4B80", 72464, "5DA195169669A5FF"],
+    ["dump", "0x013CEF00", 19488, "80435D36E623FAA0"],
+    ["dump", "0x013B0700", 17424, "82D0BE145EC28AEE"],
+    ["dump", "0x013EDC80", 20624, "9804ABA84566F431"],
+    ["dump", "0x013DFF80", 9488, "ABD49FC58F53F368"],
+    ["dump", "0x0128E200", 30304, "C1E79DAD1A299848"],
+    ["dump", "0x013F2D80", 53280, "CB9BD0241BB0DE67"],
+    ["dump", "0x0139D280", 64912, "F523F26F69764538"],
+    ["dump", "0x013C6700", 34704, "FDFFAAC1BCD5352E"],
+    ["dump", "0x013E2500", 46928, "FE031AF67ED048DE"],
+    ["taskdump", "0x011DE700", 17400, "585A949A175194B9"]
+  ]
+}

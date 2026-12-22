@@ -2,7 +2,12 @@
 REM Configure + build with clang-cl + Ninja inside a VS x64 environment.
 REM Usage: scripts\build.cmd [extra cmake args]
 set "PATH=C:\Program Files (x86)\Microsoft Visual Studio\Installer;%PATH%"
-call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
+REM Community at its default path, else any VS 2022 with the C++ tools (Build Tools).
+set "VSDIR=C:\Program Files\Microsoft Visual Studio\2022\Community"
+if exist "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" goto havevs
+for /f "usebackq delims=" %%I in (`vswhere.exe -products * -latest -version "[17.0,18.0)" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%I"
+:havevs
+call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul
 if errorlevel 1 exit /b 1
 REM PS3RECOMP_DIR defaults to a checkout used only by this port. Building
 REM against a copy keeps a half-finished edit in a shared ps3recomp tree from

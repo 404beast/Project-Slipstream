@@ -70,7 +70,7 @@ function showView(name, opts = {}) {
 function focusFirst() {
   const v = $(".view:not([hidden])");
   if (!v) return;
-  const first = v.querySelector(".wstep:not([hidden]) .btn.primary:not(:disabled), .wstep:not([hidden]) [data-go], #home-play:not(:disabled), .cat[aria-selected=true], .btn.primary");
+  const first = v.querySelector(".wstep:not([hidden]) .btn.primary:not(:disabled), .wstep:not([hidden]) [data-go], #home-play:not(:disabled), #home-build:not([hidden]):not(:disabled), .cat[aria-selected=true], .btn.primary");
   (first || focusables()[0])?.focus({ preventScroll: true });
 }
 
@@ -84,7 +84,8 @@ async function refreshState() {
   const s = app.state;
   if (s.game.running) setStatus("live", "Game running");
   else if (!s.installed.ready) setStatus("warn", "Not set up");
-  else if (!s.engine.exists) setStatus("warn", "Engine not built");
+  else if (s.engine.building) setStatus("warn", "Building");
+  else if (!s.engine.exists) setStatus("warn", "Not built yet");
   else setStatus("ok", "Ready");
   $("#running").hidden = !s.game.running;
   if (s.game.running) $("#running-sub").textContent = `Running for ${fmtTime(s.game.uptime)}. Close the game window to come back here.`;
@@ -270,8 +271,9 @@ function renderInstall(s) {
       const engine = app.state?.engine?.exists;
       acts.replaceChildren(
         h("button", { class: "btn", onclick: () => showView("home") }, "Done"),
-        h("button", { class: "btn primary", disabled: !engine, onclick: play, title: engine ? "" : "Build the engine first" }, "Play"));
-      acts.lastChild.disabled ? acts.firstChild.focus() : acts.lastChild.focus();
+        engine ? h("button", { class: "btn primary", onclick: play }, "Play")
+          : h("button", { class: "btn primary", onclick: () => { showView("home"); build(); } }, "Build the game"));
+      acts.lastChild.focus();
     });
   } else {
     $("#install-title").textContent = s.cancelled ? "Setup cancelled" : "Setup stopped";
@@ -336,11 +338,22 @@ async function renderHome() {
 }
 function renderHomeStatus() {
   const s = app.state; if (!s) return;
-  $("#home-play").disabled = !s.engine.exists || s.game.running;
+  $("#home-play").disabled = !s.engine.exists || s.engine.building || s.game.running;
+  $("#home-play").hidden = !s.engine.exists;
+  $("#home-build").hidden = s.engine.exists;
+  $("#home-build").disabled = s.engine.building;
   $("#home-meta").textContent = `${s.target.title_id}, ${s.target.region} disc, version ${s.target.app_ver}`;
   $("#home-status").textContent = s.game.running ? "The game is running."
+    : s.engine.building ? "Building the game. Its progress is in the other window; you can leave this one open."
     : s.engine.exists ? "Set up and ready. Settings changes apply the next time the game starts."
-    : "The game files are in place, but the engine isn't built yet. Run scripts\\build.cmd (see the README), then come back here.";
+    : "Your game files are in place. One step is left: your PC builds the game from them, once. It takes a while and asks before installing any tool.";
+}
+async function build() {
+  try {
+    await api("build", {});
+    toast("The build runs in its own window.");
+    await refreshState();
+  } catch (e) { toast(e.message, true); }
 }
 async function play() {
   try {
@@ -677,6 +690,7 @@ async function boot() {
   $$("[data-nav]").forEach((b) => b.addEventListener("click", () => showView(b.dataset.nav)));
   $$("[data-open]").forEach((b) => b.addEventListener("click", () => api("open", { what: b.dataset.open }).catch((e) => toast(e.message, true))));
   $("#home-play").addEventListener("click", play);
+  $("#home-build").addEventListener("click", build);
   $("#files-setup").addEventListener("click", () => { showView("setup"); wizGo("source"); });
   initSettings();
   await refreshState();
