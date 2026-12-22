@@ -32,10 +32,32 @@ int gt6_key_normalize(int vk);
 /* Its Kenney art (assets/glyphs/kenney/keyboard_<stem>.png), nullptr if none. */
 const char* gt6_key_art(int vk);
 
+/* The bindings before mouse-and-keyboard play (Z X A S Q W 1 2, Enter, Tab):
+ * a settings file holding exactly these gets the new defaults instead, since
+ * A, S and W now drive. */
+bool gt6_keymap_is_old_default(const int keys[GT6_KEY_BUTTONS]);
+
 /* "cross=Z,circle=X,..." for all sixteen. */
 std::string gt6_keymap_format(const int keys[GT6_KEY_BUTTONS]);
 /* Sets the entries the string names; false if any part was not understood. */
 bool gt6_keymap_parse(const char* s, int keys[GT6_KEY_BUTTONS]);
+
+/* Mouse-and-keyboard play's own keys (gt6_kbm.cpp), beside the sixteen
+ * buttons: throttle, brake and steering (in a race; the left stick in menus)
+ * and the right stick. In the settings file's [keyboard] section too, and
+ *   GT6_KBM_KEYS=throttle=W,brake=S,...   (any subset) over the file. */
+enum { GT6_DRIVE_KEYS = 8 };
+enum { GT6_DK_THROTTLE, GT6_DK_BRAKE, GT6_DK_STEER_LEFT, GT6_DK_STEER_RIGHT,
+       GT6_DK_LOOK_UP, GT6_DK_LOOK_DOWN, GT6_DK_LOOK_LEFT, GT6_DK_LOOK_RIGHT };
+struct Gt6DriveKey {
+    const char* key;        /* settings file key: "throttle" */
+    int default_vk;
+};
+const Gt6DriveKey& gt6_drive_key(int i);
+/* "throttle=W,brake=S,..." for all eight. */
+std::string gt6_drivekeys_format(const int keys[GT6_DRIVE_KEYS]);
+/* Sets the entries the string names; false if any part was not understood. */
+bool gt6_drivekeys_parse(const char* s, int keys[GT6_DRIVE_KEYS]);
 
 /* Into effect: cellPad's table and the keyboard prompts. */
 void gt6_keymap_apply_one(int button, int vk);

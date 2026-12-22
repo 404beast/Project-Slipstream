@@ -286,7 +286,12 @@ float4 rsx_i_modify(float4 v, uint absb, uint prec, uint neg) {
 float4 rsx_i_unnorm(float4 c, uint unit, uint shape, uint unnorm) {
     if (shape != 0u || (unnorm & (1u << unit)) == 0u) return c;
     if (unit < 4u) {
-        c.xy = c.xy * rsx_texscale[unit].xy + rsx_texscale[unit].zw;
+        // A negative origin is the window's last texel centre (RSX_TEX_WINDOW_CLAMP, the same
+        // rule as the specialized rsx_uvw): the window starts at the target's corner and the
+        // sample stops at its edge instead of reading whatever else is in the target.
+        float4 s = rsx_texscale[unit];
+        float2 uv = c.xy * s.xy;
+        c.xy = float2(s.z < 0.0 ? min(uv.x, -s.z) : uv.x + s.z, s.w < 0.0 ? min(uv.y, -s.w) : uv.y + s.w);
     } else {
         uint pair = (unit - 4u) >> 1;
         float2 sc = (unit & 1u) ? rsx_texscale_hi[pair].zw : rsx_texscale_hi[pair].xy;

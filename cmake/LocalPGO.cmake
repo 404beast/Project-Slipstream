@@ -1,5 +1,5 @@
-option(GT6_PGO_AUTO "Use a local merged PGO profile for 01.04 when available" ON)
-if(GT6_PGO_AUTO AND GT6_TARGET STREQUAL "BCUS98114-v104"
+option(GT6_PGO_AUTO "Use a local merged PGO profile (01.04, BCUS98296) when available" ON)
+if(GT6_PGO_AUTO AND (GT6_TARGET STREQUAL "BCUS98114-v104" OR GT6_TARGET STREQUAL "BCUS98296")
    AND NOT CMAKE_C_COMPILER_LAUNCHER AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
     set(local_profile "${CMAKE_SOURCE_DIR}/scratch/pgo/gt6.profdata")
     if(EXISTS "${local_profile}")
@@ -13,8 +13,8 @@ if(GT6_PGO_AUTO AND GT6_TARGET STREQUAL "BCUS98114-v104"
         # Keep these out of the cache: turning AUTO off restores plain compiles.
         set(CMAKE_C_COMPILER_LAUNCHER "${Python3_EXECUTABLE};${CMAKE_SOURCE_DIR}/scripts/pgo/pgocc.py;use;${used_profile}")
         set(CMAKE_CXX_COMPILER_LAUNCHER "${CMAKE_C_COMPILER_LAUNCHER}")
-        message(STATUS "01.04 default PGO profile: ${profile_tag} (GT6_PGO_AUTO=OFF to disable)")
+        message(STATUS "${GT6_TARGET} default PGO profile: ${profile_tag} (GT6_PGO_AUTO=OFF to disable)")
     else()
-        message(STATUS "No local 01.04 PGO profile; building unprofiled (see docs/pgo.md)")
+        message(STATUS "No local PGO profile; building unprofiled (see docs/pgo.md)")
     endif()
 endif()

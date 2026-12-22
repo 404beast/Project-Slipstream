@@ -49,6 +49,7 @@ const char* const kEnvNames[] = {
     "PS3_WHEEL", "PS3_WHEEL_RANGE", "PS3_WHEEL_FFB", "PS3_WHEEL_FFB_INVERT", "PS3_WHEEL_FFB_SPRING",
     "PS3_WHEEL_FFB_MIN", "PS3_WHEEL_FFB_MUTE",
     "PS3_WHEEL_STEER", "PS3_WHEEL_PEDALS", "PS3_WHEEL_BUTTONS",
+    "GT6_KBM", "GT6_KBM_MOUSE", "GT6_KBM_OSK", "GT6_KBM_ESC",
 };
 bool g_env_set[sizeof kEnvNames / sizeof kEnvNames[0]];
 
@@ -240,6 +241,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"input", "right_stick_dpad"},
         {"input", "speed_hotkey_pad"},
         {"input", "speed_hotkey_key"},
+        {"input", "mouse_keyboard"}, {"input", "mouse"}, {"input", "type_in_game"}, {"input", "escape"},
         {"wheel", "enabled"}, {"wheel", "rotation"}, {"wheel", "ffb_strength"}, {"wheel", "ffb_invert"},
         {"wheel", "ffb_springs"}, {"wheel", "ffb_min_force"}, {"wheel", "ffb_pause"},
         {"wheel", "preset"}, {"wheel", "steer"}, {"wheel", "pedals"}, {"wheel", "buttons"},
@@ -256,9 +258,12 @@ bool known_key(std::string_view section, std::string_view key)
     };
     for (const auto& k : kKnown)
         if (section == k.section && key == k.key) return true;
-    if (section == "keyboard")
+    if (section == "keyboard") {
         for (int i = 0; i < GT6_KEY_BUTTONS; i++)
             if (key == gt6_key_button(i).key) return true;
+        for (int i = 0; i < GT6_DRIVE_KEYS; i++)
+            if (key == gt6_drive_key(i).key) return true;
+    }
     return false;
 }
 
@@ -465,6 +470,31 @@ void parse_into(const toml::table& tbl, Gt6Settings& s)
         if (vk >= 0) s.keys[i] = vk;
         else warn(std::string("keyboard.") + k + ": not a key this port can bind; keeping the default");
     }
+    /* A file written before mouse-and-keyboard play holds the old default
+     * keys, where A, S and W were Square, Triangle and R1: those now drive. */
+    if (gt6_keymap_is_old_default(s.keys)) {
+        const Gt6Settings d;
+        memcpy(s.keys, d.keys, sizeof s.keys);
+        printf("[settings] [keyboard] held the old default keys; using the new ones (W A S D drive, Enter confirms, Backspace goes back)\n");
+    }
+    for (int i = 0; i < GT6_DRIVE_KEYS; i++) {
+        const char* k = gt6_drive_key(i).key;
+        auto n = tbl["keyboard"][k];
+        if (!n) continue;
+        const auto v = n.value<std::string>();
+        const int vk = v ? gt6_key_from_name(v->c_str()) : -1;
+        if (vk >= 0) s.drive_keys[i] = vk;
+        else warn(std::string("keyboard.") + k + ": not a key this port can bind; keeping the default");
+    }
+    read_bool(tbl["input"]["mouse_keyboard"], "input.mouse_keyboard", s.kbm);
+    read_bool(tbl["input"]["mouse"], "input.mouse", s.kbm_mouse);
+    read_bool(tbl["input"]["type_in_game"], "input.type_in_game", s.kbm_typing);
+    if (auto n = tbl["input"]["escape"]) {
+        const auto v = n.value<std::string>();
+        if (v && *v == "pause") s.kbm_escape = 0;
+        else if (v && *v == "quit") s.kbm_escape = 1;
+        else warn("input.escape must be \"pause\" or \"quit\"; keeping the default");
+    }
     read_bool(tbl["game"]["skip_movie"], "game.skip_movie", s.skip_movie);
     read_bool(tbl["game"]["smooth_colour"], "game.smooth_colour", s.smooth_colour);
     if (auto n = tbl["game"]["anisotropy"]) {
@@ -546,6 +576,11 @@ void apply_env(const Gt6Settings& s)
     set_default_env("GT6_SPEED_PAD", pad_btn_name(s.speed_hotkey_pad));
     set_default_env("GT6_SPEED_KEY", speed_key_name(s.speed_hotkey_key).c_str());
     set_default_env("PAD_KEYMAP", gt6_keymap_format(s.keys).c_str());
+    set_default_env("GT6_KBM_KEYS", gt6_drivekeys_format(s.drive_keys).c_str());
+    set_default_env("GT6_KBM", s.kbm ? "1" : "0");
+    set_default_env("GT6_KBM_MOUSE", s.kbm_mouse ? "1" : "0");
+    set_default_env("GT6_KBM_OSK", s.kbm_typing ? "1" : "0");
+    set_default_env("GT6_KBM_ESC", s.kbm_escape ? "quit" : "pause");
     set_default_env("GT6_GLYPHS", kPromptNames[s.button_prompts >= 0 && s.button_prompts < 5 ? s.button_prompts : 0]);
     /* The steering wheel (ps3recomp libs/hardware/wheel_host_win.c). */
     set_default_env("PS3_WHEEL", s.wheel ? "auto" : "off");
@@ -643,6 +678,11 @@ void reflect_env(Gt6Settings& s)
     if (const char* e = getenv("GT6_SPEED_PAD")) { int c = pad_btn_code(e); if (c >= 0) s.speed_hotkey_pad = c; }
     if (const char* e = getenv("GT6_SPEED_KEY")) { int vk = speed_key_code(e); if (vk >= 0) s.speed_hotkey_key = vk; }
     if (const char* e = getenv("PAD_KEYMAP")) gt6_keymap_parse(e, s.keys);
+    if (const char* e = getenv("GT6_KBM_KEYS")) gt6_drivekeys_parse(e, s.drive_keys);
+    if (const char* e = getenv("GT6_KBM")) s.kbm = e[0] != '0';
+    if (const char* e = getenv("GT6_KBM_MOUSE")) s.kbm_mouse = e[0] != '0';
+    if (const char* e = getenv("GT6_KBM_OSK")) s.kbm_typing = e[0] != '0';
+    if (const char* e = getenv("GT6_KBM_ESC")) s.kbm_escape = !strcmp(e, "quit") ? 1 : 0;
     if (const char* e = getenv("PS3_WHEEL"))
         s.wheel = !(!strcmp(e, "off") || !strcmp(e, "0") || !strcmp(e, "no") || !strcmp(e, "OFF"));
     {   /* the runtime clamps these the same way */
@@ -715,6 +755,12 @@ static std::string keyboard_lines(const Gt6Settings& s)
     for (int i = 0; i < GT6_KEY_BUTTONS; i++) {
         const char* n = gt6_key_name(s.keys[i]);
         out += std::string(gt6_key_button(i).key) + " = \"" + (n ? n : "None") + "\"\n";
+    }
+    out += "# Mouse-and-keyboard play: throttle, brake and steering in a race (the left\n"
+           "# stick; the d-pad in menus), and the right stick (look around). [GT6_KBM_KEYS]\n";
+    for (int i = 0; i < GT6_DRIVE_KEYS; i++) {
+        const char* n = gt6_key_name(s.drive_keys[i]);
+        out += std::string(gt6_drive_key(i).key) + " = \"" + (n ? n : "None") + "\"\n";
     }
     return out;
 }
@@ -823,6 +869,20 @@ bool gt6_settings_save(const Gt6Settings& s, const std::string& path)
          "speed_hotkey_pad = \"" << pad_btn_name(s.speed_hotkey_pad) << "\"\n"
          "# Keyboard key that cycles game speed 1x/2x/3x (default \"F2\", or \"Off\"). [GT6_SPEED_KEY]\n"
          "speed_hotkey_key = \"" << speed_key_name(s.speed_hotkey_key) << "\"\n"
+         "\n"
+         "# Play with mouse and keyboard, no controller needed: the mouse is the\n"
+         "# game's own USB mouse, its text boxes take typing in the picture, W A S D\n"
+         "# drive, Escape pauses or goes back (Shift+Escape asks to quit). false: none\n"
+         "# of it. [GT6_KBM]\n"
+         "mouse_keyboard = " << (s.kbm ? "true" : "false") << "\n"
+         "# The window's mouse as the game's USB mouse. [GT6_KBM_MOUSE]\n"
+         "mouse = " << (s.kbm_mouse ? "true" : "false") << "\n"
+         "# Type straight into the game's text boxes (player name, search), drawn in\n"
+         "# the picture; false: a separate Windows box. [GT6_KBM_OSK]\n"
+         "type_in_game = " << (s.kbm_typing ? "true" : "false") << "\n"
+         "# Escape: \"pause\" (pause in a race, back in menus; Shift+Escape asks to\n"
+         "# quit) or \"quit\" (asks to quit, as before). [GT6_KBM_ESC]\n"
+         "escape = \"" << (s.kbm_escape ? "quit" : "pause") << "\"\n"
          "\n"
          "[keyboard]\n"
          "# The key for each button when playing with the keyboard (also the F1 page's\n"

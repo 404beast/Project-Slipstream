@@ -1,6 +1,8 @@
 #include "spu_helpers.h"
 #include <assert.h>
 #include "../../src/gt6_spu_native.c"
+void spurs_share_hold(void) {}   /* the runtime's, not under test here */
+void spurs_share_took(void) {}
 #include "fill.inc"
 
 int g_spu_ls_watch_n;

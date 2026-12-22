@@ -326,6 +326,7 @@ add_executable(gt6
     src/gt6_shaderbusy.cpp
     src/gt6_glyphs.cpp
     src/gt6_keymap.cpp
+    src/gt6_kbm.cpp
     src/gt6_allocwatch.cpp
     src/gt6_bbcount.cpp
     src/gt6_longjmp.cpp
@@ -374,7 +375,7 @@ if(GT6_REPORT_DIRTY)
 endif()
 set(GT6_REPORT_REVISION "v${PROJECT_VERSION} (commit ${GT6_REPORT_COMMIT})")
 configure_file(src/gt6_build_info.h.in gt6_build_info.h @ONLY)
-set_source_files_properties(src/gt6_debug_export.cpp src/gt6_present.cpp PROPERTIES
+set_source_files_properties(src/gt6_debug_export.cpp src/gt6_present.cpp src/gt6_kbm.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}")
 
 # Scoped to main.cpp, the only file that reads them. On the whole target, any

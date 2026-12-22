@@ -58,6 +58,8 @@ void spu_stop(spu_context* ctx) { (void)ctx; unreached("spu_stop"); }
  * unless this variant is built to test them. */
 volatile int g_spu_exp;
 #include "../../src/gt6_spu_native.c"
+void spurs_share_hold(void) {}   /* the runtime's, not under test here */
+void spurs_share_took(void) {}
 #include "../../src/gt6_native_cull.c"
 #ifdef BENCH_COUNT
 static unsigned s_cnt[0x40000 / 4];

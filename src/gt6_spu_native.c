@@ -397,3 +397,45 @@ int gt6_spu_region_init(void)
     g_gt6_spu_region = m;
     return m;
 }
+
+/* The WWS job manager's take (SPURS_LANE_SHARE, runtime libs/spurs/cellSpurs.c). LS 0x23F0: about to look
+ * for a job. LS 0x30D8: the look is over, and LS 0x1450 has the entry (first halfword 1: a job). Not
+ * 0x24E0, where the claim is stored: that store fails when two lanes claim at once, and is then repeated. */
+extern void spurs_share_hold(void);
+extern void spurs_share_took(void);
+void gt6_wws_take_hold(spu_context* ctx) { (void)ctx; spurs_share_hold(); }
+void gt6_wws_take_done(spu_context* ctx) { if (spu_ls_read128(ctx, 0x1450)._u16[0] == 1) spurs_share_took(); }
+
+/* GT6 job bodies, LS 0x4124 ("spu_startup_clear"): store r5 at r126 + r3, r3 += 16, while r4 > r3
+ * (unsigned). All passes but the last are done here; the lifted one leaves r3 and r6 as before.
+ * The addresses wrap in the local store. GT6_SPU_NATIVE=0 turns it off. */
+void gt6_spu_startup_clear(spu_context* ctx)
+{
+    const uint32_t cur = ctx->gpr[3]._u32[0], end = ctx->gpr[4]._u32[0];
+    if (end <= cur || end - cur <= 16 || end - cur > SPU_LS_SIZE || native_mode() != 1) return;
+    const uint32_t bytes = ((end - cur + 15) & ~15u) - 16, start = (cur + ctx->gpr[126]._u32[0]) & SPU_LS_MASK & ~15u;
+    uint32_t be[4];
+    for (int i = 0; i < 4; i++) be[i] = _byteswap_ulong(ctx->gpr[5]._u32[i]);
+    const uint32_t first = bytes < SPU_LS_SIZE - start ? bytes : SPU_LS_SIZE - start;
+    fill_lines(ctx->ls + start, first, be);
+    if (bytes > first) fill_lines(ctx->ls, bytes - first, be);
+    for (int i = 0; i < 4; i++) ctx->gpr[3]._u32[i] += bytes;
+}
+
+/* GT6_SPU_VECLOOP (scripts/spu_vecloop.py): 1 (default) runs the listed lifted loops as vector code
+ * with the SPU registers in host registers; 0 runs them as lifted. Off by itself on a CPU without
+ * AVX2 and FMA. */
+#include <immintrin.h>
+#include <intrin.h>
+volatile int g_gt6_spu_vecloop = -1;
+__attribute__((target("xsave"))) int gt6_spu_vecloop_init(void)
+{
+    const char* e = getenv("GT6_SPU_VECLOOP");
+    int on = !(e && e[0] == '0'), r[4];
+    __cpuid(r, 1);
+    if (!((r[2] >> 12) & 1) || !((r[2] >> 27) & 1) || !((r[2] >> 28) & 1) || (_xgetbv(0) & 6) != 6) on = 0;
+    else { __cpuidex(r, 7, 0); if (!((r[1] >> 5) & 1)) on = 0; }
+    if (g_gt6_spu_vecloop < 0) fprintf(stderr, "[spu-vecloop] %s%c", on ? "on" : "off", 10);
+    g_gt6_spu_vecloop = on;
+    return on;
+}

@@ -14,18 +14,20 @@ extern "C" void pad_keyboard_set_vk(unsigned btn, int vk);   /* cellPad.c */
 
 namespace {
 
+/* W A S D drive (gt6_kbm.cpp), so the buttons keep off them: Enter confirms,
+ * Backspace goes back, Escape pauses or goes back (not bindable). */
 const Gt6KeyButton kButtons[GT6_KEY_BUTTONS] = {
-    { "cross",    L"Cross",    1u << 14, 'Z' },
-    { "circle",   L"Circle",   1u << 13, 'X' },
-    { "square",   L"Square",   1u << 15, 'A' },
-    { "triangle", L"Triangle", 1u << 12, 'S' },
+    { "cross",    L"Cross",    1u << 14, VK_RETURN },
+    { "circle",   L"Circle",   1u << 13, VK_BACK },
+    { "square",   L"Square",   1u << 15, 'F' },
+    { "triangle", L"Triangle", 1u << 12, 'R' },
     { "l1",       L"L1",       1u << 10, 'Q' },
-    { "r1",       L"R1",       1u << 11, 'W' },
-    { "l2",       L"L2",       1u << 8,  '1' },
-    { "r2",       L"R2",       1u << 9,  '2' },
-    { "l3",       L"L3",       1u << 1,  0 },
-    { "r3",       L"R3",       1u << 2,  0 },
-    { "start",    L"Start",    1u << 3,  VK_RETURN },
+    { "r1",       L"R1",       1u << 11, 'E' },
+    { "l2",       L"L2",       1u << 8,  'Z' },
+    { "r2",       L"R2",       1u << 9,  'X' },
+    { "l3",       L"L3",       1u << 1,  'C' },
+    { "r3",       L"R3",       1u << 2,  'V' },
+    { "start",    L"Start",    1u << 3,  'P' },
     { "select",   L"Select",   1u << 0,  VK_TAB },
     { "up",       L"Up",       1u << 4,  VK_UP },
     { "down",     L"Down",     1u << 6,  VK_DOWN },
@@ -51,12 +53,59 @@ const struct { const char* name; int vk; const char* art; } kKeys[] = {
     { "Backslash", VK_OEM_5, "slash_back" }, { "RightBracket", VK_OEM_6, "bracket_close" },
 };
 
+const Gt6DriveKey kDrive[GT6_DRIVE_KEYS] = {
+    { "throttle", 'W' }, { "brake", 'S' }, { "steer_left", 'A' }, { "steer_right", 'D' },
+    { "look_up", 'I' }, { "look_down", 'K' }, { "look_left", 'J' }, { "look_right", 'L' },
+};
+
+const int kOldDefaults[GT6_KEY_BUTTONS] = { 'Z', 'X', 'A', 'S', 'Q', 'W', '1', '2', 0, 0,
+                                            VK_RETURN, VK_TAB, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT };
+
 /* Letters and digits: their art stems, one character each. */
 char g_alnum[36][2];
 
 }  // namespace
 
 const Gt6KeyButton& gt6_key_button(int i) { return kButtons[i < 0 || i >= GT6_KEY_BUTTONS ? 0 : i]; }
+const Gt6DriveKey& gt6_drive_key(int i) { return kDrive[i < 0 || i >= GT6_DRIVE_KEYS ? 0 : i]; }
+
+bool gt6_keymap_is_old_default(const int keys[GT6_KEY_BUTTONS])
+{
+    return memcmp(keys, kOldDefaults, sizeof kOldDefaults) == 0;
+}
+
+std::string gt6_drivekeys_format(const int keys[GT6_DRIVE_KEYS])
+{
+    std::string s;
+    for (int i = 0; i < GT6_DRIVE_KEYS; i++) {
+        const char* n = gt6_key_name(keys[i]);
+        if (i) s += ",";
+        s += kDrive[i].key; s += "="; s += n ? n : "None";
+    }
+    return s;
+}
+
+bool gt6_drivekeys_parse(const char* s, int keys[GT6_DRIVE_KEYS])
+{
+    bool ok = true;
+    std::string all = s ? s : "";
+    size_t at = 0;
+    while (at < all.size()) {
+        size_t end = all.find(',', at);
+        if (end == std::string::npos) end = all.size();
+        const std::string part = all.substr(at, end - at);
+        at = end + 1;
+        const size_t eq = part.find('=');
+        if (eq == std::string::npos) { if (!part.empty()) ok = false; continue; }
+        const std::string b = part.substr(0, eq), k = part.substr(eq + 1);
+        int idx = -1;
+        for (int i = 0; i < GT6_DRIVE_KEYS; i++) if (!_stricmp(b.c_str(), kDrive[i].key)) idx = i;
+        const int vk = gt6_key_from_name(k.c_str());
+        if (idx < 0 || vk < 0) { ok = false; continue; }
+        keys[idx] = vk;
+    }
+    return ok;
+}
 
 int gt6_key_normalize(int vk)
 {

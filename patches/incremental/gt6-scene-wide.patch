@@ -1,0 +1,504 @@
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -955,9 +955,22 @@
+ {
+     return (u32)(((u64)h * s_d3d.height + s_gh / 2u) / s_gh);
+ }
++/* RSX_SCENE_WIDE=<guest width> (0, off): one more surface width, between the
++ * two above, that is made at the full host width. Gran Turismo 6 told of a
++ * 1920x1080 display outputs 1440x1080 and draws its race straight into display
++ * buffers of that size. Needs native scaling on (RSX_RENDER_HEIGHT). The SPUs
++ * finish that picture at the guest's size: see sw_* (RSX_SPU_PIXELS). */
++static u32 rs_narrow(void)
++{
++    static int w = -1;
++    if (w < 0) { const char* e = getenv("RSX_SCENE_WIDE"); w = e ? atoi(e) : 0; if (w < 16) w = 0; }
++    return rs_on() && (u32)w < s_gw ? (u32)w : 0u;
++}
++/* A surface of that class, by the clip the title declared. */
++static int rs_narrow_clip(u32 w, u32 h) { const u32 n = rs_narrow(); return n && w == n && h == s_gh; }
+ static int rs_guest_scaled(u32 w, u32 h)
+ {
+-    return rs_on() && s_gh && h == s_gh && (w == s_gw || w == s_gw * 2u / 3u);
++    return rs_on() && s_gh && h == s_gh && (w == s_gw || w == s_gw * 2u / 3u || rs_narrow_clip(w, h));
+ }
+ /* The race scene is a 2/3-width surface (1280 of 1920) that the title
+  * stretches to the display's width. With native scaling it is made at the
+@@ -974,7 +987,7 @@
+ static u32 uw_host_w(u32 w, u32 h)
+ {
+     if (!rs_guest_scaled(w, h)) return w;
+-    u32 hw = rs_hw(rs_fullw() && w == s_gw * 2u / 3u ? s_gw : w);
++    u32 hw = rs_hw((rs_fullw() && w == s_gw * 2u / 3u) || rs_narrow_clip(w, h) ? s_gw : w);
+     return dlss_scale_guest(w, h) ? dlss_dim(hw) : hw;
+ }
+ static u32 uw_host_h(u32 w, u32 h)
+@@ -4672,6 +4685,22 @@
+     if (on < 0) { const char* e = getenv("RSX_TEX_WINDOW_CLAMP"); on = !(e && e[0] == '0'); }
+     return on;
+ }
++/* The last texel centre of a window `n` guest texels long that starts at the
++ * target's corner, as a share of the target (`guest` texels, `host` pixels).
++ * On a scaled target the window's last row may lie only partly inside the
++ * level, and its draws then leave it alone. At 1440 rows the 30x16 level of
++ * Gran Turismo 6's glow ends at 830.67 and row 830 is not drawn; the guest's
++ * last centre (830.0) took half of it, an old and very bright picture: a
++ * white band along the bottom of the race. Stop at the last pixel centre that
++ * is not past the guest's: a draw that covers the guest's last texel centre
++ * covers that one too. An unscaled target keeps the guest's value. */
++static float tex_window_edge(u32 n, float guest, u32 host)
++{
++    const float e = ((float)n - 0.5f) / guest;
++    if ((float)host == guest || !host) return e;
++    const float c = floorf(((float)n - 0.5f) * (float)host / guest - 0.5f + 1e-3f) + 0.5f;
++    return c < 0.5f ? e : c / (float)host;
++}
+ static int tex_window_plain_on(void)
+ {
+     static int on = -1;
+@@ -17459,6 +17488,9 @@
+     return 0;
+ }
+ 
++static int sw_scene_copy(int slot, const D3D12DrawRecord* dr);
++static ID3D12Resource* sw_low_begin(int e);
++static void sw_low_end(int e);
+ static void lrb_replay(const D3D12DrawRecord* dr, int cur_rt)
+ {
+     /* Several targets can share an offset at different sizes: take the one of
+@@ -17475,11 +17507,13 @@
+                 off_rt_find(dr->rt_off), 10); }
+     if (slot < 0 || s_lrb_n >= LRB_MAX) return;
+     OffRT* r = &s_d3d.off_rt[slot];
+-    const u32 rbpp = r->dxgi == (u32)DXGI_FORMAT_R16G16B16A16_UNORM ? 8u : 4u;
+     if (!dxgi_is_rgba8_class(r->dxgi)) return;
+     const u32 gwid = rt_gw(slot), ghei = rt_gh(slot);
+-    const float kx = gwid ? (float)r->w / (float)gwid : 1.0f;
+-    const float ky = ghei ? (float)r->h / (float)ghei : 1.0f;
++    /* A widened scene (RSX_SCENE_WIDE): the guest gets a filtered copy of its own size. */
++    const int low = sw_scene_copy(slot, dr);
++    const u32 rbpp = low < 0 && r->dxgi == (u32)DXGI_FORMAT_R16G16B16A16_UNORM ? 8u : 4u;
++    const float kx = low < 0 && gwid ? (float)r->w / (float)gwid : 1.0f;
++    const float ky = low < 0 && ghei ? (float)r->h / (float)ghei : 1.0f;
+     const u32 hx = (u32)(dr->rb_x * kx), hw = (u32)ceilf((dr->rb_x + dr->rb_w) * kx) - hx;
+     const u32 hy = (u32)(dr->rb_y * ky), hh = (u32)ceilf((dr->rb_y + dr->rb_h) * ky) - hy;
+     if (!hw || !hh || hx + hw > r->w || hy + hh > r->h) return;
+@@ -17499,7 +17533,7 @@
+         }
+         s_lrb[k].cap = need;
+     }
+-    off_rt_transition(slot, D3D12_RESOURCE_STATE_COPY_SOURCE);
++    if (low < 0) off_rt_transition(slot, D3D12_RESOURCE_STATE_COPY_SOURCE);
+     D3D12_TEXTURE_COPY_LOCATION dst = {0}, src = {0};
+     dst.pResource = s_lrb[k].buf; dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+     dst.PlacedFootprint.Footprint.Format = rbpp == 8 ? DXGI_FORMAT_R16G16B16A16_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
+@@ -17507,10 +17541,11 @@
+     dst.PlacedFootprint.Footprint.Height = hh;
+     dst.PlacedFootprint.Footprint.Depth = 1;
+     dst.PlacedFootprint.Footprint.RowPitch = row;
+-    src.pResource = r->res; src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++    src.pResource = low < 0 ? r->res : sw_low_begin(low); src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+     D3D12_BOX box = { hx, hy, 0, hx + hw, hy + hh, 1 };
+     DRED_MARK_COPY(s_d3d.cmd_list);
+     s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dst, 0, 0, 0, &src, &box);
++    if (low >= 0) sw_low_end(low);
+     if (slot == cur_rt) off_rt_transition(slot, D3D12_RESOURCE_STATE_RENDER_TARGET);
+     s_lrb[k].w = dr->rb_w; s_lrb[k].h = dr->rb_h; s_lrb[k].ea = dr->rb_ea; s_lrb[k].pitch = dr->rt_pitch;
+     s_lrb[k].dst_ea = dr->rb_dst_ea; s_lrb[k].dst_pitch = dr->rb_dst_pitch;
+@@ -17597,6 +17632,288 @@
+     s_lrb_n = 0;
+ }
+ 
++/* A widened scene and the SPUs (RSX_SCENE_WIDE).
++ *
++ * Gran Turismo 6's SPU jobs finish the race picture at the guest's size: they
++ * take a copy of the scene, add the glow and store the result over it. With
++ * the scene drawn larger, showing that result would throw the extra pixels
++ * away, and not showing it would lose the glow. So the guest is given a
++ * filtered copy of its own size, that copy is kept, and of the SPUs' picture
++ * only the difference from it is added to the sharp one. A picture that does
++ * not answer such a copy (a movie, say) is drawn over it as it is.
++ *
++ * One two-slice guest-sized texture per display buffer: slice 0 what the guest
++ * was given, slice 1 what came back. They are equal wherever nothing new has
++ * come back, so a picture that arrives in parts adds up to the same sum, and a
++ * part that arrives twice counts once. RSX_SCENE_WIDE_SPU=0: the glow is not
++ * added (to compare). RSX_SCENE_WIDE_LOG=1: each step, the first 40. */
++#define SW_MAX 6
++#define SW_SRV_BASE 25   /* SRV heap 25..30, below RT_SRV_HI */
++typedef struct {
++    ID3D12Resource* tex; u32 off, w, h;
++    D3D12_RESOURCE_STATES st[2];
++    int valid; u32 x0, y0, x1, y1;   /* the part the guest was given since the last present */
++    int answered;
++    u64 use;
++} SwBuf;
++static SwBuf s_sw[SW_MAX];
++static ID3D12DescriptorHeap* s_sw_rtv;
++static u64 s_sw_tick;
++static int s_sw_drew;
++enum { SW_DOWN, SW_ADD, SW_SUB, SW_OVER, SW_KINDS };
++static struct { u32 fmt, n; int kind; ID3D12PipelineState* pso; } s_sw_pso[16];
++static int s_sw_npso;
++static int sw_log(void)
++{
++    static int on = -1, n;
++    if (on < 0) { const char* e = getenv("RSX_SCENE_WIDE_LOG"); on = e && e[0] != '0'; }
++    return on && n < 40 && ++n;
++}
++/* Is target `slot` a widened one whose pixels the guest knows at another size? */
++static int sw_slot(int slot)
++{
++    if (slot < 0 || !rs_narrow()) return 0;
++    const OffRT* r = &s_d3d.off_rt[slot];
++    return r->res && r->gw && rs_narrow_clip(r->gw, r->gh) && dxgi_is_rgba8_class(r->dxgi);
++}
++static ID3D12PipelineState* sw_pso(int kind, u32 fmt, u32 n)
++{
++    for (int i = 0; i < s_sw_npso; i++)
++        if (s_sw_pso[i].kind == kind && s_sw_pso[i].fmt == fmt && s_sw_pso[i].n == n) return s_sw_pso[i].pso;
++    if (s_sw_npso == 16) return NULL;
++    static const char src[] =
++        "SamplerState s : register(s15);\n"
++        "struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };\n"
++        "V vs(uint i : SV_VertexID) { V o; float2 c = float2(i == 1 ? 2 : 0, i == 2 ? 2 : 0);"
++        " o.uv = c; o.p = float4(c.x * 2 - 1, 1 - c.y * 2, 0, 1); return o; }\n"
++        "#ifdef DOWN\n"
++        "Texture2D t : register(t0);\n"   /* four taps over one guest pixel */
++        "float4 ps(V v) : SV_Target { float2 o = 0.25 * float2(ddx(v.uv.x), ddy(v.uv.y));"
++        " return 0.25 * (t.SampleLevel(s, v.uv - o, 0) + t.SampleLevel(s, v.uv + o, 0)"
++        " + t.SampleLevel(s, v.uv + float2(o.x, -o.y), 0) + t.SampleLevel(s, v.uv + float2(-o.x, o.y), 0)); }\n"
++        "#else\n"
++        "Texture2DArray t : register(t0);\n"
++        "float4 ps(V v) : SV_Target {"
++        " float4 b = t.SampleLevel(s, float3(v.uv, 1), 0);\n"
++        "#ifdef OVER\n return b;\n#else\n"
++        " float3 d = b.rgb - t.SampleLevel(s, float3(v.uv, 0), 0).rgb;"
++        " return float4(max(SIGN d, 0), 0);\n#endif\n }\n"
++        "#endif\n";
++    const D3D_SHADER_MACRO m[SW_KINDS][2] = { {{"DOWN","1"},{NULL,NULL}}, {{"SIGN","+"},{NULL,NULL}},
++                                              {{"SIGN","-"},{NULL,NULL}}, {{"OVER","1"},{NULL,NULL}} };
++    ID3DBlob *vs = NULL, *ps = NULL, *err = NULL; ID3D12PipelineState* pso = NULL;
++    HRESULT hr = D3DCompile(src, sizeof(src) - 1, "scene-wide", m[kind], NULL, "vs", "vs_5_0", 0, 0, &vs, &err);
++    if (err) { err->lpVtbl->Release(err); err = NULL; }
++    if (SUCCEEDED(hr)) hr = D3DCompile(src, sizeof(src) - 1, "scene-wide", m[kind], NULL, "ps", "ps_5_0", 0, 0, &ps, &err);
++    if (SUCCEEDED(hr)) {
++        D3D12_GRAPHICS_PIPELINE_STATE_DESC pd = {0};
++        pd.pRootSignature = s_d3d.vp_root_sig;
++        pd.VS.pShaderBytecode = vs->lpVtbl->GetBufferPointer(vs); pd.VS.BytecodeLength = vs->lpVtbl->GetBufferSize(vs);
++        pd.PS.pShaderBytecode = ps->lpVtbl->GetBufferPointer(ps); pd.PS.BytecodeLength = ps->lpVtbl->GetBufferSize(ps);
++        D3D12_RENDER_TARGET_BLEND_DESC* b = &pd.BlendState.RenderTarget[0];
++        b->RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
++        if (kind == SW_ADD || kind == SW_SUB) {
++            b->BlendEnable = TRUE; b->SrcBlend = b->DestBlend = D3D12_BLEND_ONE;
++            b->SrcBlendAlpha = D3D12_BLEND_ZERO; b->DestBlendAlpha = D3D12_BLEND_ONE;
++            b->BlendOp = kind == SW_ADD ? D3D12_BLEND_OP_ADD : D3D12_BLEND_OP_REV_SUBTRACT;
++            b->BlendOpAlpha = D3D12_BLEND_OP_ADD;
++            b->RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
++        }
++        pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID; pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
++        pd.SampleMask = UINT_MAX; pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
++        pd.NumRenderTargets = 1; pd.RTVFormats[0] = (DXGI_FORMAT)fmt; pd.SampleDesc.Count = n;
++        hr = s_d3d.device->lpVtbl->CreateGraphicsPipelineState(s_d3d.device, &pd, &IID_ID3D12PipelineState, (void**)&pso);
++    }
++    if (FAILED(hr)) { pso = NULL;
++        fprintf(stderr, "[scene-wide] pipeline %d failed 0x%08lX %s%c", kind, (unsigned long)hr,
++                err ? (const char*)err->lpVtbl->GetBufferPointer(err) : "", 10); }
++    if (err) err->lpVtbl->Release(err);
++    if (vs) vs->lpVtbl->Release(vs);
++    if (ps) ps->lpVtbl->Release(ps);
++    s_sw_pso[s_sw_npso].fmt = fmt; s_sw_pso[s_sw_npso].n = n; s_sw_pso[s_sw_npso].kind = kind;
++    s_sw_pso[s_sw_npso++].pso = pso;
++    return pso;
++}
++static D3D12_CPU_DESCRIPTOR_HANDLE sw_rtv(int e, int slice)
++{
++    D3D12_CPU_DESCRIPTOR_HANDLE h;
++    s_sw_rtv->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_sw_rtv, &h);
++    h.ptr += (SIZE_T)(2 * e + slice) * s_d3d.device->lpVtbl->GetDescriptorHandleIncrementSize(
++        s_d3d.device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
++    return h;
++}
++static void sw_state(int e, int slice, D3D12_RESOURCE_STATES to)
++{
++    if (s_sw[e].st[slice] == to) return;
++    D3D12_RESOURCE_BARRIER b = {0};
++    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; b.Transition.pResource = s_sw[e].tex;
++    b.Transition.Subresource = (UINT)slice; b.Transition.StateBefore = s_sw[e].st[slice]; b.Transition.StateAfter = to;
++    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
++    s_sw[e].st[slice] = to;
++}
++static int sw_find(u32 off)
++{
++    for (int i = 0; i < SW_MAX; i++) if (s_sw[i].tex && s_sw[i].off == off) return i;
++    return -1;
++}
++static int sw_get(int slot)
++{
++    const OffRT* r = &s_d3d.off_rt[slot];
++    int e = sw_find(r->off);
++    if (e >= 0) { s_sw[e].use = ++s_sw_tick; return e; }
++    e = 0;
++    for (int i = 0; i < SW_MAX; i++) { if (!s_sw[i].tex) { e = i; break; } if (s_sw[i].use < s_sw[e].use) e = i; }
++    SwBuf* b = &s_sw[e];
++    if (!b->tex) {
++        D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
++        D3D12_RESOURCE_DESC td = {0};
++        td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; td.Width = r->gw; td.Height = r->gh;
++        td.DepthOrArraySize = 2; td.MipLevels = 1; td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1;
++        td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
++        D3D12_CLEAR_VALUE cv = {0}; cv.Format = td.Format;
++        if (!s_sw_rtv) {
++            D3D12_DESCRIPTOR_HEAP_DESC hd = {0}; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV; hd.NumDescriptors = 2 * SW_MAX;
++            if (FAILED(s_d3d.device->lpVtbl->CreateDescriptorHeap(s_d3d.device, &hd, &IID_ID3D12DescriptorHeap, (void**)&s_sw_rtv))) {
++                s_sw_rtv = NULL; return -1; }
++        }
++        if (FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &td,
++                D3D12_RESOURCE_STATE_RENDER_TARGET, &cv, &IID_ID3D12Resource, (void**)&b->tex))) { b->tex = NULL; return -1; }
++        b->w = r->gw; b->h = r->gh;
++        b->st[0] = b->st[1] = D3D12_RESOURCE_STATE_RENDER_TARGET;
++        for (int k = 0; k < 2; k++) {
++            D3D12_RENDER_TARGET_VIEW_DESC vd = {0};
++            vd.Format = td.Format; vd.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
++            vd.Texture2DArray.FirstArraySlice = (UINT)k; vd.Texture2DArray.ArraySize = 1;
++            s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, b->tex, &vd, sw_rtv(e, k));
++        }
++        D3D12_SHADER_RESOURCE_VIEW_DESC sv = {0};
++        sv.Format = td.Format; sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
++        sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
++        sv.Texture2DArray.MipLevels = 1; sv.Texture2DArray.ArraySize = 2;
++        D3D12_CPU_DESCRIPTOR_HANDLE ch;
++        s_d3d.srv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.srv_heap, &ch);
++        ch.ptr += (SIZE_T)(SW_SRV_BASE + e) * s_d3d.srv_inc;
++        s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, b->tex, &sv, ch);
++    }
++    static const float none[4] = {0};
++    for (int k = 0; k < 2; k++) {
++        sw_state(e, k, D3D12_RESOURCE_STATE_RENDER_TARGET);
++        s_d3d.cmd_list->lpVtbl->ClearRenderTargetView(s_d3d.cmd_list, sw_rtv(e, k), none, 0, NULL);
++    }
++    b->off = r->off; b->valid = 0; b->answered = 0; b->use = ++s_sw_tick;
++    return e;
++}
++/* A full-target triangle, cut to `sc`, sampling SRV heap slot `srv`. */
++static int sw_draw(int kind, D3D12_CPU_DESCRIPTOR_HANDLE rtv, u32 fmt, u32 n, u32 w, u32 h, const D3D12_RECT* sc, u32 srv)
++{
++    ID3D12PipelineState* pso = sw_pso(kind, fmt, n);
++    if (!pso) return 0;
++    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
++    s_sw_drew = 1;
++    interp_sig_restore();
++    D3D12_GPU_DESCRIPTOR_HANDLE gh;
++    s_d3d.srv_heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(s_d3d.srv_heap, &gh);
++    gh.ptr += (UINT64)srv * s_d3d.srv_inc;
++    D3D12_VIEWPORT vp = { 0, 0, (float)w, (float)h, 0, 1 };
++    cl->lpVtbl->OMSetRenderTargets(cl, 1, &rtv, FALSE, NULL);
++    cl->lpVtbl->SetPipelineState(cl, pso);
++    cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gh);
++    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
++    cl->lpVtbl->RSSetScissorRects(cl, 1, sc);
++    cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
++    cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
++    return 1;
++}
++static void sw_copy_slice(int e, int from, const D3D12_BOX* box)
++{
++    sw_state(e, from, D3D12_RESOURCE_STATE_COPY_SOURCE);
++    sw_state(e, !from, D3D12_RESOURCE_STATE_COPY_DEST);
++    D3D12_TEXTURE_COPY_LOCATION d = {0}, s = {0};
++    d.pResource = s.pResource = s_sw[e].tex;
++    d.Type = s.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++    d.SubresourceIndex = (UINT)!from; s.SubresourceIndex = (UINT)from;
++    DRED_MARK_COPY(s_d3d.cmd_list);
++    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &d, box->left, box->top, 0, &s, box);
++}
++/* The guest asks for dr's rectangle of target `slot`: filter it to the guest's
++ * size. Returns the buffer that holds it, or -1 when this is no widened target. */
++static int sw_scene_copy(int slot, const D3D12DrawRecord* dr)
++{
++    if (!sw_slot(slot)) return -1;
++    const OffRT* r = &s_d3d.off_rt[slot];
++    if ((u32)dr->rb_x + dr->rb_w > r->gw || (u32)dr->rb_y + dr->rb_h > r->gh) return -1;
++    const int e = sw_get(slot);
++    if (e < 0 || !sw_pso(SW_DOWN, DXGI_FORMAT_R8G8B8A8_UNORM, 1)) return -1;
++    SwBuf* b = &s_sw[e];
++    off_rt_transition(slot, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);   /* resolves a multisampled one */
++    sw_state(e, 0, D3D12_RESOURCE_STATE_RENDER_TARGET);
++    const D3D12_RECT sc = { dr->rb_x, dr->rb_y, dr->rb_x + dr->rb_w, dr->rb_y + dr->rb_h };
++    sw_draw(SW_DOWN, sw_rtv(e, 0), DXGI_FORMAT_R8G8B8A8_UNORM, 1, b->w, b->h, &sc, RT_SRV_SLOT(slot));
++    const D3D12_BOX box = { (UINT)sc.left, (UINT)sc.top, 0, (UINT)sc.right, (UINT)sc.bottom, 1 };
++    sw_copy_slice(e, 0, &box);
++    if (!b->valid || b->answered) { b->x0 = box.left; b->y0 = box.top; b->x1 = box.right; b->y1 = box.bottom; }
++    else { if (box.left < b->x0) b->x0 = box.left;
++           if (box.top < b->y0) b->y0 = box.top;
++           if (box.right > b->x1) b->x1 = box.right;
++           if (box.bottom > b->y1) b->y1 = box.bottom; }
++    b->valid = 1; b->answered = 0;
++    if (sw_log()) fprintf(stderr, "[scene-wide] 0x%X %ux%u ms %u: guest copy %u,%u %ux%u%c", r->off, r->w, r->h,
++                          r->ms ? r->ms_n : 1u, dr->rb_x, dr->rb_y, dr->rb_w, dr->rb_h, 10);
++    return e;
++}
++static ID3D12Resource* sw_low_begin(int e) { sw_state(e, 0, D3D12_RESOURCE_STATE_COPY_SOURCE); return s_sw[e].tex; }
++static void sw_low_end(int e) { (void)e; }
++/* The SPUs' pixels for a widened display buffer. */
++static void sw_spu_picture(const D3D12DrawRecord* dr, ID3D12Resource* up)
++{
++    static int add = -1;
++    if (add < 0) { const char* v = getenv("RSX_SCENE_WIDE_SPU"); add = !(v && v[0] == '0'); }
++    const int slot = off_rt_find(dr->rt_off);
++    if (!up || !sw_slot(slot)) return;
++    OffRT* r = &s_d3d.off_rt[slot];
++    const u32 x0 = dr->rb_x, y0 = dr->rb_y, x1 = x0 + dr->rb_w, y1 = y0 + dr->rb_h;
++    if (x1 > r->gw || y1 > r->gh) return;
++    const int e = sw_get(slot);
++    if (e < 0) return;
++    SwBuf* b = &s_sw[e];
++    sw_state(e, 1, D3D12_RESOURCE_STATE_COPY_DEST);
++    D3D12_TEXTURE_COPY_LOCATION d = {0}, s = {0};
++    d.pResource = b->tex; d.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; d.SubresourceIndex = 1;
++    s.pResource = up; s.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
++    s.PlacedFootprint.Offset = dr->rb_ea;
++    s.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
++    s.PlacedFootprint.Footprint.Width = dr->rb_w; s.PlacedFootprint.Footprint.Height = dr->rb_h;
++    s.PlacedFootprint.Footprint.Depth = 1; s.PlacedFootprint.Footprint.RowPitch = dr->rb_dst_pitch;
++    DRED_MARK_COPY(s_d3d.cmd_list);
++    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &d, x0, y0, 0, &s, NULL);
++    /* Units of four pixels: the picture may start or end inside one. */
++    const int part = b->valid && x0 + 4u > b->x0 && y0 >= b->y0 && x1 < b->x1 + 4u && y1 <= b->y1;
++    sw_state(e, 0, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    sw_state(e, 1, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    off_rt_transition(slot, D3D12_RESOURCE_STATE_RENDER_TARGET);
++    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = off_rt_rtv(slot);
++    const u32 n = r->ms ? r->ms_n : 1u;
++    /* A difference reaches half a guest pixel past its edge when enlarged. */
++    const u32 g = part ? 1u : 0u, gx0 = x0 > g ? x0 - g : 0, gy0 = y0 > g ? y0 - g : 0;
++    const u32 gx1 = x1 + g < r->gw ? x1 + g : r->gw, gy1 = y1 + g < r->gh ? y1 + g : r->gh;
++    const D3D12_RECT sc = { (LONG)((u64)gx0 * r->w / r->gw), (LONG)((u64)gy0 * r->h / r->gh),
++                            (LONG)(((u64)gx1 * r->w + r->gw - 1u) / r->gw), (LONG)(((u64)gy1 * r->h + r->gh - 1u) / r->gh) };
++    if (!part) sw_draw(SW_OVER, rtv, r->dxgi, n, r->w, r->h, &sc, SW_SRV_BASE + (u32)e);
++    else if (add) { sw_draw(SW_ADD, rtv, r->dxgi, n, r->w, r->h, &sc, SW_SRV_BASE + (u32)e);
++                    sw_draw(SW_SUB, rtv, r->dxgi, n, r->w, r->h, &sc, SW_SRV_BASE + (u32)e); }
++    const D3D12_BOX box = { x0, y0, 0, x1, y1, 1 };
++    sw_copy_slice(e, 1, &box);
++    b->answered = 1;
++    if (sw_log()) fprintf(stderr, "[scene-wide] 0x%X %ux%u ms %u: SPU picture %u,%u %ux%u %s%c", r->off, r->w, r->h, n,
++                          x0, y0, dr->rb_w, dr->rb_h, part ? "added" : "drawn over", 10);
++}
++/* Shown: what the SPUs store there next belongs to another picture. */
++static void sw_presented(int slot)
++{
++    const int e = sw_find(s_d3d.off_rt[slot].off);
++    if (e >= 0) s_sw[e].valid = 0;
++}
++
+ /* Replay: the copy for a readback record. */
+ /* Pixels the SPUs wrote into a display buffer (RSX_SPU_PIXELS).
+  *
+@@ -17650,10 +17967,12 @@
+ {
+     extern u8* vm_base;
+     const OffRT* r = &s_d3d.off_rt[slot];
+-    const u32 bpp = r->dxgi == (u32)DXGI_FORMAT_R16G16B16A16_UNORM ? 8u : 4u;
+-    if (x >= r->w || y >= r->h) return;
+-    if (x + w > r->w) w = r->w - x;
+-    if (y + h > r->h) h = r->h - y;
++    const int wide = sw_slot(slot);
++    const u32 bpp = !wide && r->dxgi == (u32)DXGI_FORMAT_R16G16B16A16_UNORM ? 8u : 4u;
++    const u32 lw = wide ? rt_gw(slot) : r->w, lh = wide ? rt_gh(slot) : r->h;
++    if (x >= lw || y >= lh) return;
++    if (x + w > lw) w = lw - x;
++    if (y + h > lh) h = lh - y;
+     const int p = FR->parity & 1;
+     if (!s_spx[p].buf) {
+         D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_UPLOAD;
+@@ -17690,7 +18009,7 @@
+     }
+     D3D12DrawRecord* dr = &FR->draws[FR->draw_count++];
+     memset(dr, 0, sizeof(*dr));
+-    dr->is_vp = 1; dr->is_clear = 1; dr->readback = 2; dr->tex_slot = -1;
++    dr->is_vp = 1; dr->is_clear = 1; dr->readback = 2; dr->tex_slot = -1; dr->rb_large = (u8)wide;
+     dr->rt_off = key; dr->rt_pitch = pitch; dr->rt_w = rt_gw(slot); dr->rt_h = rt_gh(slot);
+     dr->rb_x = (u16)x; dr->rb_y = (u16)y; dr->rb_w = (u16)w; dr->rb_h = (u16)h;
+     dr->rb_ea = at; dr->rb_dst_pitch = row;
+@@ -17713,6 +18032,7 @@
+         const int slot = off_rt_find(disp_key(off));
+         const int ok = slot >= 0 && !s_d3d.off_rt[slot].ms && dxgi_is_rgba8_class(s_d3d.off_rt[slot].dxgi) &&
+                        rt_gw(slot) == s_d3d.off_rt[slot].w && rt_gh(slot) == s_d3d.off_rt[slot].h;
++        const int okw = sw_slot(slot);
+         /* Runs of stored lines per row, joined with the row above's. */
+         struct { u32 a, b, y, h; } open[8]; int no = 0;
+         const u32 per = pitch >> SPU_VRAM_SHIFT;
+@@ -17732,12 +18052,12 @@
+                 int same = -1;
+                 for (int q = 0; q < nr; q++) if (run[q].a == open[k].a && run[q].b == open[k].b) same = q;
+                 if (same >= 0) { open[k].h++; run[same] = run[--nr]; k++; continue; }
+-                if (ok) spx_record(disp_key(off), off, pitch, open[k].a * 4u, open[k].y, (open[k].b - open[k].a) * 4u, open[k].h, slot);
++                if (ok || okw) spx_record(disp_key(off), off, pitch, open[k].a * 4u, open[k].y, (open[k].b - open[k].a) * 4u, open[k].h, slot);
+                 open[k] = open[--no];
+             }
+             for (int q = 0; q < nr && no < 8; q++) { open[no].a = run[q].a; open[no].b = run[q].b; open[no].y = y; open[no].h = 1; no++; }
+         }
+-        if (!ok && slot >= 0) { static int _n; if (_n < 2 && ++_n)
++        if (!ok && !okw && slot >= 0) { static int _n; if (_n < 2 && ++_n)
+             fprintf(stderr, "[spu-pixels] display buffer 0x%X is %ux%u for a guest %ux%u: the SPUs' picture is not shown%c",
+                     off, s_d3d.off_rt[slot].w, s_d3d.off_rt[slot].h, rt_gw(slot), rt_gh(slot), 10); }
+     }
+@@ -17766,6 +18086,7 @@
+ 
+ static void rb_replay(const D3D12DrawRecord* dr, int cur_rt)
+ {
++    if (dr->readback == 2 && dr->rb_large) { sw_spu_picture(dr, s_spx[FR->parity & 1].buf); return; }
+     if (dr->readback == 2) { spx_replay(dr, cur_rt); return; }
+     if (dr->rb_large) { lrb_replay(dr, cur_rt); return; }
+     /* Slots can share an offset at different sizes: take the one the
+@@ -18319,6 +18640,7 @@
+ {
+     const int sl = FR->disp_src ? off_rt_find(FR->disp_src) : -1;
+     if (sl < 0 || !output_pso_ensure()) return;
++    sw_presented(sl);
+     ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
+     off_rt_transition(sl, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);   /* resolves a multisampled one */
+     D3D12_CPU_DESCRIPTOR_HANDLE ch, rtv; D3D12_GPU_DESCRIPTOR_HANDLE gh;
+@@ -19711,6 +20033,9 @@
+ static void rt_draw_extent(const D3D12DrawRecord* dr, u32* pw, u32* ph)
+ {
+     if (rt_sheet_draw(dr)) { *pw = dr->vp_x + dr->vp_w; *ph = dr->vp_y + dr->vp_h; return; }
++    /* Always whole: GT6's race viewport is 90 % of the surface, its cursor a few
++     * pixels more than it, and either size would not be scaled (RSX_SCENE_WIDE). */
++    if (rs_narrow_clip(dr->rt_w, dr->rt_h)) { *pw = dr->rt_w; *ph = dr->rt_h; return; }
+     /* A draw may reach past the surface clip it declares: the RSX writes
+      * by address, so the pixel lands in the memory after the surface and
+      * the title reads it from there. GT5 Prologue's exposure chain on a
+@@ -20739,7 +21064,8 @@
+                       /* The window's own clamp edges (rsx_uvw). */
+                       if (_u < 4 && kind == 1 && dr->tex[_u].mips <= 1 && tex_window_clamp_on()) {
+                           const u32 ad = dr->tex_address[_u];
+-                          const float lx = ((float)dr->tex[_u].w - 0.5f) / mw * kx, ly = ((float)dr->tex[_u].h - 0.5f) / mh * ky;
++                          const float lx = tex_window_edge(dr->tex[_u].w, mw, s_d3d.off_rt[rt].w) * kx;
++                          const float ly = tex_window_edge(dr->tex[_u].h, mh, s_d3d.off_rt[rt].h) * ky;
+                           if (px == 0 && (ad & 0xFu) == 3u && (float)dr->tex[_u].w < mw) ox = -lx;
+                           if (py == 0 && ((ad >> 8) & 0xFu) == 3u && (float)dr->tex[_u].h < mh) oy = -ly;
+                           /* Border-addressed axes: start and size (fp_border_unit). */
+@@ -21228,7 +21554,21 @@
+             for (u32 d = 0; d < FR->draw_count && d < MAX_DRAWS; d++) {
+                 const D3D12DrawRecord* dr = &FR->draws[d];
+                 if (!dr->is_vp) continue;
+-                if (dr->readback) { rb_replay(dr, cur_rt); D3D_SD_RESET(); continue; }
++                if (dr->readback) {
++                    s_sw_drew = 0;
++                    rb_replay(dr, cur_rt); D3D_SD_RESET();
++                    if (s_sw_drew) {   /* a pass of our own ran: bind this point's targets again */
++                        D3D12_CPU_DESCRIPTOR_HANDLE rh[4]; UINT n = 0;
++                        if (cur_z < 0) {
++                            if (cur_rt >= 0) off_rt_transition(cur_rt, D3D12_RESOURCE_STATE_RENDER_TARGET);
++                            rh[n++] = cur_rt >= 0 ? off_rt_rtv(cur_rt) : rtv_handle;
++                            for (int _m = 0; _m < 3 && cur_m[_m] >= 0; _m++) rh[n++] = off_rt_rtv(cur_m[_m]);
++                        }
++                        s_d3d.cmd_list->lpVtbl->OMSetRenderTargets(s_d3d.cmd_list, n, n ? rh : NULL, FALSE,
++                                                                   cur_has_dsv ? &dsv_handle : NULL);
++                    }
++                    continue;
++                }
+                 /* The reduced-viewport passes (this title's reflection, drawn
+                  * into a region of the same target) finish here -- snapshot
+                  * before the full-screen scene overwrites them. */

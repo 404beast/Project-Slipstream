@@ -55,8 +55,18 @@ struct Gt6Settings {
     /* [keyboard]: the key (Windows virtual-key code, 0 none) for each button,
      * in gt6_keymap.h's order: Cross Circle Square Triangle L1 R1 L2 R2 L3
      * R3 Start Select Up Down Left Right. */
-    int keys[16] = { 'Z', 'X', 'A', 'S', 'Q', 'W', '1', '2', 0, 0,
-                     0x0D /* Enter */, 0x09 /* Tab */, 0x26, 0x28, 0x25, 0x27 /* arrows */ };
+    int keys[16] = { 0x0D /* Enter */, 0x08 /* Backspace */, 'F', 'R', 'Q', 'E', 'Z', 'X', 'C', 'V',
+                     'P', 0x09 /* Tab */, 0x26, 0x28, 0x25, 0x27 /* arrows */ };
+    /* [keyboard] too: mouse-and-keyboard play's driving and look keys, in
+     * gt6_keymap.h's GT6_DK_* order (throttle brake steer_left steer_right
+     * look_up look_down look_left look_right). */
+    int drive_keys[8] = { 'W', 'S', 'A', 'D', 'I', 'K', 'J', 'L' };
+
+    /* [input] mouse-and-keyboard play (gt6_kbm.cpp). */
+    bool kbm = true;            /* all of it (GT6_KBM=0: off) */
+    bool kbm_mouse = true;      /* the window's mouse is the game's USB mouse (GT6_KBM_MOUSE) */
+    bool kbm_typing = true;     /* type into the game's text boxes in the picture (GT6_KBM_OSK) */
+    int kbm_escape = 0;         /* 0 "pause": Esc pauses / goes back; 1 "quit": Esc asks to quit (GT6_KBM_ESC) */
 
     /* [wheel]: a steering wheel shown to the game as a Logitech G27
      * (ps3recomp libs/hardware/wheel_*.c, docs/wheels.md). */

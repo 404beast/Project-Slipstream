@@ -1,0 +1,342 @@
+diff --git a/libs/input/cellKb.c b/libs/input/cellKb.c
+index e71148c..50d9261 100644
+--- a/libs/input/cellKb.c
++++ b/libs/input/cellKb.c
+@@ -166,6 +166,7 @@ s32 cellKbGetData(u32 port_no, CellKbData* data)
+         return CELL_KB_ERROR_INVALID_PARAMETER;
+ 
+     KbPortState* kb = &s_kb_ports[port_no];
++    { static int said; if (!said) { said = 1; printf("[cellKb] first read(port=%u, rmode=%u, codetype=%u) from the title\n", port_no, kb->rmode, kb->codetype); } }
+ 
+     if (!kb->connected) {
+         vm_write32(ea + 0x00, 0);
+diff --git a/libs/input/cellMouse.c b/libs/input/cellMouse.c
+index 1dc2f95..6785c1b 100644
+--- a/libs/input/cellMouse.c
++++ b/libs/input/cellMouse.c
+@@ -41,6 +41,11 @@ typedef struct {
+ static int            s_mouse_initialized = 0;
+ static u32            s_mouse_max_connect = 0;
+ static MousePortState s_mouse_ports[CELL_MOUSE_MAX_MICE];
++/* The host feeds events from its window thread while the title reads on its
++ * own: a small lock around each, so a delta is never lost between them. */
++static volatile char s_mouse_lock;
++static void mouse_lock(void)   { while (__atomic_test_and_set(&s_mouse_lock, __ATOMIC_ACQUIRE)) { } }
++static void mouse_unlock(void) { __atomic_clear(&s_mouse_lock, __ATOMIC_RELEASE); }
+ 
+ /* ---------------------------------------------------------------------------
+  * Host event injection
+@@ -51,12 +56,14 @@ void cellMouse_moveEvent(u32 port, s8 dx, s8 dy)
+     if (!s_mouse_initialized || port >= CELL_MOUSE_MAX_MICE)
+         return;
+ 
++    mouse_lock();
+     MousePortState* ms = &s_mouse_ports[port];
+     if (!ms->connected) ms->connected = 1;
+ 
+     ms->acc_dx += dx;
+     ms->acc_dy += dy;
+     ms->updated = 1;
++    mouse_unlock();
+ }
+ 
+ void cellMouse_buttonEvent(u32 port, u8 button_mask, int pressed)
+@@ -64,6 +71,7 @@ void cellMouse_buttonEvent(u32 port, u8 button_mask, int pressed)
+     if (!s_mouse_initialized || port >= CELL_MOUSE_MAX_MICE)
+         return;
+ 
++    mouse_lock();
+     MousePortState* ms = &s_mouse_ports[port];
+     if (!ms->connected) ms->connected = 1;
+ 
+@@ -72,6 +80,7 @@ void cellMouse_buttonEvent(u32 port, u8 button_mask, int pressed)
+     else
+         ms->buttons &= ~button_mask;
+     ms->updated = 1;
++    mouse_unlock();
+ }
+ 
+ void cellMouse_wheelEvent(u32 port, s8 wheel)
+@@ -79,11 +88,13 @@ void cellMouse_wheelEvent(u32 port, s8 wheel)
+     if (!s_mouse_initialized || port >= CELL_MOUSE_MAX_MICE)
+         return;
+ 
++    mouse_lock();
+     MousePortState* ms = &s_mouse_ports[port];
+     if (!ms->connected) ms->connected = 1;
+ 
+     ms->acc_wheel += wheel;
+     ms->updated = 1;
++    mouse_unlock();
+ }
+ 
+ /* Push a snapshot into the ring buffer */
+@@ -124,11 +135,15 @@ s32 cellMouseInit(u32 max_connect)
+     if (s_mouse_initialized)
+         return CELL_MOUSE_ERROR_ALREADY_INITIALIZED;
+ 
+-    if (max_connect == 0 || max_connect > CELL_MOUSE_MAX_MICE)
++    /* The SDK allows up to CELL_MAX_MICE (127) here; only the first
++     * CELL_MOUSE_MAX_MICE ports are tracked. Gran Turismo 6 asks for 7, and
++     * the old "> CELL_MOUSE_MAX_MICE" (2) test turned it away: the module
++     * stayed uninitialised and the title never saw a mouse. */
++    if (max_connect == 0 || max_connect > 127)
+         return CELL_MOUSE_ERROR_INVALID_PARAMETER;
+ 
+     s_mouse_initialized = 1;
+-    s_mouse_max_connect = max_connect;
++    s_mouse_max_connect = max_connect > CELL_MOUSE_MAX_MICE ? CELL_MOUSE_MAX_MICE : max_connect;
+     memset(s_mouse_ports, 0, sizeof(s_mouse_ports));
+ 
+     /* No mouse is connected until the host says one is (cellMouse_moveEvent
+@@ -165,8 +180,6 @@ static void mouse_write_data(unsigned long long ea, u8 update, u8 buttons,
+     vm_write8(ea + 3, (u8)y);
+     vm_write8(ea + 4, (u8)wheel);
+     vm_write8(ea + 5, 0);           /* tilt */
+-    vm_write8(ea + 6, 0);
+-    vm_write8(ea + 7, 0);
+ }
+ 
+ s32 cellMouseGetData(u32 port_no, CellMouseData* data)
+@@ -180,8 +193,10 @@ s32 cellMouseGetData(u32 port_no, CellMouseData* data)
+         return CELL_MOUSE_ERROR_INVALID_PARAMETER;
+ 
+     MousePortState* ms = &s_mouse_ports[port_no];
++    mouse_lock();
+ 
+     if (!ms->connected) {
++        mouse_unlock();
+         mouse_write_data(ea, 0, 0, 0, 0, 0);
+         return CELL_MOUSE_ERROR_NO_DEVICE;
+     }
+@@ -197,12 +212,16 @@ s32 cellMouseGetData(u32 port_no, CellMouseData* data)
+     mouse_write_data(ea, ms->updated ? 1 : 0, ms->buttons,
+                      (s8)dx, (s8)dy, (s8)wh);
+ 
+-    /* Reset accumulated state */
+-    ms->acc_dx = 0;
+-    ms->acc_dy = 0;
+-    ms->acc_wheel = 0;
+-    ms->updated = 0;
++    /* Keep what did not fit in one report for the next: a fast host move
++     * used to be clamped to 127 and the rest dropped, so the title's
++     * pointer fell behind the host cursor. */
++    ms->acc_dx -= dx;
++    ms->acc_dy -= dy;
++    ms->acc_wheel -= wh;
++    ms->updated = (ms->acc_dx || ms->acc_dy || ms->acc_wheel) ? 1 : 0;
+ 
++    mouse_unlock();
++    { static int said; if (!said) { said = 1; fprintf(stderr, "[cellMouse] first GetData(port=%u) from the title\n", port_no); } }
+     return CELL_OK;
+ }
+ 
+@@ -218,19 +237,24 @@ s32 cellMouseGetDataList(u32 port_no, CellMouseDataList* data)
+         return CELL_MOUSE_ERROR_INVALID_PARAMETER;
+ 
+     MousePortState* ms = &s_mouse_ports[port_no];
++    { static int said; if (!said) { said = 1; fprintf(stderr, "[cellMouse] first GetDataList(port=%u) from the title\n", port_no); } }
+ 
+     if (!ms->connected) {
+         vm_write32(ea + 0x00, 0);
+         return CELL_MOUSE_ERROR_NO_DEVICE;
+     }
++    mouse_lock();
+ 
+-    /* Push current state into ring if there's pending data */
++    /* Push current state into ring if there's pending data. What does not
++     * fit one entry's -128..127 waits for the next read instead of being
++     * dropped (the host sends a long move at once). */
+     if (ms->updated) {
+         mouse_push_ring(ms);
+-        ms->acc_dx = 0;
+-        ms->acc_dy = 0;
+-        ms->acc_wheel = 0;
+-        ms->updated = 0;
++        const CellMouseData* last = &ms->ring[(ms->ring_write - 1) % CELL_MOUSE_MAX_DATA_LIST_NUM];
++        ms->acc_dx -= last->x_axis;
++        ms->acc_dy -= last->y_axis;
++        ms->acc_wheel -= last->wheel;
++        ms->updated = (ms->acc_dx || ms->acc_dy || ms->acc_wheel);
+     }
+ 
+     vm_write32(ea + 0x00, ms->ring_count);
+@@ -241,13 +265,17 @@ s32 cellMouseGetDataList(u32 port_no, CellMouseDataList* data)
+     for (u32 i = 0; i < ms->ring_count; i++) {
+         u32 idx = (start + i) % CELL_MOUSE_MAX_DATA_LIST_NUM;
+         CellMouseData* d = &ms->ring[idx];
+-        mouse_write_data(ea + 0x04 + i * 8, d->update, d->buttons,
++        /* CellMouseData is 6 bytes; the list packs them (GT6 reads at a
++         * 6-byte stride, so an 8-byte stride garbled every entry after the
++         * first and wrote past the list). */
++        mouse_write_data(ea + 0x04 + i * 6, d->update, d->buttons,
+                          d->x_axis, d->y_axis, d->wheel);
+     }
+ 
+     /* Clear ring */
+     ms->ring_count = 0;
+     ms->ring_write = 0;
++    mouse_unlock();
+ 
+     return CELL_OK;
+ }
+@@ -304,6 +332,7 @@ s32 cellMouseGetInfo(u32 info_ea)
+         connected++;
+     }
+     vm_write32((unsigned long long)info_ea + 4, connected);
++    { static u32 said = 0xFFFFFFFFu; if (said != connected) { said = connected; fprintf(stderr, "[cellMouse] GetInfo: %u connected\n", connected); } }
+ 
+     return CELL_OK;
+ }
+diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
+index fe09d00..f6582da 100644
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -103,6 +103,18 @@ volatile u32 g_pad_menu_buttons;
+  * the title's input is blocked (gt6_settings_ui.cpp: Start to pause a race
+  * before the settings page opens). */
+ volatile u32 g_pad_inject_buttons;
++/* Mouse-and-keyboard play (gt6_kbm.cpp in the GT6 port): input the port works
++ * out from its own key bindings, filled in once a poll and merged over
++ * whatever drives port 0 (controller, keyboard table, script). Buttons are
++ * ORed (a digital bit reads full pressure), a stick axis away from 128 wins,
++ * a trigger takes the larger value. NULL: nothing extra. Not applied while
++ * g_pad_input_blocked (the port's own overlay has the input). */
++typedef struct { u16 buttons; u8 lx, ly, rx, ry; u8 l2, r2; } PadExtraInput;
++void (*g_pad_extra_hook)(PadExtraInput* out) = NULL;
++/* 1: the keyboard table's keys (pad_keyboard_set_vk) also play while a
++ * controller is connected on port 0, ORed with it; 0 (default): only when
++ * none is, as before. */
++volatile int g_pad_keyboard_with_pad = 0;
+ /* Title-owned mapping bridge: plain guest-memory work on the polling thread. */
+ void (*g_pad_controls_poll_hook)(void) = NULL;
+ void (*g_pad_controls_screen_hook)(const char*) = NULL;
+@@ -1490,6 +1502,23 @@ static void pad_poll_sdl_dyn(void)
+     }
+ }
+ 
++/* Buttons added on top of a pad's own: their pressure bytes too. The title
++ * reads pressure-sensitive data, and a button with its bit set but pressure
++ * 0 did nothing in GT6's menus (a mouse click as Cross). */
++static void pad_press_or(PadHostState* hs, u32 btns)
++{
++    if (btns & CELL_PAD_CTRL_UP)       hs->press_up = 255;
++    if (btns & CELL_PAD_CTRL_DOWN)     hs->press_down = 255;
++    if (btns & CELL_PAD_CTRL_LEFT)     hs->press_left = 255;
++    if (btns & CELL_PAD_CTRL_RIGHT)    hs->press_right = 255;
++    if (btns & CELL_PAD_CTRL_TRIANGLE) hs->press_triangle = 255;
++    if (btns & CELL_PAD_CTRL_CIRCLE)   hs->press_circle = 255;
++    if (btns & CELL_PAD_CTRL_CROSS)    hs->press_cross = 255;
++    if (btns & CELL_PAD_CTRL_SQUARE)   hs->press_square = 255;
++    if (btns & CELL_PAD_CTRL_L1)       hs->press_l1 = 255;
++    if (btns & CELL_PAD_CTRL_R1)       hs->press_r1 = 255;
++}
++
+ /* SDL's device/event handling has one owner, including initialization. Guest
+  * threads only copy a snapshot; none can close a handle another is reading.
+  * Pump and drain events even with no SDL window (the game uses a Win32 one).
+@@ -1751,6 +1780,14 @@ static void pad_poll_backend(void)
+       g_pad_device_family = real.connected ? s_host_family[0] : s_kbd_off ? 0 : 1;
+       g_pad_device_type = real.connected ? s_host_type[0] : 0;
+       if (!s_host_state[0].connected || scripted) pad_poll_keyboard();
++      else if (g_pad_keyboard_with_pad) {
++          PadHostState* hs = &s_host_state[0];
++          u16 kb = pad_keyboard_buttons();
++          hs->buttons |= kb;
++          pad_press_or(hs, kb);
++          if (kb & CELL_PAD_CTRL_L2) hs->trigger_l2 = 255;
++          if (kb & CELL_PAD_CTRL_R2) hs->trigger_r2 = 255;
++      }
+       if (scripted && merge) {
+           PadHostState* hs = &s_host_state[0];
+           u16 kb = pad_keyboard_buttons();
+@@ -1769,6 +1806,24 @@ static void pad_poll_backend(void)
+               for (int k = 0; k < 10; k++) if (r[k] > d[k]) d[k] = r[k];
+           }
+       } }
++    if (g_pad_extra_hook && !g_pad_input_blocked) {
++        PadExtraInput x;
++        memset(&x, 0, sizeof x);
++        x.lx = x.ly = x.rx = x.ry = 128;
++        g_pad_extra_hook(&x);
++        PadHostState* hs = &s_host_state[0];
++        if (x.buttons || x.lx != 128 || x.ly != 128 || x.rx != 128 || x.ry != 128 || x.l2 || x.r2) {
++            hs->connected = 1;
++            hs->buttons |= x.buttons;
++            pad_press_or(hs, x.buttons);
++            if (x.lx != 128) hs->analog_lx = x.lx;
++            if (x.ly != 128) hs->analog_ly = x.ly;
++            if (x.rx != 128) hs->analog_rx = x.rx;
++            if (x.ry != 128) hs->analog_ry = x.ry;
++            if (x.l2 > hs->trigger_l2) hs->trigger_l2 = x.l2;
++            if (x.r2 > hs->trigger_r2) hs->trigger_r2 = x.r2;
++        }
++    }
+     pad_skip_movie(&s_host_state[0]);
+ #endif
+     pad_auto_install(&s_host_state[0]);
+diff --git a/libs/misc/cellOskDialog.c b/libs/misc/cellOskDialog.c
+index 17c384c..e90c2f1 100644
+--- a/libs/misc/cellOskDialog.c
++++ b/libs/misc/cellOskDialog.c
+@@ -9,6 +9,9 @@
+  *
+  * The text comes from, in order:
+  *   PS3_OSK_TEXT=<text>   used at once, no window (scripted runs)
++ *   the port's own text box (g_osk_host_open: the GT6 port draws it in the
++ *     game's picture and types into it from the game window), finished with
++ *     cellOskDialog_host_finish; the keyboard pad is muted meanwhile
+  *   a small Windows input box (prompt, initial text, OK/Cancel), shown on its
+  *     own thread so the game keeps drawing; the keyboard pad is muted while it
+  *     is open (cellOskDialog_host_box_open)
+@@ -144,6 +147,33 @@ static void osk_finish(const CellOskDialogChar* text, u32 len, s32 code)
+ /* ---------------------------------------------------------------------------
+  * Windows input box
+  * -----------------------------------------------------------------------*/
++/* The port's own text box. g_osk_host_open is called on the title's thread
++ * with the prompt, initial text (UTF-16, host order, NUL-terminated) and the
++ * limit; it returns 1 when it has taken the dialog. The port then calls
++ * cellOskDialog_host_finish once, from any thread, with the text and whether
++ * it was confirmed. cellOskDialog_host_wanted() drops to 0 when the title
++ * aborts the dialog meanwhile: the port closes its box and finishes nothing. */
++int (*g_osk_host_open)(const u16* prompt, const u16* init, u32 limit) = NULL;
++static volatile int s_host_box = 0;
++int cellOskDialog_host_wanted(void)
++{
++    return s_host_box && s_osk_loaded && s_result_code != CELL_OSK_DIALOG_INPUT_FIELD_RESULT_ABORT;
++}
++void cellOskDialog_host_finish(const u16* text, u32 len, int ok)
++{
++    if (!s_host_box) return;
++    const int wanted = cellOskDialog_host_wanted();
++    s_host_box = 0;
++    s_box_open = 0;
++    if (!wanted) return;   /* aborted by the title while open */
++    CellOskDialogChar out[CELL_OSK_MAX_TEXT_LENGTH + 1];
++    u32 n = 0;
++    while (n < len && n < CELL_OSK_MAX_TEXT_LENGTH && text && text[n]) { out[n] = text[n]; n++; }
++    out[n] = 0;
++    if (ok) osk_finish(out, n, CELL_OSK_DIALOG_INPUT_FIELD_RESULT_OK);
++    else    osk_finish(out, 0, CELL_OSK_DIALOG_INPUT_FIELD_RESULT_CANCELED);
++}
++
+ #ifdef _WIN32
+ int cellOskDialog_host_box_open(void) { return s_box_open; }
+ 
+@@ -338,6 +368,16 @@ s32 cellOskDialogLoadAsync(u32 container,
+         return CELL_OK;
+     }
+ 
++    if (g_osk_host_open) {
++        s_box_open = 1;
++        s_host_box = 1;
++        if (g_osk_host_open(s_msg, s_init, s_limit)) {
++            printf("[cellOskDialog] the port's text box has the dialog\n");
++            return CELL_OK;
++        }
++        s_host_box = 0;
++        s_box_open = 0;
++    }
+ #ifdef _WIN32
+     const char* p = getenv("PS3_OSK_PROMPT");
+     if (!(p && p[0] == '0')) {

@@ -992,6 +992,15 @@ static int locate_project_root(void)
  * - RSX_VTXGPU_MB=128, GT6 only: room for a frame's vertices (runtime: 48).
  *   The paint shop's garage scene needs 72 MB; what did not fit was left out
  *   (rear rims, windows, lamps).
+ * - RSX_EARLY_FLUSH=75, GT6 only: the walker hands a frame's first draws to
+ *   the replay thread in batches of 75 while it records the rest, so the GPU
+ *   has most of the scene done when GT6 copies it back for its SPUs. Race at
+ *   a city course: 22 -> 26 game FPS at 720p, 17 -> 20 at 1080p
+ *   (docs/LOG.md, 2026-12-15). =0 turns it off.
+ * - RSX_READBACK_MODE=2, GT6 only: the three pieces of the scene GT6 copies out
+ *   for its SPUs go in one batch, and the title is told once it is replayed;
+ *   an SPU job that reads the pixels before they are in waits for them. =1:
+ *   one batch, waited for; =0: a batch and a wait each (docs/LOG.md, 2026-12-22).
  * - SPURS_LANE_PIN=2: render lanes on cores of their own (Phase 64).
  * - SPURS_LANE_STAGGER_MS=0, GT5 only: start all of a job list's lanes
  *   together (GT5 Phase 44); unless either stagger variable is set.
@@ -1056,6 +1065,9 @@ static void apply_env_defaults()
         {"RSX_DISPLAY_SPLIT",    "1",                gt6},
         {"GCM_PREPARE_FLIP_ID",  "1",                gt6},
         {"GCM_SEMA_ACQUIRE",     "1",                gt6},
+        {"RSX_EARLY_FLUSH",      "75",               gt6},
+        {"RSX_READBACK_MODE",    "2",                gt6},
+        {"SPURS_LANE_SHARE",     "5",                gt6},   /* the five picture jobs: one a lane */
         {"SPURS_LANE_PIN",       "2",                true},
         {"SPURS_LANE_STAGGER_MS", "0",               stagger},
         {"SPURS_LANE_PIN_SCOPE", "1",                gt5 && race_scope},
@@ -1294,6 +1306,20 @@ int main(int argc, char* argv[])
      * (RSX_RACE_FULLWIDTH; =0 keeps 1280). docs/progress-gt5.md, Phase 27. */
     if (!strcmp(GT6_TITLE_ID, "BCUS98114") && res == 1080 && !getenv("RSX_RENDER_HEIGHT"))
         _putenv_s("RSX_RENDER_HEIGHT", "1080");
+    /* GT6 told 1080p draws its race and menus 1440x1080 and stretches them to
+     * 1920. RSX_SCENE_WIDE has the backend draw those surfaces at the window's
+     * full size (and antialias them) at 1080p, 1440p and 4K; the SPUs' glow is
+     * added on top. Not in ultrawide, where it is untested. RSX_SCENE_WIDE=0:
+     * 1440x1080 as before. */
+    if (!strcmp(GT6_TITLE_ID, "BCUS98296") && res >= 1080) {
+        const char* uw = getenv("GT6_ULTRAWIDE");
+        const char* nat = getenv("GT6_RENDER_NATIVE");
+        if (!getenv("RSX_SCENE_WIDE") && !(uw && uw[0] && uw[0] != '0') && !(nat && nat[0] == '0'))
+            _putenv_s("RSX_SCENE_WIDE", "1440");
+        const char* sw = getenv("RSX_SCENE_WIDE");
+        if (res == 1080 && sw && atoi(sw) > 0 && !getenv("RSX_RENDER_HEIGHT"))
+            _putenv_s("RSX_RENDER_HEIGHT", "1080");
+    }
 
     lv2_register_all_syscalls(&g_lv2_syscalls);
 

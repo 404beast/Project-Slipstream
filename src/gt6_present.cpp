@@ -906,11 +906,12 @@ static HANDLE s_present_thread_h;
 static DWORD WINAPI walk_sampler(LPVOID p)
 {
     const ULONGLONG lim = (ULONGLONG)(uintptr_t)p; int lines = 0;
+    static unsigned char stk[96 * 1024];
+    HANDLE replay = NULL;   /* the backend's present-replay thread */
     for (;;) {
         Sleep(100);
         const ULONGLONG since = s_walk_since;
         if (!since || GetTickCount64() - since < lim || !s_present_thread_h) continue;
-        static HANDLE replay = NULL;   /* the backend's present-replay thread */
         if (!replay) {
             HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0); THREADENTRY32 te; te.dwSize = sizeof te;
             for (BOOL ok = Thread32First(snap, &te); ok && !replay; ok = Thread32Next(snap, &te)) {
@@ -924,29 +925,48 @@ static DWORD WINAPI walk_sampler(LPVOID p)
             CloseHandle(snap);
         }
         for (int which = 0; which < 2; which++) {
-        HANDLE th = which ? replay : s_present_thread_h;
-        if (!th) continue;
-        char out[1024]; int o = 0;
-        CONTEXT c; memset(&c, 0, sizeof c); c.ContextFlags = CONTEXT_FULL;
-        if (SuspendThread(th) == (DWORD)-1) continue;
-        if (GetThreadContext(th, &c)) {
+            HANDLE th = which ? replay : s_present_thread_h;
+            if (!th) continue;
+            /* While it is suspended: registers and a copy of its stack only.
+             * Anything that may take a lock (unwinder, loader, CRT) waits until
+             * it runs again, or a lock it holds would stop both threads. */
+            CONTEXT c; memset(&c, 0, sizeof c); c.ContextFlags = CONTEXT_FULL;
+            if (SuspendThread(th) == (DWORD)-1) continue;
+            const BOOL got = GetThreadContext(th, &c);
+            SIZE_T have = 0; const DWORD64 lo = c.Rsp;
+            if (got) {
+                MEMORY_BASIC_INFORMATION mi;
+                if (VirtualQuery((LPCVOID)lo, &mi, sizeof mi)) {
+                    const DWORD64 end = (DWORD64)mi.BaseAddress + mi.RegionSize;
+                    have = (SIZE_T)(end - lo < sizeof stk ? end - lo : sizeof stk);
+                    memcpy(stk, (const void*)lo, have);
+                }
+            }
+            ResumeThread(th);
+            if (!got || !have) continue;
+            char out[1024]; int o = 0;
+            const DWORD64 shift = (DWORD64)stk - lo;   /* unwind on the copy */
+            c.Rsp += shift;
+            if (c.Rbp >= lo && c.Rbp < lo + have) c.Rbp += shift;
             for (int f = 0; f < 16 && c.Rip && o < 960; f++) {
                 HMODULE m = NULL; char name[64] = "?";
                 if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                        (LPCSTR)c.Rip, &m) && m) {
-                    char full[MAX_PATH]; if (GetModuleFileNameA(m, full, sizeof full)) {
+                    char full[MAX_PATH];
+                    if (GetModuleFileNameA(m, full, sizeof full)) {
                         const char* b = strrchr(full, '\\'); snprintf(name, sizeof name, "%s", b ? b + 1 : full); }
                 }
                 o += snprintf(out + o, sizeof out - o, " %s+%llX", name, (unsigned long long)(c.Rip - (DWORD64)m));
+                if (c.Rsp < (DWORD64)stk || c.Rsp + 8 > (DWORD64)stk + have) break;
                 DWORD64 base = 0; PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(c.Rip, &base, NULL);
                 if (!rf) { c.Rip = *(DWORD64*)c.Rsp; c.Rsp += 8; continue; }
                 PVOID hd = NULL; DWORD64 est = 0;
                 RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, rf, &c, &hd, &est, NULL);
+                if (c.Rbp >= lo && c.Rbp < lo + have) c.Rbp += shift;
             }
-        }
-        ResumeThread(th);
-        if (lines < 400 && ++lines)
-            fprintf(stderr, "[walk-sample] %s %llu ms:%s\n", which ? "replay" : "walker", (unsigned long long)(GetTickCount64() - since), out);
+            if (lines < 400 && ++lines)
+                fprintf(stderr, "[walk-sample] %s %llu ms:%s\n", which ? "replay" : "walker",
+                        (unsigned long long)(GetTickCount64() - since), out);
         }
     }
 }

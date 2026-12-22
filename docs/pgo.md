@@ -15,6 +15,17 @@ since all three compile through the same compiler launcher.
 The approach follows Soulbrandt's `tools/pgo` and its docs/58 (MIT,
 JonathanDC64/Soulbrandt). The scripts here are written for this build.
 
+## Gran Turismo 6 (BCUS98296)
+
+Set `GT6_TARGET=BCUS98296` for `pgo.py`. `gen`, `merge` and `use` work as below;
+`play` and `ab` drive GT5's menus, so train by hand between `gen` and `merge`:
+set `LLVM_PROFILE_FILE` to `<repo>/scratch/pgo/profraw/gt6-%p%c.profraw`, run
+`build_pgo_gen\gt6.exe`, and drive a race or two (it runs at about 15 to 28 FPS).
+Closing the window keeps the counts. Once `scratch/pgo/gt6.profdata` exists,
+`scripts\build.cmd` uses it by default for this target too.
+
+The profile holds counts for one game: do not merge GT5 and GT6 runs.
+
 ## Commands
 
 Ordinary 01.04 builds now use `scratch/pgo/gt6.profdata` by default when present

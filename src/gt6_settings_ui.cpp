@@ -50,6 +50,7 @@
 #include "gt6_debug_export.h"
 #include "gt6_glyphs.h"
 #include "gt6_keymap.h"
+#include "gt6_kbm.h"
 #include "slipstream_restart.h"
 
 #pragma comment(lib, "msimg32.lib")   /* AlphaBlend */
@@ -88,6 +89,11 @@ void rsx_d3d12_backbuffer_size(int* w, int* h);
 void rsx_d3d12_output_rect(int* x, int* y, int* w, int* h);
 void rsx_d3d12_overlay_set(const void* bgra, int w, int h, int x, int y);
 extern int (*rsx_d3d12_on_escape)(void);      /* Escape in the game window */
+/* cellOskDialog.c: the game's text boxes, shown by this page instead. */
+extern int (*g_osk_host_open)(const uint16_t* prompt, const uint16_t* init, uint32_t limit);
+void cellOskDialog_host_finish(const uint16_t* text, uint32_t len, int ok);
+int cellOskDialog_host_wanted(void);
+int pad_keyboard_vk(unsigned btn);              /* cellPad.c: the key bound to a button */
 }
 
 namespace {
@@ -1695,6 +1701,52 @@ void paint_quit(HDC dc)
     cursor(dc, kQbtnX[s_quit_sel] + kBtnW / 2 + 2, kQbtnY + kBtnH / 2);
 }
 
+/* ---- the game's text boxes ----
+ *
+ * Where the game opens the system's on-screen keyboard (cellOskDialog: the
+ * player name, searches), this page shows a text box in the same popup style
+ * and the physical keyboard types into it (gt6_kbm.cpp passes the window's
+ * characters). Enter or OK confirms, Escape or Cancel cancels, Backspace
+ * deletes, Ctrl+V pastes; with a controller, Cross confirms and Circle
+ * cancels. The game sees every pad at rest meanwhile. GT6_KBM_OSK=0 ([input]
+ * type_in_game = false), GT6_KBM=0 or the legacy page: the separate Windows
+ * box, as before. */
+SRWLOCK s_osk_lock = SRWLOCK_INIT;
+std::wstring s_osk_req_prompt, s_osk_req_init;   /* from the title's thread */
+uint32_t s_osk_req_limit;
+volatile LONG s_osk_req;
+bool s_osk;                     /* the text box is up */
+std::wstring s_osk_prompt, s_osk_text;
+uint32_t s_osk_limit = 32;
+int s_osk_sel = 1;              /* focused button: 0 Cancel, 1 OK */
+
+void paint_osk(HDC dc)
+{
+    static HFONT fTitle = font(22, FW_NORMAL), fMsg = font(20, FW_NORMAL), fText = font(24, FW_NORMAL),
+                 fSmall = font(15, FW_NORMAL);
+    SetBkMode(dc, TRANSPARENT);
+    panel(dc, kQx0, kQy0, kQx1, kQy1);
+    text_in(dc, fTitle, kQx0, kQy0 + 4, kQx1, kQy0 + 34, grey(178), L"Text Entry");
+    { HGDIOBJ o = SelectObject(dc, fMsg);
+      SetTextColor(dc, grey(236)); SetTextAlign(dc, TA_LEFT | TA_TOP);
+      RECT r = { kQx0 + 30, 228, kQx1 - 30, 318 };
+      DrawTextW(dc, s_osk_prompt.empty() ? L"Type with your keyboard." : s_osk_prompt.c_str(), -1, &r,
+                DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+      SelectObject(dc, o); }
+    fill(dc, kQx0 + 39, 327, kQx1 - 39, 377, grey(90));
+    fill(dc, kQx0 + 40, 328, kQx1 - 40, 376, grey(14));
+    text_in(dc, fText, kQx0 + 52, 328, kQx1 - 52, 376, grey(240), (s_osk_text + L"|").c_str(),
+            DT_LEFT | DT_END_ELLIPSIS);
+    wchar_t count[48];
+    swprintf(count, 48, L"%u / %u", (unsigned)s_osk_text.size(), (unsigned)s_osk_limit);
+    text_in(dc, fSmall, kQx0 + 40, 382, kQx1 - 40, 404, grey(150), count, DT_RIGHT);
+    text_in(dc, fSmall, kQx0 + 40, 410, kQx1 - 40, 432, grey(150),
+            L"Enter: OK    Esc: Cancel    Backspace: delete    Ctrl+V: paste");
+    fill(dc, kQx0, 448, kQx1, 449, grey(76));
+    button(dc, kQbtnX[0], kQbtnY, L"Cancel", s_osk_sel == 0);
+    button(dc, kQbtnX[1], kQbtnY, L"OK", s_osk_sel == 1);
+}
+
 void activate(int dir);
 void press();
 void switch_section(int dir);
@@ -1828,7 +1880,8 @@ int dim_alpha()
 
 void render_overlay()
 {
-    if (s_quit) push_image(kW, kH, paint_quit, false, dim_alpha());
+    if (s_osk) push_image(kW, kH, paint_osk, false, dim_alpha());
+    else if (s_quit) push_image(kW, kH, paint_quit, false, dim_alpha());
     else if (s_open && s_overlay) push_image(kW, kH, paint, false, dim_alpha());
 }
 
@@ -2023,7 +2076,7 @@ int esc_pressed(void)
 /* Redraw whichever form is open. */
 void redraw()
 {
-    if (s_quit) { render_overlay(); return; }
+    if (s_quit || s_osk) { render_overlay(); return; }
     if (!s_open) return;
     if (s_overlay) render_overlay();
     else InvalidateRect(s_wnd, NULL, FALSE);
@@ -2385,6 +2438,97 @@ void set_quit(bool q)
     else { s_release_wait = true; rsx_d3d12_overlay_set(nullptr, 0, 0, 0, 0); }
 }
 
+/* The title's thread (cellOskDialogLoadAsync): take the dialog when the box
+ * can be drawn; the page's loop opens it. */
+int osk_host_open(const uint16_t* prompt, const uint16_t* init, uint32_t limit)
+{
+    if (!s_game || !gt6_kbm_typing_wanted() || legacy_ui_flag() || !rsx_d3d12_overlay_available()) return 0;
+    AcquireSRWLockExclusive(&s_osk_lock);
+    s_osk_req_prompt.clear(); s_osk_req_init.clear();
+    for (const uint16_t* p = prompt; p && *p; p++) s_osk_req_prompt += (wchar_t)*p;
+    for (const uint16_t* p = init; p && *p; p++) s_osk_req_init += (wchar_t)*p;
+    s_osk_req_limit = limit ? limit : 32;
+    ReleaseSRWLockExclusive(&s_osk_lock);
+    InterlockedExchange(&s_osk_req, 1);
+    fprintf(stderr, "[settings-ui] text box for the game (limit %u): type with the keyboard\n", (unsigned)limit);
+    return 1;
+}
+
+/* A key of the [keyboard] table, or Escape, still down. The title's pad
+ * waits for these too after the page or the text box closes: the Enter that
+ * confirmed the box is Cross, and the keyboard pad is not polled while the
+ * box is up, so the pad buttons alone did not show it held and the title got
+ * that Enter as a second press (it opened the box again). */
+bool keyboard_table_held()
+{
+    if (GetAsyncKeyState(VK_ESCAPE) & 0x8000) return true;
+    for (int b = 0; b < GT6_KEY_BUTTONS; b++) {
+        const int vk = pad_keyboard_vk(gt6_key_button(b).pad_bit);
+        if (vk && (GetAsyncKeyState(vk) & 0x8000)) return true;
+    }
+    return false;
+}
+
+void set_osk(bool on)
+{
+    if (on == s_osk) return;
+    s_osk = on;
+    s_hint_shown = false;
+    gt6_kbm_set_typing(on);
+    if (on) { g_pad_input_blocked = 1; s_osk_sel = 1; render_overlay(); }
+    else { s_release_wait = true; rsx_d3d12_overlay_set(nullptr, 0, 0, 0, 0); }
+}
+
+/* OK or Cancel: the text to the title, the box away. */
+void osk_done(bool ok, const char* how)
+{
+    std::vector<uint16_t> t(s_osk_text.begin(), s_osk_text.end());
+    t.push_back(0);
+    fprintf(stderr, "[settings-ui] text box %s by %s (%u characters)\n", ok ? "confirmed" : "cancelled", how, (unsigned)s_osk_text.size());
+    set_osk(false);
+    cellOskDialog_host_finish(t.data(), (uint32_t)s_osk_text.size(), ok ? 1 : 0);
+}
+
+void osk_type(wchar_t c)
+{
+    if (c >= 0x20 && c != 0x7F && s_osk_text.size() < s_osk_limit) s_osk_text += c;
+}
+
+/* Each pass of the page's loop: a new request, an abort, typed keys. */
+void osk_poll()
+{
+    if (InterlockedExchange(&s_osk_req, 0)) {
+        if (s_open) set_open(false);
+        if (s_quit) set_quit(false);
+        AcquireSRWLockShared(&s_osk_lock);
+        s_osk_prompt = s_osk_req_prompt; s_osk_text = s_osk_req_init; s_osk_limit = s_osk_req_limit;
+        ReleaseSRWLockShared(&s_osk_lock);
+        if (s_osk_text.size() > s_osk_limit) s_osk_text.resize(s_osk_limit);
+        s_osk = false;
+        set_osk(true);
+    }
+    if (!s_osk) return;
+    if (!cellOskDialog_host_wanted()) { set_osk(false); return; }   /* the title aborted it */
+    bool changed = false;
+    for (int c; (c = gt6_kbm_take_char()) >= 0; ) {
+        changed = true;
+        if (c == '\r' || c == '\n') { osk_done(true, "Enter"); return; }
+        if (c == 0x1B) { osk_done(false, "Escape"); return; }
+        if (c == 8) { if (!s_osk_text.empty()) s_osk_text.pop_back(); continue; }
+        if (c == 0x16 && OpenClipboard(s_game)) {   /* Ctrl+V */
+            if (HANDLE h = GetClipboardData(CF_UNICODETEXT))
+                if (const wchar_t* p = (const wchar_t*)GlobalLock(h)) {
+                    for (; *p; p++) osk_type(*p == L'\r' || *p == L'\n' || *p == L'\t' ? L' ' : *p);
+                    GlobalUnlock(h);
+                }
+            CloseClipboard();
+            continue;
+        }
+        osk_type((wchar_t)c);
+    }
+    if (changed) render_overlay();
+}
+
 void quit_choose(int k)
 {
     if (k == 1) { set_quit(false); PostMessageW(s_game, WM_CLOSE, 0, 0); }
@@ -2615,6 +2759,7 @@ DWORD WINAPI ui_thread(LPVOID)
     { const char* m = getenv("GT6_MOD_ACTIVE"); s_boot.launcher_mod = m ? atoi(m) : 0; }
     g_pad_screen_hook = screen_seen;
     rsx_d3d12_on_escape = esc_pressed;
+    g_osk_host_open = osk_host_open;
     { const char* e = getenv("GT6_SETTINGS_UI"); if (e && e[0] == '1') set_open(true); }
     { const char* e = getenv("GT6_QUIT_UI"); if (e && e[0] == '1') InterlockedExchange(&s_quit_req, 1); }
 
@@ -2636,7 +2781,8 @@ DWORD WINAPI ui_thread(LPVOID)
             if(s_open)redraw();
         }
         /* Escape from the game window asks to quit; over the page it closes it. */
-        if (InterlockedExchange(&s_quit_req, 0) && !s_open) set_quit(true);
+        if (InterlockedExchange(&s_quit_req, 0) && !s_open && !s_osk) set_quit(true);
+        osk_poll();
 
         /* F1 over the game opens the page (inside the legacy window,
          * WM_KEYDOWN closes it; the overlay reads its keys below). */
@@ -2655,7 +2801,7 @@ DWORD WINAPI ui_thread(LPVOID)
                                     VK_ESCAPE, VK_BACK, VK_LBUTTON, VK_PRIOR, VK_NEXT, 'Q', 'W', VK_DELETE, 'I' };
         static uint8_t key_was[256];
         static ULONGLONG key_repeat_at;
-        const bool modal = s_quit || (s_open && s_overlay);
+        const bool modal = s_quit || s_osk || (s_open && s_overlay);
         if (modal && !modal_was)
             for (int vk : keys) key_was[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
         modal_was = modal;
@@ -2681,6 +2827,17 @@ DWORD WINAPI ui_thread(LPVOID)
                 else if (held && key_was[vk] && arrow && t >= key_repeat_at) { hit = true; key_repeat_at = t + 110; }
                 key_was[vk] = held;
                 if (!hit) continue;
+                if (s_osk) {   /* typing comes as characters (osk_poll); here the mouse */
+                    if (vk != VK_LBUTTON) continue;
+                    int lx, ly;
+                    if (!mouse_units(&lx, &ly)) continue;
+                    for (int k = 0; k < 2; k++)
+                        if (lx >= kQbtnX[k] && lx < kQbtnX[k] + kBtnW && ly >= kQbtnY && ly < kQbtnY + kBtnH) {
+                            osk_done(k == 1, "mouse");
+                            break;
+                        }
+                    continue;
+                }
                 if (s_quit) {
                     changed = true;
                     switch (vk) {
@@ -2752,7 +2909,17 @@ DWORD WINAPI ui_thread(LPVOID)
         uint32_t act = down;
         if (pad & dirs & pad_was) { if (now >= repeat_at) { act |= pad & dirs; repeat_at = now + 110; } }
         else if (down & dirs) repeat_at = now + 380;
-        if (s_quit) {
+        if (s_osk) {
+            /* Buttons the keyboard table makes (Enter is Cross, Backspace
+             * Circle, the arrows the D-pad) are typing here, not presses. */
+            for (int b = 0; b < GT6_KEY_BUTTONS; b++) {
+                const int vk = pad_keyboard_vk(gt6_key_button(b).pad_bit);
+                if (vk && (GetAsyncKeyState(vk) & 0x8000)) act &= ~gt6_key_button(b).pad_bit;
+            }
+            if (act & (kLeft | kRight)) { s_osk_sel ^= 1; redraw(); }
+            if (act & kCross) osk_done(s_osk_sel == 1, "controller");
+            else if (act & kCircle) osk_done(false, "controller");
+        } else if (s_quit) {
             if (act & (kLeft | kRight)) { s_quit_sel ^= 1; redraw(); }
             if (act & kCross) quit_choose(s_quit_sel);
             else if (act & kCircle) set_quit(false);
@@ -2774,8 +2941,8 @@ DWORD WINAPI ui_thread(LPVOID)
             if (act && s_open) redraw();
         }
         pad_was = pad;
-        if (s_release_wait && !s_open && !s_quit && !(pad & 0xFFFFu)) { g_pad_input_blocked = 0; s_release_wait = false; }
-        else if (s_open || s_quit) s_release_wait = false;
+        if (s_release_wait && !s_open && !s_quit && !s_osk && !(pad & 0xFFFFu) && !keyboard_table_held()) { g_pad_input_blocked = 0; s_release_wait = false; }
+        else if (s_open || s_quit || s_osk) s_release_wait = false;
 
         /* The title's Options screen: show the tag while nothing else is up. */
         const bool want_hint = s_in_options && !s_open && !s_quit && hint_enabled() && !legacy_ui_flag() &&
@@ -2827,6 +2994,9 @@ DWORD WINAPI ui_thread(LPVOID)
 
 }  // namespace
 
+/* A race is loaded (gt6_kbm.cpp: Escape pauses, W A S D drive). */
+extern "C" int gt6_settings_ui_in_race(void) { return s_in_race; }
+
 /* For the stall dump (GT6_STALL_MEMSNAP=1, gt6_present.cpp). */
 extern "C" void gt6_memsnap_write(void) { memsnap_write(); }
 
@@ -2834,7 +3004,9 @@ extern "C" void gt6_memsnap_write(void) { memsnap_write(); }
 extern "C" void gt6_start_settings_ui(void)
 {
     const char* e = getenv("GT6_SETTINGS_UI");
-    if ((e && e[0] == '0') || getenv("PS3_HEADLESS")) return;
+    if (getenv("PS3_HEADLESS")) return;
+    gt6_kbm_start();   /* mouse and keyboard play, with or without the page */
+    if (e && e[0] == '0') return;
     HANDLE h = CreateThread(NULL, 256 * 1024, ui_thread, NULL, 0, NULL);
     fprintf(stderr, "[settings-ui] thread %s\n", h ? "started" : "FAILED");
     if (h) CloseHandle(h);

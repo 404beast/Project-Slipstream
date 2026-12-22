@@ -8,6 +8,8 @@ unsigned g_spu_stack_reset_n;
 int g_spu_ls_watch_n;
 void spu_ls_watch_slow(uint32_t a, int b, const uint8_t* p, uint32_t pc, uint32_t lr) { abort(); }
 #include "../../src/gt6_spu_native.c"
+void spurs_share_hold(void) {}   /* the runtime's, not under test here */
+void spurs_share_took(void) {}
 #include "pairs.inc"
 
 typedef void (*fn)(spu_context*);

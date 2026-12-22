@@ -22,6 +22,10 @@ the repo.
 with the SPU's truncating mode, restoring the caller's MXCSR afterwards.
 The matching image must force-include gt6_spu_audio_math.h (CMake).
 
+"spu_startup_clear": [block, host function] hooks that function into every
+image whose block is the 16-byte fill loop FILL_LOOP below, word for word
+(GT6: the start of most job bodies). Images without it are left alone.
+
     python scripts/spu_native_patch.py            # patch (idempotent)
     python scripts/spu_native_patch.py --check    # report, change nothing
     python scripts/spu_native_patch.py --restore  # undo
@@ -33,6 +37,11 @@ import target
 
 GEN = Path(__file__).resolve().parent.parent / "generated" / "spu_lifted"
 MARK = "/* spu_native_patch */"
+FILL_LOOP = """loc_{0:08X}:
+        spu_ls_write128(ctx, ctx->gpr[3]._u32[0] + ctx->gpr[126]._u32[0], ctx->gpr[5]);
+        ctx->gpr[3] = spu_ai(ctx->gpr[3], 16);
+        ctx->gpr[6] = spu_clgt(ctx->gpr[4], ctx->gpr[3]);
+        if (ctx->gpr[6]._u32[0] != 0) goto loc_{0:08X};"""
 
 
 def wrap_audio_round_calls(lines, image, calls):
@@ -70,6 +79,7 @@ def main():
     round_calls = {}
     for image, block, count in target.TARGET.get("spu_audio_round_zero_calls", []):
         round_calls.setdefault(image, []).append((int(block, 16), count))
+    clear = target.TARGET.get("spu_startup_clear")
     bad = 0
     for image in sorted(set(by_image) | {d.name for d in GEN.glob("*") if d.is_dir()}):
         src = GEN / image / "spu_recomp.c"
@@ -83,7 +93,11 @@ def main():
                 src.write_text("\n".join(clean), encoding="utf-8", newline="\n")
                 print(f"  {image}: restored")
             continue
-        want = by_image.get(image, [])
+        want = list(by_image.get(image, []))
+        if clear:
+            block = int(clear[0], 16)
+            if f"void gt6_{image}_spu_func_{block:08X}(spu_context* ctx) {{\n{FILL_LOOP.format(block)}\n" in "\n".join(clean):
+                want.append((block, clear[1]))
         want_round = round_calls.get(image, [])
         if not want and not want_round:
             continue
@@ -100,7 +114,7 @@ def main():
             decls[:0] = [f"#if defined(__FMA__) || defined(SPU_FMA_LIBM) {MARK}",
                          f"#define GT6_HOOK_FUSED 1 {MARK}", f"#else {MARK}",
                          f"#define GT6_HOOK_FUSED 0 {MARK}", f"#endif {MARK}"]
-        last_inc = max((i for i, l in enumerate(clean[:40]) if l.startswith("#include")), default=-1)
+        last_inc = max((i for i, l in enumerate(clean[:40]) if l.startswith("#include") and "gt6_spu_vec.h" not in l), default=-1)
         for i, line in enumerate(clean):
             out.append(line)
             if i == last_inc:
