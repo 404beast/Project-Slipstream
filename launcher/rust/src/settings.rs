@@ -5,6 +5,7 @@
 use crate::paths::Paths;
 use regex::Regex;
 use serde_json::{json, Map, Value};
+use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 
 pub const SCHEMA_JSON: &str = include_str!("../../modern/settings_schema.json");
@@ -140,6 +141,18 @@ pub fn schema() -> Value {
     serde_json::from_str(SCHEMA_JSON).expect("settings_schema.json is valid JSON")
 }
 
+/// Drops "unavailable" from settings whose files are all beside the engine.
+fn mark_available(schema: &mut Value, folder: &Path) {
+    for c in schema["categories"].as_array_mut().into_iter().flatten() {
+        for s in c["settings"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+            let Some(Value::Array(needs)) = s.remove("needs") else { continue };
+            if needs.iter().all(|n| folder.join(n.as_str().unwrap_or_default()).is_file()) {
+                s.remove("unavailable");
+            }
+        }
+    }
+}
+
 pub fn index(schema: &Value) -> Map<String, Value> {
     let mut out = Map::new();
     for c in schema["categories"].as_array().into_iter().flatten() {
@@ -220,7 +233,7 @@ impl Settings {
     }
 
     pub fn read(&self) -> Value {
-        let schema = schema();
+        let mut schema = schema();
         let path = self.paths.settings();
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let current = read(&text);
@@ -229,6 +242,7 @@ impl Settings {
             let v = current.get(&key).cloned().unwrap_or_else(|| spec["default"].clone());
             values.insert(key, validate(&spec, &v, &schema).unwrap_or_else(|_| spec["default"].clone()));
         }
+        mark_available(&mut schema, self.paths.exe.parent().unwrap_or(Path::new(".")));
         json!({"schema": schema, "values": values, "path": path.display().to_string(), "exists": path.is_file()})
     }
 
@@ -297,6 +311,29 @@ mod tests {
         for (key, spec) in &idx {
             assert!(validate(spec, &spec["default"], &s).is_ok(), "default of {key}");
         }
+    }
+
+    #[test]
+    fn unavailable_settings_follow_the_files_beside_the_engine() {
+        let dir = crate::testutil::TempDir::new("available");
+        let engine = dir.path().join("build");
+        std::fs::create_dir_all(&engine).unwrap();
+        let st = Settings::new(Paths::new(dir.path().to_path_buf(), Some(engine.join("gt6.exe"))));
+        let off = || -> BTreeSet<String> {
+            index(&st.read()["schema"]).into_iter().filter(|(_, s)| s["unavailable"] == json!(true)).map(|(k, _)| k).collect()
+        };
+        let before = off();
+        assert!(before.contains("input.sdl_rumble") && before.contains("video.aspect") && !before.contains("video.resolution"));
+        std::fs::write(engine.join("SDL2.dll"), b"").unwrap();
+        std::fs::write(engine.join("dxil.dll"), b"").unwrap(); // half of DXC is not enough
+        let after = off();
+        assert!(!after.contains("input.sdl_rumble") && after.contains("video.aspect") && after.contains("video.shader_compiler"));
+        // Nothing is taken away, and saved values are left alone.
+        assert_eq!(index(&st.read()["schema"]).len(), index(&schema()).len());
+        let mut ch = Map::new();
+        ch.insert("video.vsync".into(), json!(false));
+        std::fs::write(st.paths.settings(), "[video]\naspect = \"21:9\"\n").unwrap();
+        assert_eq!(st.write(&ch).unwrap()["values"]["video.aspect"], json!("21:9"));
     }
 
     #[test]

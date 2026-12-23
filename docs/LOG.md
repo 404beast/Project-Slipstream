@@ -2,6 +2,35 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-23 - Launcher: options that do nothing in GT6 are greyed out
+
+- **Symptom.** The launcher offered every setting the engine reads, including ones
+  that do nothing in GT6.
+- **Cause.** Many came from the GT5 port and need addresses, labels or textures the
+  GT6 target does not have. Others need DLLs that are not beside `gt6.exe`.
+- **Fix.** Nothing is removed. In `settings_schema.json`, `unavailable` marks the
+  setting and `unavailable_value` is what the game uses instead. With `needs`, that
+  holds only while one of those files is missing beside the engine. The row is dim,
+  says "Not available yet", and ignores mouse, keyboard and gamepad. The reasons are
+  only here, not in the launcher. Saved values are not changed.
+- **Always greyed out (10):** 21:9, race preload, button prompts, skip opening movie,
+  looser chase camera, its damping and swing, linear throttle, unlock frame rate,
+  fifth SPU lane. Also the "In races" choice of Right stick as D-pad.
+- **Until their files are there (7):** SDL2 (other pads, rumble, trigger rumble,
+  adaptive triggers), DXC (shader compiler), DLSS and frame generation.
+- **Evidence.** Code, `config/targets.json`, old logs and two 60-75 s boots in a
+  separate root. Button prompts: 21 textures listed, none matched up to the menus
+  reached; races were not checked. Game speed 3x works (60 to 144 frames a second,
+  the display's limit), so it stays. Player name: GT6 imports the call that returns
+  it, but no run shows it being used; left on. DLSS, wheels and SDL2 pads untested.
+- **Limit.** The engine still reads a greyed-out value already in
+  `gt6_settings.toml`. "Restore defaults" on that page clears it.
+- **Checks.** `scripts/test/launcher_modern.py` (fails once GT6 gets the target data
+  for a greyed-out patch, as a reminder), `cargo test`, and the page in a browser.
+- **Files.** `launcher/modern/` (`settings_schema.json`, `slipstream_launcher.py`,
+  `ui/app.js`, `ui/styles.css`), `launcher/rust/src/settings.rs`,
+  `scripts/test/launcher_modern.py`.
+
 ## 2026-12-22 - Setup program: download, install, build from your own disc
 
 - **Wanted.** A setup file on the GitHub page, so people can install the port.

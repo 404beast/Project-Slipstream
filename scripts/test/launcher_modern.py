@@ -135,6 +135,32 @@ def test_schema():
         except ValueError as e:
             check(False, f"default of {key} validates ({e})")
     check(True, "every default validates")
+    off = {k: s for k, s in idx.items() if s.get("unavailable")}
+    bad = [k for k, s in off.items() if "unavailable_value" not in s]
+    for k, s in off.items():
+        try:
+            L.validate_setting(s, s["unavailable_value"], schema)
+        except (ValueError, KeyError):
+            bad.append(k)
+    check(off and not bad, "every greyed-out setting says what the game really uses" + (f" (not: {bad})" if bad else ""))
+    # The GT5 patches need addresses from the target's config. When GT6 gets
+    # them, this fails: remove "unavailable" from the settings that now work.
+    t = json.loads((REPO / "config" / "targets.json").read_text(encoding="utf-8"))
+    t = t.get("targets", t)["BCUS98296"]
+    for field, keys in {"aspect_16_9_float": ["video.aspect"], "movie_screen": ["game.skip_movie"],
+                        "scope_labels": ["video.race_preload"],
+                        "chase_cam_bss": ["game.looser_chase_camera", "game.chase_cam_damper",
+                                          "game.chase_cam_max_angle", "game.throttle_linearity"],
+                        "chase_cam_v211": ["game.unlock_fps"]}.items():
+        check(all((k in off) == (not t.get(field)) for k in keys), f"greyed out exactly while GT6 has no {field}")
+    with tempfile.TemporaryDirectory() as d:
+        def greyed():
+            return {k for k, s in L.schema_index(L.mark_available(L.load_schema(), Path(d))).items() if s.get("unavailable")}
+        need = {k for k, s in idx.items() if s.get("needs")}
+        check(need <= greyed(), "settings that need a missing file are greyed out")
+        for n in {n for s in idx.values() for n in s.get("needs", [])}:
+            (Path(d) / n).write_bytes(b"")
+        check(not need & greyed() and greyed() == set(off) - need, "and come back once their files are there")
     res = idx["video.resolution"]
     for bad in ("900p", 720, True):
         try:

@@ -331,7 +331,7 @@ async function renderHome() {
   const idx = indexSchema(app.settings.schema);
   const show = ["video.resolution", "video.window", "video.msaa", "game.anisotropy", "input.button_prompts", "audio.output"];
   q.replaceChildren(...show.flatMap((k) => {
-    const spec = idx[k], v = app.settings.values[k];
+    const spec = idx[k], v = inEffect(spec, app.settings.values[k]);
     const label = spec.choices?.find((c) => same(c.value, v))?.label ?? String(v);
     return [h("dt", {}, spec.label), h("dd", {}, label)];
   }));
@@ -371,32 +371,38 @@ function indexSchema(schema) {
   for (const c of schema.categories) for (const s of c.settings) out[s.key] = { ...s, category: c.id, categoryLabel: c.label };
   return out;
 }
+/* What the game really uses: a greyed-out setting does nothing yet. */
+const inEffect = (spec, value) => (spec.unavailable ? spec.unavailable_value : value);
 const same = (a, b) => a === b || (typeof a === "number" && typeof b === "number" && Math.abs(a - b) < 1e-9);
 
 function settingRow(spec, value, onChange, opts = {}) {
-  const row = h("div", { class: "row", tabindex: "0", "data-key": spec.key });
-  const isDefault = same(value, spec.default);
+  const off = !!spec.unavailable;
+  value = inEffect(spec, value);
+  const row = h("div", { class: off ? "row off" : "row", tabindex: "0", "data-key": spec.key, "aria-disabled": off ? "true" : null });
+  const isDefault = off || same(value, spec.default);
   const labelLine = h("div", { class: "row-label" }, spec.label,
-    spec.warn ? h("span", { class: "warn-tag" }, "Experimental") : null,
+    spec.warn && !off ? h("span", { class: "warn-tag" }, "Experimental") : null,
     !isDefault && !opts.noDefaultTag ? h("button", { class: "changed", tabindex: "-1", title: "Back to the default", onclick: (e) => { e.stopPropagation(); onChange(spec.default); } }, "reset") : null);
-  const left = h("div", {}, opts.showCategory ? h("div", { class: "row-cat" }, spec.categoryLabel) : null, labelLine, spec.help ? h("div", { class: "row-help" }, spec.help) : null);
+  const left = h("div", {}, opts.showCategory ? h("div", { class: "row-cat" }, spec.categoryLabel) : null, labelLine,
+    off || spec.help ? h("div", { class: "row-help" }, off ? "Not available yet" : spec.help) : null);
   const control = h("div", { class: "control" });
   row.adjust = () => {}; row.activate = () => {};
 
   if (spec.type === "choice") {
     const i = Math.max(0, spec.choices.findIndex((c) => same(c.value, value)));
-    const pick = (j) => { j = (j + spec.choices.length) % spec.choices.length; if (j !== i) onChange(spec.choices[j].value); };
+    const pick = (j) => { if (j !== i && spec.choices[j]) onChange(spec.choices[j].value); };
+    const next = (from, d) => { let j = from + d; while (spec.choices[j]?.unavailable) j += d; return j; };
     const totalLen = spec.choices.reduce((n, c) => n + c.label.length, 0);
     if (spec.choices.length <= 4 && totalLen <= 26) {
       control.append(h("div", { class: "seg", role: "radiogroup", "aria-label": spec.label },
-        spec.choices.map((c, j) => h("button", { tabindex: "-1", "aria-pressed": String(j === i), onclick: () => pick(j) }, c.label))));
+        spec.choices.map((c, j) => h("button", { tabindex: "-1", "aria-pressed": String(j === i), disabled: !!c.unavailable, title: c.unavailable ? "Not available yet" : null, onclick: () => pick(j) }, c.label))));
     } else {
       const sel = h("select", { tabindex: "-1", "aria-label": spec.label, onchange: () => pick(sel.selectedIndex) },
-        spec.choices.map((c, j) => h("option", { selected: j === i }, c.label)));
+        spec.choices.map((c, j) => h("option", { selected: j === i, disabled: !!c.unavailable }, c.label)));
       control.append(sel);
     }
-    row.adjust = (d) => { const j = i + d; if (j >= 0 && j < spec.choices.length) pick(j); };
-    row.activate = () => { const sel = control.querySelector("select"); if (sel) { sel.focus(); sel.showPicker?.(); } else pick(i + 1); };
+    row.adjust = (d) => pick(next(i, d));
+    row.activate = () => { const sel = control.querySelector("select"); if (sel) { sel.focus(); sel.showPicker?.(); } else { const j = next(i, 1); pick(spec.choices[j] ? j : next(-1, 1)); } };
   } else if (spec.type === "toggle") {
     const sw = h("button", { class: "switch", role: "switch", tabindex: "-1", "aria-checked": String(!!value), "aria-label": spec.label, onclick: () => onChange(!value) });
     control.append(h("span", { class: "switch-label" }, value ? "On" : "Off"), sw);
@@ -428,6 +434,10 @@ function settingRow(spec, value, onChange, opts = {}) {
     input.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "Escape") { e.stopPropagation(); input.blur(); row.focus(); } });
     control.append(input);
     row.activate = () => input.focus();
+  }
+  if (off) {
+    row.adjust = () => {}; row.activate = () => {};
+    control.querySelectorAll("button, input, select").forEach((el) => { el.disabled = true; });
   }
   row.append(left, control);
   row.addEventListener("focus", () => row.classList.add("focused"));

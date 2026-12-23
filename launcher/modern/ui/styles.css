@@ -213,6 +213,10 @@ input:focus, select:focus { border-color: var(--muted); }
 .row-cat { color: var(--muted); font-size: 12px; }
 .row .changed { border: 0; background: none; padding: 0; cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 400; text-decoration: underline; }
 .row .changed:hover { color: var(--text); }
+.row.off .row-label, .row.off .row-help { color: var(--muted); }
+.row.off .control { opacity: .4; }
+.row.off .control *, .seg button:disabled { cursor: not-allowed; }
+.seg button:disabled { opacity: .4; }
 .row .warn-tag { color: var(--warn); font-size: 12px; font-weight: 400; }
 .control { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 

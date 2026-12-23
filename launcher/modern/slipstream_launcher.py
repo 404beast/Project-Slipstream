@@ -442,6 +442,16 @@ def load_schema() -> dict:
     return json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
 
 
+def mark_available(schema: dict, folder: Path) -> dict:
+    """Drops "unavailable" from settings whose files are all beside the engine."""
+    for c in schema["categories"]:
+        for s in c["settings"]:
+            needs = s.pop("needs", None)
+            if needs and all((folder / n).is_file() for n in needs):
+                s.pop("unavailable", None)
+    return schema
+
+
 def schema_index(schema: dict) -> dict:
     return {s["key"]: s for c in schema["categories"] for s in c["settings"]}
 
@@ -498,7 +508,8 @@ class Settings:
                 values[key] = validate_setting(spec, values[key], schema)
             except ValueError:
                 values[key] = spec["default"]
-        return {"schema": schema, "values": values, "path": str(path), "exists": path.is_file()}
+        return {"schema": mark_available(schema, self.paths.exe.parent), "values": values,
+                "path": str(path), "exists": path.is_file()}
 
     def write(self, changes: dict) -> dict:
         schema = load_schema()
