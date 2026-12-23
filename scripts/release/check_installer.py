@@ -14,7 +14,8 @@ import tempfile
 import time
 
 NEEDED = ("slipstream-launcher.exe", "CMakeLists.txt", "LICENSE", "scripts/build.cmd",
-          "scripts/player/build_game.ps1", "scripts/player/build_game.py", "config/spu_images_bcus98296.json",
+          "scripts/player/build_game.ps1", "scripts/player/build_game.py",
+          "scripts/player/get_build_tools.py", "config/build_tools.json", "config/spu_images_bcus98296.json",
           "runtime/ps3recomp/tools/ppu_lifter.py", "runtime/ps3recomp/LICENSE")
 BAD = {".elf", ".self", ".sprx", ".prx", ".bin", ".pkg", ".vol", ".iso", ".sfo", ".rap", ".edat"}
 

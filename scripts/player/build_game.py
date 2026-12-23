@@ -17,6 +17,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -38,18 +40,19 @@ def runtime_dir():
     return Path(os.environ.get("PS3RECOMP_DIR") or ROOT.parent / "ps3recomp-slipstream")
 
 
-def memory_gb():
+def free_memory_gb():
+    """What programs can still ask for: the lower of free memory and free memory plus page file."""
     class Status(ctypes.Structure):
         _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
             (n, ctypes.c_ulonglong) for n in ("total", "avail", "pt", "pa", "vt", "va", "ext")]
     s = Status(length=ctypes.sizeof(Status))
     ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
-    return s.total / 2**30
+    return min(s.avail, s.pa) / 2**30
 
 
 def default_jobs(cpus, gb):
-    """The lifted files are ~35 MB of C++ each: allow 3 GB a compile, and leave 4 GB alone."""
-    return max(1, min(cpus, int((gb - 4) / 3)))
+    """The lifted files are ~35 MB of C++ each and take 2.5 GB to compile: leave 2 GB alone."""
+    return max(1, min(cpus, int((gb - 2) / 2.6)))
 
 
 def source_id(runtime):
@@ -60,6 +63,16 @@ def source_id(runtime):
     for p in sorted(files):
         h.update(p.name.encode() + b"\0" + p.read_bytes())
     return h.hexdigest()
+
+
+def compiler_changed(tools):
+    """CMake keeps the compiler of the last build, and drops our options when another one is passed."""
+    cache = ROOT / "build/CMakeCache.txt"
+    if not cache.is_file():
+        return False
+    m = re.search(r"^CMAKE_CXX_COMPILER:\w+=(.*)$", cache.read_text(encoding="utf-8", errors="replace"), re.M)
+    want = Path(tools, "llvm/bin") if tools else Path("C:/Program Files/LLVM/bin")
+    return not m or Path(m[1]).parent != want
 
 
 class Builder:
@@ -76,7 +89,9 @@ class Builder:
         self.step_no += 1
         self.say(f"\n[{self.step_no}/{self.steps}] {text}  ({(time.monotonic() - self.start) / 60:.0f} min so far)")
 
-    def run(self, *args, env, show=False, optional=False):
+    def run(self, *args, env, show=False, optional=False, retry=False):
+        """False when an optional step failed, or a step to retry ran out of memory."""
+        seen = self.log.tell()
         self.log.write("+ " + " ".join(map(str, args)) + "\n")
         self.log.flush()
         p = subprocess.Popen([str(a) for a in args], cwd=ROOT, env=env, stdout=subprocess.PIPE,
@@ -93,6 +108,11 @@ class Builder:
                 self.say("  Not available, continuing without it.")
                 return False
             self.log.flush()
+            if retry:
+                with open(LOG, encoding="utf-8", errors="replace") as f:
+                    f.seek(seen)
+                    if any("out of memory" in line or "bad_alloc" in line for line in f):
+                        return False
             tail = LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-25:]
             print("\n".join(tail))
             raise SystemExit(f"\nThat step failed. The full log is {LOG}")
@@ -101,7 +121,7 @@ class Builder:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--jobs", type=int, default=0, help="files compiled at once (default: from cores and memory)")
+    ap.add_argument("--jobs", type=int, default=0, help="files compiled at once (default: from cores and free memory)")
     ap.add_argument("--no-downloads", action="store_true", help="do not fetch SDL2, FFmpeg and DXC")
     ap.add_argument("--lift-only", action="store_true", help="stop before compiling")
     a = ap.parse_args()
@@ -114,7 +134,7 @@ def main():
     if not (runtime / "tools/ppu_lifter.py").is_file():
         raise SystemExit(f"The runtime is missing: {runtime}. Run setup again.")
 
-    jobs = a.jobs or default_jobs(os.cpu_count() or 4, memory_gb())
+    jobs = a.jobs or default_jobs(os.cpu_count() or 4, free_memory_gb())
     # A developer's diagnostic switches must not change the result.
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("PPU_", "SPU_", "GT6_", "RSX_", "GCM_", "PS3_", "PAD_"))}
@@ -170,8 +190,16 @@ def main():
             STAMP.write_text(source_id(runtime) + "\n")
         if not a.lift_only:
             b.step(f"Compiling, {jobs} files at a time (the long part)")
-            b.run("cmd", "/d", "/c", r"scripts\build.cmd", f"-DGT6_TARGET={TARGET}", "-DGT6_ENABLE_SPU=ON",
-                  env=env, show=True)
+            private = env.get("SLIPSTREAM_BUILD_TOOLS")
+            fresh = ["--fresh"] if compiler_changed(private) else []
+            while not b.run("cmd", "/d", "/c", r"scripts\build.cmd", f"-DGT6_TARGET={TARGET}", "-DGT6_ENABLE_SPU=ON",
+                            *fresh, env=env, show=True, retry=jobs > 1):
+                jobs, fresh = max(1, jobs // 2), []       # finished files are kept
+                env["CMAKE_BUILD_PARALLEL_LEVEL"] = str(jobs)
+                b.say(f"  Memory ran out. Going on with {jobs} at a time; closing other programs helps.")
+            if private:       # nothing installed Microsoft's C++ runtime on this PC
+                for dll in Path(private, "msvc/redist").glob("*.dll"):
+                    shutil.copy2(dll, ROOT / "build" / dll.name)
             exe = ROOT / "build/gt6.exe"
             if not exe.is_file():
                 raise SystemExit(f"The build ended without {exe}. The full log is {LOG}")

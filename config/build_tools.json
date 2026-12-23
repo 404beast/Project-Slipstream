@@ -1,0 +1,204 @@
+[
+ {
+  "id": "python",
+  "publisher": "Python Software Foundation",
+  "license": "https://docs.python.org/3/license.html",
+  "url": "https://api.nuget.org/v3-flatcontainer/python/3.14.11/python.3.14.11.nupkg",
+  "size": 15875752,
+  "sha512": "c2e960c7b0befb50d5b10687731d870ecdd690959fd0ae23613876312fe59a03d7d1c87fa6de15152e585760a732ae732d0fd15236e9c2f654794a2805a4b739",
+  "extract": [
+   [
+    "tools/",
+    "python/"
+   ]
+  ]
+ },
+ {
+  "id": "llvm",
+  "publisher": "LLVM project",
+  "license": "https://llvm.org/LICENSE.txt",
+  "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/clang%2Bllvm-23.1.6-x86_64-pc-windows-msvc.tar.zst",
+  "size": 276226344,
+  "sha256": "7623f582089983c1cb51030cf1996514b19464e5669099571b399e8543770155",
+  "strip": 1,
+  "extract": [
+   [
+    "bin/clang-cl.exe",
+    "llvm/bin/clang-cl.exe"
+   ],
+   [
+    "bin/lld-link.exe",
+    "llvm/bin/lld-link.exe"
+   ],
+   [
+    "bin/llvm-lib.exe",
+    "llvm/bin/llvm-lib.exe"
+   ],
+   [
+    "lib/clang/23/include/",
+    "llvm/lib/clang/23/include/"
+   ],
+   [
+    "lib/clang/23/lib/windows/clang_rt.builtins-x86_64.lib",
+    "llvm/lib/clang/23/lib/windows/clang_rt.builtins-x86_64.lib"
+   ]
+  ]
+ },
+ {
+  "id": "cmake",
+  "publisher": "Kitware",
+  "license": "https://cmake.org/licensing/",
+  "url": "https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-windows-x86_64.zip",
+  "size": 56586402,
+  "sha256": "146cb18047db605762c0ac1297fc52236d6d03ac0b866a40bbd680534d96d01d",
+  "strip": 1,
+  "extract": [
+   [
+    "bin/cmake.exe",
+    "cmake/bin/cmake.exe"
+   ],
+   [
+    "bin/cmcldeps.exe",
+    "cmake/bin/cmcldeps.exe"
+   ],
+   [
+    "share/",
+    "cmake/share/"
+   ]
+  ]
+ },
+ {
+  "id": "ninja",
+  "publisher": "Ninja project",
+  "license": "https://github.com/ninja-build/ninja/blob/master/COPYING",
+  "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
+  "size": 291570,
+  "sha256": "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65",
+  "extract": [
+   [
+    "ninja.exe",
+    "ninja/ninja.exe"
+   ]
+  ]
+ },
+ {
+  "id": "msvc-headers",
+  "publisher": "Microsoft",
+  "license": "https://visualstudio.microsoft.com/license-terms/vs2022-ga-diagnosticbuildtools/",
+  "url": "https://download.visualstudio.microsoft.com/download/pr/c610cd8c-801b-44b8-a80a-82cc382aeb43/852382a9aa73502b7849c1bcadfb603ba7175c4e8b60e6aba03c7de711d4ece5/Microsoft.VC.14.44.17.14.CRT.Headers.base.vsix",
+  "size": 2116223,
+  "sha256": "852382a9aa73502b7849c1bcadfb603ba7175c4e8b60e6aba03c7de711d4ece5",
+  "extract": [
+   [
+    "Contents/VC/Tools/MSVC/14.44.35207/include/",
+    "msvc/include/"
+   ]
+  ]
+ },
+ {
+  "id": "msvc-libs-desktop",
+  "publisher": "Microsoft",
+  "license": "https://visualstudio.microsoft.com/license-terms/vs2022-ga-diagnosticbuildtools/",
+  "url": "https://download.visualstudio.microsoft.com/download/pr/67cf767c-5e71-47c2-a54a-cd5631e28942/f01f701a7bcd9587a340898c851424f6a52bb913a70c185ff0d5bf0288c5831a/Microsoft.VC.14.44.17.14.CRT.x64.Desktop.base.vsix",
+  "size": 50776097,
+  "sha256": "f01f701a7bcd9587a340898c851424f6a52bb913a70c185ff0d5bf0288c5831a",
+  "extract": [
+   [
+    "Contents/VC/Tools/MSVC/14.44.35207/lib/x64/*",
+    "msvc/lib/"
+   ]
+  ]
+ },
+ {
+  "id": "msvc-libs-store",
+  "publisher": "Microsoft",
+  "license": "https://visualstudio.microsoft.com/license-terms/vs2022-ga-diagnosticbuildtools/",
+  "url": "https://download.visualstudio.microsoft.com/download/pr/67cf767c-5e71-47c2-a54a-cd5631e28942/9135b03c0df53c7a0aa9bef7230a1c2ff4263a0ee7baa7e419d034f484f6bb56/Microsoft.VC.14.44.17.14.CRT.x64.Store.base.vsix",
+  "size": 27596908,
+  "sha256": "9135b03c0df53c7a0aa9bef7230a1c2ff4263a0ee7baa7e419d034f484f6bb56",
+  "extract": [
+   [
+    "Contents/VC/Tools/MSVC/14.44.35207/lib/x64/*",
+    "msvc/lib/"
+   ]
+  ]
+ },
+ {
+  "id": "msvc-runtime",
+  "publisher": "Microsoft",
+  "license": "https://visualstudio.microsoft.com/license-terms/vs2022-ga-diagnosticbuildtools/",
+  "url": "https://download.visualstudio.microsoft.com/download/pr/45d3b8dd-bced-4b37-9974-142f748d710c/4aaf54db0bfc9435f7c3660e1a00237a4b556042bfeea64bde44c2e0194e6ee5/Microsoft.VC.14.44.17.14.CRT.Redist.X64.base.vsix",
+  "size": 3224191,
+  "sha256": "4aaf54db0bfc9435f7c3660e1a00237a4b556042bfeea64bde44c2e0194e6ee5",
+  "extract": [
+   [
+    "Contents/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT/*",
+    "msvc/redist/"
+   ]
+  ]
+ },
+ {
+  "id": "windows-sdk-headers",
+  "publisher": "Microsoft",
+  "license": "https://aka.ms/WinSDKLicenseURL",
+  "url": "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/10.0.26100.9457/microsoft.windows.sdk.cpp.10.0.26100.9457.nupkg",
+  "size": 160635998,
+  "sha512": "fdae45feeed2b07871c54ac484b1bef454e74ff082ec9a640801960df8b62d3a692a4b5f071756f39728567c28c58c8b6751f4c6af9161684cb0e0410baff85b",
+  "extract": [
+   [
+    "c/Include/10.0.26100.0/ucrt/",
+    "sdk/include/ucrt/"
+   ],
+   [
+    "c/Include/10.0.26100.0/shared/",
+    "sdk/include/shared/"
+   ],
+   [
+    "c/Include/10.0.26100.0/um/",
+    "sdk/include/um/"
+   ],
+   [
+    "c/Include/10.0.26100.0/winrt/",
+    "sdk/include/winrt/"
+   ],
+   [
+    "c/bin/10.0.26100.0/x64/rc.exe",
+    "sdk/bin/rc.exe"
+   ],
+   [
+    "c/bin/10.0.26100.0/x64/rcdll.dll",
+    "sdk/bin/rcdll.dll"
+   ],
+   [
+    "c/bin/10.0.26100.0/x64/mt.exe",
+    "sdk/bin/mt.exe"
+   ],
+   [
+    "c/bin/10.0.26100.0/x64/midlrtmd.dll",
+    "sdk/bin/midlrtmd.dll"
+   ],
+   [
+    "c/bin/10.0.26100.0/x64/ServicingCommon.dll",
+    "sdk/bin/ServicingCommon.dll"
+   ]
+  ]
+ },
+ {
+  "id": "windows-sdk-libs",
+  "publisher": "Microsoft",
+  "license": "https://aka.ms/WinSDKLicenseURL",
+  "url": "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp.x64/10.0.26100.9457/microsoft.windows.sdk.cpp.x64.10.0.26100.9457.nupkg",
+  "size": 52996057,
+  "sha512": "fe318b5604abb4dc331604f9e7914fdd8b8849892bfac3288f92a43b0c1393e56549cf53968128a2c6270b13c2de3ec671f4b2545dd60ce193449737573e901a",
+  "extract": [
+   [
+    "c/um/x64/",
+    "sdk/lib/um/"
+   ],
+   [
+    "c/ucrt/x64/",
+    "sdk/lib/ucrt/"
+   ]
+  ]
+ }
+]

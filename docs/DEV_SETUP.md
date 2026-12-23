@@ -27,3 +27,7 @@ python -m venv .venv
 
 Compilers: Visual Studio 2022 Community (C++ workload) and LLVM 18+
 `clang-cl`, both at their default paths (`scripts/build.cmd` expects them).
+Players do not need either: `scripts/player/build_game.ps1` can fetch the files
+listed in `config/build_tools.json` into `build-tools\` (gitignored; `-PrivateTools`
+forces that on a PC with Visual Studio). `scripts/build.cmd` uses such a folder
+when `SLIPSTREAM_BUILD_TOOLS` names it.

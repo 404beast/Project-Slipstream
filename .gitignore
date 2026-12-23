@@ -1,6 +1,8 @@
 # Build output
 build/
 build_*/
+# Compiler fetched by scripts/player/get_build_tools.py (Microsoft files: never share)
+/build-tools/
 out/
 
 # Generated recompiled code (large, machine-generated)

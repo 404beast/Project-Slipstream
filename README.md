@@ -42,9 +42,9 @@ every player's PC makes its own.
 
 You need Windows 10 or 11 (64-bit), a Direct3D 12 graphics card, about 6 GB of
 free space (15 GB more if the game data is copied instead of linked) and,
-for the build, 16 GB of memory or more. The build also needs Visual Studio
-2022 Build Tools, LLVM and Python (free, about 10 GB); it lists what is
-missing and asks before installing it with winget.
+for the build, 16 GB of memory or more. You do not need Visual Studio: the
+build shows the free tools it uses and asks before downloading them (about
+650 MB) into a `build-tools` folder, which you can delete afterwards.
 
 Setup is not code-signed, so Windows may warn about an unknown publisher. Each
 release has a `.sha256` file to check the download against. Uninstall from

@@ -2,6 +2,39 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-23 - Players can build the game without installing Visual Studio
+
+- **Symptom.** "Build the game" installed about 10 GB with winget: Visual Studio
+  Build Tools, LLVM, Python.
+- **Change.** `scripts/player/get_build_tools.py` downloads ten pinned files (about
+  650 MB, `config/build_tools.json`: address, length, digest) into `build-tools/`
+  (1 GB) and unpacks only what the build uses. Nothing is installed.
+  `build_game.ps1` shows the terms and asks first. Microsoft's files come from
+  Microsoft, because its terms do not let us pass them on. `scripts/build.cmd` uses
+  the folder when `SLIPSTREAM_BUILD_TOOLS` names it. A PC with Visual Studio, LLVM
+  and Python uses those as before (`-PrivateTools`: the folder anyway).
+- **Runtime DLLs.** Nothing puts Microsoft's C++ runtime on such a PC, so the build
+  copies it beside `gt6.exe`.
+- **Found on the way.** LLVM's `.tar.zst` has a window above Python's limit ("not a
+  zstd file"). The Visual Studio manifest gives wrong lengths for its packages; the
+  digests are right. Without `cmcldeps.exe` CMake's resource step fails with RC1107.
+- **Out of memory.** The first full build failed: nine files at a time, 2.5 GB each,
+  with 15.7 GB free of 32. The number now goes by free memory, and a build that still
+  runs out goes on with half as many. This could happen with Visual Studio too.
+- **Checked.** Full build from scratch in a copy laid out as setup installs it, with
+  an environment that names no installed tool: 14 minutes, 5 files at a time, no
+  header from an installed Visual Studio or SDK. One 1080p race on the outdoor
+  circuit from that build: 0 errors. Built from 8337efc, without the 21:9 work.
+- **Not checked.** A PC that never had Visual Studio, Windows 10, the SDL2, FFmpeg
+  and DXC downloads with Python 3.14, and the speed against a Visual Studio build.
+- **My mistake.** I stopped a race test halfway, which left the test save in place of
+  the user's. Put back with `hangloop.ps1 -Restore` and compared. Let such a run end,
+  or run that script after stopping one.
+- **Files.** `config/build_tools.json`, `scripts/build.cmd`, `scripts/player/`,
+  `scripts/test/build_tools.py`, `scripts/test/build_game_memory.py`,
+  `scripts/release/check_installer.py`, `packaging/installer/`, `README.md`,
+  `docs/DEV_SETUP.md`, `.gitignore`.
+
 ## 2026-12-23 - Launcher: options that do nothing in GT6 are greyed out
 
 - **Symptom.** The launcher offered every setting the engine reads, including ones

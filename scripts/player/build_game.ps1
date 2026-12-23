@@ -1,9 +1,10 @@
 # Build the game on this PC from the player's own disc files.
-#   scripts\player\build_game.ps1 [-CheckOnly]
-# Finds the free tools the build needs, offers to install missing ones with
-# winget (which shows each licence itself), then runs build_game.py.
+#   scripts\player\build_game.ps1 [-CheckOnly] [-PrivateTools]
+# Uses Visual Studio 2022, LLVM and Python when this PC has them all. If not,
+# or with -PrivateTools, offers to download just the needed files into
+# build-tools\ (nothing is installed), then runs build_game.py.
 # Setup's "Build the game" shortcut and the launcher's Build button start this.
-param([switch]$CheckOnly)
+param([switch]$CheckOnly, [switch]$PrivateTools)
 $ErrorActionPreference = "Stop"
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $root
@@ -48,57 +49,97 @@ function Test-BuildTool([string]$name, [string]$vs) {
     return [bool]($vs -and (Get-ChildItem "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake" -Recurse -Filter "$name.exe" -ErrorAction SilentlyContinue))
 }
 
-function Get-MissingTools {
+function Test-InstalledTools {
     $vs = Find-VisualStudio
-    $missing = @()
-    if (-not $vs) {
-        $missing += @{ Name = "Visual Studio 2022 Build Tools, C++ (Microsoft, about 7 GB)"; Id = "Microsoft.VisualStudio.2022.BuildTools"
-            More = @("--override", "--passive --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended") }
+    return [bool]($vs -and (Test-Clang) -and (Find-Python) -and (Test-BuildTool "cmake" $vs) -and (Test-BuildTool "ninja" $vs))
+}
+
+$tools = Join-Path $root "build-tools"
+$python = Join-Path $tools "python\python.exe"
+
+function Test-PrivatePython($pin) {
+    $digest = Join-Path $tools "python\digest.txt"
+    return (Test-Path $python) -and (Test-Path $digest) -and ((Get-Content $digest -Raw).Trim() -eq $pin.sha512)
+}
+
+function Test-PrivateTools($pin) {
+    if (-not (Test-PrivatePython $pin)) { return $false }
+    & $python "scripts\player\get_build_tools.py" --check | Out-Null
+    return $LASTEXITCODE -eq 0
+}
+
+function Get-PrivatePython($pin) {
+    # The rest is fetched by get_build_tools.py, which needs this Python.
+    Write-Host "Python from $(([uri]$pin.url).Host)"
+    New-Item -ItemType Directory -Force "$tools\downloads" | Out-Null
+    $zip = "$tools\downloads\python.zip"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    (New-Object Net.WebClient).DownloadFile($pin.url, $zip)
+    if ((Get-FileHash $zip -Algorithm SHA512).Hash -ne $pin.sha512) {
+        Remove-Item $zip
+        throw "The Python download is not the expected file, so it was not used. Try again."
     }
-    if (-not (Test-Clang)) { $missing += @{ Name = "LLVM / Clang (LLVM project, about 3 GB)"; Id = "LLVM.LLVM"; More = @() } }
-    if (-not (Find-Python)) { $missing += @{ Name = "Python 3.13 (Python Software Foundation)"; Id = "Python.Python.3.13"; More = @() } }
-    if ($vs) {       # the Build Tools above bring both
-        if (-not (Test-BuildTool "cmake" $vs)) { $missing += @{ Name = "CMake (Kitware)"; Id = "Kitware.CMake"; More = @() } }
-        if (-not (Test-BuildTool "ninja" $vs)) { $missing += @{ Name = "Ninja"; Id = "Ninja-build.Ninja"; More = @() } }
-    }
-    return , $missing
+    foreach ($d in "$tools\python.new", "$tools\python") { if (Test-Path $d) { Remove-Item $d -Recurse -Force } }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        foreach ($e in $z.Entries) {       # pip is not used, and its paths are too long for some folders
+            if ($e.FullName -notlike "tools/*" -or $e.FullName -match "\.\.|/$|^tools/Lib/(site-packages|ensurepip)/") { continue }
+            $out = Join-Path "$tools\python.new" $e.FullName
+            New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $out)
+        }
+    } finally { $z.Dispose() }
+    Move-Item "$tools\python.new\tools" "$tools\python"
+    Set-Content "$tools\python\digest.txt" $pin.sha512 -Encoding ascii
+    Remove-Item "$tools\python.new" -Recurse -Force
+    Remove-Item $zip
 }
 
 $code = 1
 try {
     Update-ToolPath
-    $missing = Get-MissingTools
+    $list = Get-Content "config\build_tools.json" -Raw | ConvertFrom-Json
+    $pin = $list | Where-Object { $_.id -eq "python" }
+    $private = $PrivateTools -or (Test-PrivateTools $pin) -or -not (Test-InstalledTools)
     if ($CheckOnly) {
         "Visual Studio: $(Find-VisualStudio)"; "Python: $(Find-Python)"; "Clang: $(Test-Clang)"
-        "Missing: $($missing.Count)"; $missing | ForEach-Object { "  " + $_.Name }
-        exit $missing.Count
+        "Uses: $(if ($private) { 'build-tools' } else { 'installed tools' })"
+        $ready = -not $private -or (Test-PrivateTools $pin)
+        "Ready: $ready"
+        exit [int](-not $ready)
     }
     Write-Host "This turns your own disc's program into a Windows game. It happens on this PC;"
     Write-Host "nothing from your disc is sent anywhere. Keep this window open.`n"
     if (-not (Test-Path "input\EMAIN.ELF")) {
         throw "Your game is not set up yet. Open the Project Slipstream launcher and do First-time setup, then build."
     }
+    $fetch = $private -and -not (Test-PrivateTools $pin)
+    $need = if ($fetch) { 8 } else { 6 }
     $free = (Get-Item $root).PSDrive.Free / 1GB
-    if ($free -lt 6) { throw ("Drive {0} has {1:N1} GB free; the build needs about 6 GB." -f (Get-Item $root).PSDrive.Name, $free) }
-    if ($missing.Count) {
-        Write-Host "These free tools are needed first:"
-        $missing | ForEach-Object { Write-Host "  - $($_.Name)" }
-        if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-            throw "winget is missing. Install 'App Installer' from the Microsoft Store, or the tools above by hand, then try again."
+    if ($free -lt $need) { throw ("Drive {0} has {1:N1} GB free; the build needs about {2} GB." -f (Get-Item $root).PSDrive.Name, $free, $need) }
+    if ($fetch) {
+        $mb = ($list | Measure-Object -Property size -Sum).Sum / 1e6
+        Write-Host ("The build needs free tools, a download of about {0:N0} MB. They go into the folder" -f $mb)
+        Write-Host "  $tools"
+        Write-Host "and nothing is installed in Windows. You can delete that folder after the build."
+        Write-Host "Each file comes from its own publisher, under that publisher's terms:`n"
+        $list | Group-Object license | ForEach-Object {
+            Write-Host "  $($_.Group[0].publisher): $(($_.Group | ForEach-Object { $_.id }) -join ', ')"
+            Write-Host "    $($_.Name)"
         }
-        if ((Read-Host "`nInstall them now with winget? Windows will ask for permission. [y/N]") -notmatch "^[Yy]") {
-            throw "Nothing was installed."
+        Write-Host "`nMicrosoft's build tools need a Visual Studio licence; the Community one is free for"
+        Write-Host "personal use. Please read the terms above before you agree."
+        if ((Read-Host "`nDo you accept these terms and want to download the tools now? [y/N]") -notmatch "^[Yy]") {
+            throw "Nothing was downloaded."
         }
-        foreach ($m in $missing) {
-            Write-Host "`nInstalling $($m.Name)..."
-            $more = $m.More
-            & winget install --exact --id $m.Id --source winget @more
-        }
-        Update-ToolPath
-        $still = Get-MissingTools
-        if ($still.Count) { throw "Still missing: $(($still | ForEach-Object { $_.Name }) -join ', '). Restart the PC and try again." }
+        if (-not (Test-PrivatePython $pin)) { Get-PrivatePython $pin }
+        & $python "scripts\player\get_build_tools.py"
+        if ($LASTEXITCODE) { throw "The tools are not complete. Start the build again to go on from here." }
     }
-    & (Find-Python) "scripts\player\build_game.py"
+    if ($private) { $env:SLIPSTREAM_BUILD_TOOLS = $tools; $py = $python }
+    else { Remove-Item Env:SLIPSTREAM_BUILD_TOOLS -ErrorAction SilentlyContinue; $py = Find-Python }
+    & $py "scripts\player\build_game.py"
     $code = $LASTEXITCODE
     if ($code -eq 0) { Write-Host "`nThe game is built. Open the Project Slipstream launcher and choose Play." -ForegroundColor Green }
 } catch {
