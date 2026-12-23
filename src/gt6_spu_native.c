@@ -422,8 +422,8 @@ void gt6_spu_startup_clear(spu_context* ctx)
     for (int i = 0; i < 4; i++) ctx->gpr[3]._u32[i] += bytes;
 }
 
-/* GT6_SPU_VECLOOP (scripts/spu_vecloop.py): 1 (default) runs the listed lifted loops as vector code
- * with the SPU registers in host registers; 0 runs them as lifted. Off by itself on a CPU without
+/* GT6_SPU_VECLOOP (scripts/spu_vecloop.py): 2 (default) runs the listed lifted loops as vector code,
+ * two passes at once, with the SPU registers in host registers; 1 one pass at a time; 0 as lifted. Off by itself on a CPU without
  * AVX2 and FMA. */
 #include <immintrin.h>
 #include <intrin.h>
@@ -431,11 +431,11 @@ volatile int g_gt6_spu_vecloop = -1;
 __attribute__((target("xsave"))) int gt6_spu_vecloop_init(void)
 {
     const char* e = getenv("GT6_SPU_VECLOOP");
-    int on = !(e && e[0] == '0'), r[4];
+    int on = !e || !e[0] ? 2 : e[0] == '0' ? 0 : e[0] == '1' ? 1 : 2, r[4];
     __cpuid(r, 1);
     if (!((r[2] >> 12) & 1) || !((r[2] >> 27) & 1) || !((r[2] >> 28) & 1) || (_xgetbv(0) & 6) != 6) on = 0;
     else { __cpuidex(r, 7, 0); if (!((r[1] >> 5) & 1)) on = 0; }
-    if (g_gt6_spu_vecloop < 0) fprintf(stderr, "[spu-vecloop] %s%c", on ? "on" : "off", 10);
+    if (g_gt6_spu_vecloop < 0) fprintf(stderr, "[spu-vecloop] %s%c", on == 2 ? "on, two passes at once" : on ? "on" : "off", 10);
     g_gt6_spu_vecloop = on;
     return on;
 }

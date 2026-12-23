@@ -31,6 +31,53 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   `ui/app.js`, `ui/styles.css`), `launcher/rust/src/settings.rs`,
   `scripts/test/launcher_modern.py`.
 
+## 2026-12-23 - Faster: the two hot picture loops do two passes at once (5-7% less time a frame at 1080p)
+
+- **Symptom.** Each race frame waits 7-10 ms for the five jobs of body `0x012F2D00`
+  (6-7 ms each). Their time is mostly the loops at 0x06700 and 0x06E88, which
+  already ran as vector code, one pass at a time (2026-12-20).
+- **Change.** `scripts/spu_vecloop.py` writes a second copy of each loop that does
+  two passes at once in 256-bit registers. `GT6_SPU_VECLOOP`: 2 (default), 1 one
+  pass as before, 0 as lifted. After an SPU lift the script runs as always.
+- **How.** Most registers only hand a value to the next pass; the pair's second pass
+  takes it from the first. Only counters and one running sum are done one by one.
+  Reads of later passes now come before writes of earlier ones, so the copy looks on
+  entry whether a write could hit such a read and declines if so. Where a table
+  look-up's reach is not known on entry, the largest one is noted, and if the output
+  could have touched the table it is put back and the one-pass copy does the row.
+- **Offline**, 96 recordings of each loop: first 45 to 31 ns a pass, second 22.5 to
+  14.5. Another game or program ran beside some of these runs; repeated runs agree
+  within about 10%.
+- **In a race**, 1080p, the two versions taking turns each second:
+
+  | | one pass | two passes |
+  | --- | --- | --- |
+  | city: picture job | 7.58 ms | 5.59 ms |
+  | city: mean frame | 28.73 ms, 34.8 fps | 26.81 ms, 37.3 fps |
+  | kart hall: picture job | 6.81 ms | 5.00 ms |
+  | kart hall: mean frame | 27.08 ms, 36.9 fps | 25.69 ms, 38.9 fps |
+
+  Each old turn against its two neighbours: 2.1 ms (+-0.7) and 1.5 ms (+-0.6) less.
+  The city recording includes slower seconds at the start of the race.
+- **Checked.** Recordings: registers and local store identical to the one-pass copy,
+  576 cases a loop. `scripts/test/spu_vecloop.py`: the wide operations and a made-up
+  loop with a running sum, delayed copies, a table and overlapping output; 0 differ.
+  The normal build then drove a third course, a permanent circuit: about 50 fps over
+  the last 20 s (1080p), no errors. Pictures of all three races look right.
+- **Failed on the way.** Two passes in one long chain: only 12% and 22% faster, as the
+  next pair could not start early. Cutting the chain into stages helped the first
+  loop; dropping plain register copies shortened it further. The second loop's entry
+  check refused every row until the look-up was noted instead. More than three stages:
+  no better.
+- **Test script trap.** The race scripts stop the game by the process name `gt6`. A
+  test build named `ab.exe` was left running and the user's save not yet put back;
+  nothing was lost. Test builds must be called `gt6.exe`.
+- **Not from this change.** `native_eiger`, `native_cull`, `native_spu_extra`, `spu_fill`
+  and `spu_clear` need SPU code or hooks of the game upstream supports, and
+  `spu_codegen_parity` a script that is not in the repo.
+- **Files.** `scripts/spu_vecloop.py`, `src/gt6_spu_vec.h`, `src/gt6_spu_native.c`,
+  `scripts/test/spu_vecloop.py`.
+
 ## 2026-12-22 - Setup program: download, install, build from your own disc
 
 - **Wanted.** A setup file on the GitHub page, so people can install the port.
@@ -3122,9 +3169,9 @@ fix why tid 32's tick is slow.
 ## 2026-12-01 — RPCS3 comparison: same sequence up to game024.db
 
 - **Reference run:** RPCS3 **v0.0.43-20680-46be76f7 Alpha (master)**, the
-  user's own install (`D:\Games\RPCS3`), firmware installed by the user, the
+  user's own install (`<RPCS3>`), firmware installed by the user, the
   same disc extracted from the ISO with 7-Zip into
-  `D:\Games\RPCS3\games\BCUS98296` (14.36 GiB; `EMAIN.SELF` 8,843,160 B,
+  `<RPCS3>\games\BCUS98296` (14.36 GiB; `EMAIN.SELF` 8,843,160 B,
   `GT.VOL` 15,407,310,848 B, matching `docs/TARGET.md`). Log copied to the
   git-ignored `scratch\rpcs3_gt6.log` (read with full sharing while RPCS3
   still held it open). RPCS3 runs `cellMusicUtility` through its own HLE
