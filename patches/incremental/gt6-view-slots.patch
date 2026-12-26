@@ -1,0 +1,266 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index cc84f169..a721c491 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -14696,7 +14696,8 @@ static D3D12_CPU_DESCRIPTOR_HANDLE off_rt_rtv(int slot)
+  * texture cannot leave its address to a new one that would then match.
+  * Writes to these slots from elsewhere clear the entry (srv_slot_forget).
+  * RSX_SRV_CACHE=0: write every time. */
+-typedef struct { ID3D12Resource* res; u32 fmt, map; u8 cube, valid; } SrvSlot;
++/* ref = 0: the slot leans on the view cache's reference (RSX_SRV_SLOT_REF, below). */
++typedef struct { ID3D12Resource* res; u32 fmt, map; u8 cube, valid, ref; u32 ve, ser; } SrvSlot;
+ static SrvSlot* s_srvc;
+ static u64 s_srvc_skip;
+ static int srvc_on(void)
+@@ -14709,8 +14710,8 @@ static void srv_slot_forget(u32 heap_slot)
+ {
+     if (!s_srvc || heap_slot < DRAW_SRV_BASE || heap_slot >= SRV_HEAP_SIZE) return;
+     SrvSlot* c = &s_srvc[heap_slot - DRAW_SRV_BASE];
+-    if (c->valid && c->res) c->res->lpVtbl->Release(c->res);
+-    c->valid = 0; c->res = NULL;
++    if (c->valid && c->res && c->ref) c->res->lpVtbl->Release(c->res);
++    c->valid = 0; c->res = NULL; c->ref = 0;
+ }
+ /* CPU-only copy of the per-draw texture views and the interpreter's template
+  * views (RSX_SHADER_INTERP_SRV_MIRROR, default on while the interpreter is
+@@ -14760,7 +14761,7 @@ static void srv_write_pair(u32 heap_slot, ID3D12Resource* res,
+ #define VIEWC_SETS 1024u
+ #define VIEWC_WAYS 4u
+ #define VIEWC_AGE  600u
+-typedef struct { ID3D12Resource* res; u32 fmt, map; u8 cube, valid; u64 used; } ViewEnt;
++typedef struct { ID3D12Resource* res; u32 fmt, map; u8 cube, valid; u32 ser; u64 used; } ViewEnt;
+ static ViewEnt* s_viewc;
+ static ID3D12DescriptorHeap* s_viewc_heap;
+ static u64 s_viewc_hit, s_viewc_made;
+@@ -14780,10 +14781,60 @@ static int viewc_on(void)
+     }
+     return on;
+ }
++/* RSX_SRV_SLOT_REF (off; =1: as before): each slot also took a reference on
++ * its resource and gave back the last one's, for every view that changed from
++ * batch to batch: 5% of the replay thread's samples in a GT6 race. The entry
++ * the slot was copied from holds one already. An entry gets a new serial each
++ * time it is filled and 0 when it is let go, so a slot whose entry is gone, or
++ * now another view's, is simply written again. What the slots' references did
++ * besides, keep a resource alive while the GPU may read it, viewc_drop does: an
++ * entry used in the last VIEWC_HOLD batches is released that much later. */
++#define VIEWC_HOLD 8u
++#define VIEWC_LATE (2u * VIEWC_SETS * VIEWC_WAYS)   /* a power of two */
++static struct { ID3D12Resource* res; u64 at; } s_viewc_late[VIEWC_LATE];
++static u32 s_viewc_late_a, s_viewc_late_b;   /* oldest, next free */
++static u32 s_viewc_ser;
++static int srv_slot_ref(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_SRV_SLOT_REF"); on = e && e[0] == '1'; }
++    return on;
++}
++static void viewc_late(u64 now)
++{
++    while (s_viewc_late_a != s_viewc_late_b &&   /* waited long enough, or no room left */
++           (now - s_viewc_late[s_viewc_late_a & (VIEWC_LATE - 1u)].at > VIEWC_HOLD || s_viewc_late_b - s_viewc_late_a >= VIEWC_LATE)) {
++        ID3D12Resource* r = s_viewc_late[s_viewc_late_a++ & (VIEWC_LATE - 1u)].res;
++        r->lpVtbl->Release(r);
++    }
++}
+ static void viewc_drop(ViewEnt* e)
+ {
+-    if (e->valid && e->res) e->res->lpVtbl->Release(e->res);
+-    e->valid = 0; e->res = NULL;
++    if (e->valid && e->res) {
++        const u64 now = (u64)s_d3d.frame_count;
++        if (now - e->used <= VIEWC_HOLD) {
++            viewc_late(now);
++            s_viewc_late[s_viewc_late_b & (VIEWC_LATE - 1u)].res = e->res; s_viewc_late[s_viewc_late_b++ & (VIEWC_LATE - 1u)].at = now;
++        } else e->res->lpVtbl->Release(e->res);
++    }
++    e->valid = 0; e->res = NULL; e->ser = 0;
++}
++/* Does the slot still hold what it says? Notes the use, for the entry's age. */
++static int srv_slot_live(const SrvSlot* c)
++{
++    if (c->ref || !c->res) return 1;
++    if (!s_viewc || s_viewc[c->ve].ser != c->ser) return 0;
++    s_viewc[c->ve].used = (u64)s_d3d.frame_count;
++    return 1;
++}
++/* What a slot now holds; `ve`: the entry it was copied from, -1: none. */
++static void srv_slot_set(SrvSlot* c, ID3D12Resource* res, u32 fmt, u32 map, u8 cube, int ve)
++{
++    const u8 ref = ve < 0 || srv_slot_ref();
++    if (res && ref) res->lpVtbl->AddRef(res);
++    if (c->valid && c->res && c->ref) c->res->lpVtbl->Release(c->res);
++    c->res = res; c->fmt = fmt; c->map = map; c->cube = cube; c->valid = 1; c->ref = ref;
++    c->ve = ve < 0 ? 0u : (u32)ve; c->ser = ve < 0 ? 0u : s_viewc[ve].ser;
+ }
+ /* The entry for this view; *made = 1 when its descriptor must be written. */
+ static u32 viewc_get(ID3D12Resource* res, u32 fmt, u32 map, u8 cube, int* made)
+@@ -14793,6 +14844,7 @@ static u32 viewc_get(ID3D12Resource* res, u32 fmt, u32 map, u8 cube, int* made)
+     static u64 swept = ~0ull; static u32 at;
+     if (swept != now) {
+         swept = now;
++        viewc_late(now);
+         for (u32 i = 0; i < VIEWC_SETS * VIEWC_WAYS / 64u; i++, at = (at + 1) % (VIEWC_SETS * VIEWC_WAYS))
+             if (s_viewc[at].valid && now - s_viewc[at].used > VIEWC_AGE) viewc_drop(&s_viewc[at]);
+     }
+@@ -14812,6 +14864,8 @@ static u32 viewc_get(ID3D12Resource* res, u32 fmt, u32 map, u8 cube, int* made)
+     if (res) res->lpVtbl->AddRef(res);
+     viewc_drop(e);
+     e->res = res; e->fmt = fmt; e->map = map; e->cube = cube; e->valid = 1; e->used = now;
++    if (!++s_viewc_ser) s_viewc_ser = 1;
++    e->ser = s_viewc_ser;
+     s_viewc_made++; *made = 1;
+     return pick;
+ }
+@@ -14837,7 +14891,7 @@ static void srv_write_ex(u32 heap_slot, ID3D12Resource* res, DXGI_FORMAT fmt,
+         if (!s_srvc) s_srvc = (SrvSlot*)calloc((size_t)(SRV_HEAP_SIZE - DRAW_SRV_BASE), sizeof(SrvSlot));
+         if (s_srvc) {
+             c = &s_srvc[heap_slot - DRAW_SRV_BASE];
+-            if (c->valid && c->res == res && c->fmt == (u32)fmt && c->map == mapping && c->cube == (u8)(cube != 0)) {
++            if (c->valid && c->res == res && c->fmt == (u32)fmt && c->map == mapping && c->cube == (u8)(cube != 0) && srv_slot_live(c)) {
+                 s_srvc_skip++;
+                 return;
+             }
+@@ -14891,11 +14945,7 @@ static void srv_write_ex(u32 heap_slot, ID3D12Resource* res, DXGI_FORMAT fmt,
+     }
+     if (views) viewc_copy(ve, heap_slot);
+     if (perf_on()) { s_perf_srvw += perf_now() - _t; s_perf_nsrvw++; if (!res) s_perf_nsrvnull++; }
+-    if (c) {
+-        if (res) res->lpVtbl->AddRef(res);
+-        if (c->valid && c->res) c->res->lpVtbl->Release(c->res);
+-        c->res = res; c->fmt = (u32)fmt; c->map = mapping; c->cube = (u8)(cube != 0); c->valid = 1;
+-    }
++    if (c) srv_slot_set(c, res, (u32)fmt, mapping, (u8)(cube != 0), views ? (int)ve : -1);
+ }
+ 
+ static void srv_write(u32 heap_slot, ID3D12Resource* res, DXGI_FORMAT fmt, UINT mapping)
+@@ -15341,7 +15391,7 @@ static void rtcube_srv(u32 heap_slot, int i, int own_lod)
+     const int views = cached && s_srvc && srvc_on() && heap_slot >= DRAW_SRV_BASE && heap_slot < SRV_HEAP_SIZE && viewc_on();
+     if (views) {
+         c = &s_srvc[heap_slot - DRAW_SRV_BASE];
+-        if (c->valid && c->res == s_rtcube[i].res && c->fmt == s_rtcube[i].dxgi && c->map == (u32)own_lod && c->cube == 2) {
++        if (c->valid && c->res == s_rtcube[i].res && c->fmt == s_rtcube[i].dxgi && c->map == (u32)own_lod && c->cube == 2 && srv_slot_live(c)) {
+             s_srvc_skip++; return;
+         }
+         ve = viewc_get(s_rtcube[i].res, s_rtcube[i].dxgi, (u32)own_lod, 2, &made);
+@@ -15361,8 +15411,7 @@ static void rtcube_srv(u32 heap_slot, int i, int own_lod)
+             s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, s_rtcube[i].res, &sv, h);
+         }
+         viewc_copy(ve, heap_slot);
+-        s_rtcube[i].res->lpVtbl->AddRef(s_rtcube[i].res);
+-        c->res = s_rtcube[i].res; c->fmt = s_rtcube[i].dxgi; c->map = (u32)own_lod; c->cube = 2; c->valid = 1;
++        srv_slot_set(c, s_rtcube[i].res, s_rtcube[i].dxgi, (u32)own_lod, 2, (int)ve);
+         return;
+     }
+     s_d3d.srv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.srv_heap, &h);
+@@ -21455,6 +21504,20 @@ static void render_frame_body_inner(void)
+     }
+     #undef SU_MARK
+     for (int _i = 0; _i < VP_TEX_SLOTS; _i++) s_d3d.vp_tex[_i].used = 0;
++    /* RSX_TEX_MEMO (on; =0 off; =2: look every one up as well and compare): a
++     * block-compressed texture is resolved once a batch. Whether it lies on a
++     * target, a depth surface or the display, and which upload slot holds it,
++     * depends only on its own registers, on whether the shader takes it as a
++     * cube and on the unit being below 4; the tables asked do not change while
++     * this loop runs, and a slot in use keeps its texture. A race asks the same
++     * few hundred questions for thousands of units. Other formats can be
++     * targets, whose answer depends on the draw, and are always looked up. */
++    enum { TMEMO_N = 1024 };
++    typedef struct { u32 gen, kind, sf, map; ID3D12Resource* res; unsigned char tex[sizeof(((D3D12DrawRecord*)0)->tex[0])]; } TexMemo;
++    static TexMemo s_tmemo[TMEMO_N]; static u32 s_tmemo_gen; static int tmemo_on = -1;
++    static u64 tm_ask, tm_hit, tm_same;
++    if (tmemo_on < 0) { const char* e = getenv("RSX_TEX_MEMO"); tmemo_on = e ? atoi(e) : 1; }
++    if (!++s_tmemo_gen) { memset(s_tmemo, 0, sizeof s_tmemo); s_tmemo_gen = 1; }
+     for (u32 _d = 0; _d < FR->draw_count && _d < MAX_DRAWS; _d++) {
+         D3D12DrawRecord* dr = &FR->draws[_d];
+         if (!dr->is_vp || dr->is_clear) continue;
+@@ -21704,8 +21767,10 @@ static void render_frame_body_inner(void)
+                   }
+                   fprintf(stderr, "%c", 10);
+               } } }
++        const u32 _cubes = cube_units16(dr_cube_mask(dr));
+         for (int _u = 0; _u < RSX_TEX_UNITS; _u++) {
+             u32 wslot = DRAW_SRV(_d) + (u32)_u;
++            TexMemo* tm = NULL; const TexMemo* tm_want = NULL; u32 tm_kind = 0;
+             dr->tex_rt[_u] = -1;
+             /* RT_TEXDBG_FP=<hex fp>: that program's units as the pre-pass sees them (first 64). */
+             { static long fpw = -2; static int _n;
+@@ -21729,6 +21794,20 @@ static void render_frame_body_inner(void)
+                           D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING);
+                 continue;
+             }
++            { const u32 bc = dr->tex[_u].fmt & 0x9Fu;
++              if (tmemo_on && bc >= 0x86u && bc <= 0x88u) {
++                  tm_kind = 1u | (((_cubes >> _u) & 1u) << 1) | (_u < 4 ? 4u : 0u);
++                  tm = &s_tmemo[(((dr->tex[_u].off >> 7) * 2654435761u) ^ (dr->tex[_u].ctrl1 * 40503u)) >> 22];
++                  tm_ask++;
++                  if (tm->gen == s_tmemo_gen && tm->kind == tm_kind && !memcmp(tm->tex, &dr->tex[_u], sizeof tm->tex)) {
++                      tm_hit++;
++                      if (tmemo_on != 2) {
++                          srv_write_ex(wslot, tm->res, (DXGI_FORMAT)tm->sf, tm->map, (int)((tm_kind >> 1) & 1u) && dr->tex[_u].cube);
++                          continue;
++                      }
++                      tm_want = tm;
++                  }
++              } }
+             /* A depth-format unit: the buffer of the depth-only pass that drew
+              * that surface (zb_*), compared against in the shader. */
+             if (zb_on() && dr->tex[_u].set && !dr->tex[_u].depth && texture_can_alias_rt(dr->tex[_u].local) && !dr->tex[_u].cube &&
+@@ -21794,7 +21873,7 @@ static void render_frame_body_inner(void)
+               static int rt_hi = -1;
+               if (rt_hi < 0) { const char* e = getenv("RSX_RT_TEX_HI"); rt_hi = !(e && e[0] == '0'); }
+               if (!nts && dr->tex[_u].set && !dr->tex[_u].depth && texture_can_alias_rt(dr->tex[_u].local) && (_u < 4 || rt_hi) && dr->tex[_u].w && dr->tex[_u].h &&
+-                  !(dr->tex[_u].cube && (cube_units16(dr_cube_mask(dr)) & (1u << _u)))) {
++                  !(dr->tex[_u].cube && (_cubes & (1u << _u)))) {
+                   extern int cellGcmOffsetIsDisplay(u32 offset);
+                   u32 raw = dr->tex[_u].raw, px = 0, py = 0, ax = 1, ay = 1;
+                   if (!raw && disp_split() && cellGcmOffsetIsDisplay(0)) raw = disp_key(0);
+@@ -22059,7 +22138,7 @@ static void render_frame_body_inner(void)
+             if (dr->tex[_u].set) {
+                 int rt = (cached_rt != -2) ? cached_rt : -1;
+                 if (rt >= 0 && rtcube_on() && dr->tex[_u].cube &&
+-                    (cube_units16(dr_cube_mask(dr)) & (1u << _u))) {
++                    (_cubes & (1u << _u))) {
+                     int ci = rtcube_get(dr->tex[_u].raw, dr->tex[_u].w, dr->tex[_u].h,
+                                         dr->tex[_u].mips, dr->tex[_u].cube & 2, rt);
+                     if (ci >= 0) {
+@@ -22103,7 +22182,7 @@ static void render_frame_body_inner(void)
+                     (_bf == 0x81 || _bf == 0x85 || _bf == 0x8B ||
+                      (_bf >= 0x86 && _bf <= 0x88) || (half_up && _bf == 0x9A))) {
+                     double _tt = perf_on() ? perf_now() : 0.0;
+-                    int _cube = (cube_units16(dr_cube_mask(dr)) & (1u << _u)) ? dr->tex[_u].cube : 0;
++                    int _cube = (_cubes & (1u << _u)) ? dr->tex[_u].cube : 0;
+                     int ts = vp_upload_tex_slot(dr->tex[_u].off, dr->tex[_u].w,
+                                                 dr->tex[_u].h, dr->tex[_u].fmt,
+                                                 _cube, dr->tex[_u].mips, dr->tex[_u].depth);
+@@ -22122,11 +22201,15 @@ static void render_frame_body_inner(void)
+                             (_bf == 0x88) ? DXGI_FORMAT_BC3_UNORM :
+                             (_bf == 0x9A) ? DXGI_FORMAT_R16G16B16A16_FLOAT :
+                                             DXGI_FORMAT_R8_UNORM;
+-                        srv_write_ex(wslot, s_d3d.vp_tex[ts].res, sf,
+-                                  (_bf == 0x81) ? 0x1000
++                        const u32 _map = (_bf == 0x81) ? 0x1000
+                                   : (_bf == 0x9A) ? (u32)D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING
+-                                                : rsx_remap_to_d3d(dr->tex[_u].ctrl1, _bf),
+-                                  _cube != 0);
++                                                : rsx_remap_to_d3d(dr->tex[_u].ctrl1, _bf);
++                        srv_write_ex(wslot, s_d3d.vp_tex[ts].res, sf, _map, _cube != 0);
++                        if (tm_want) tm_same += tm_want->res == s_d3d.vp_tex[ts].res && tm_want->sf == (u32)sf && tm_want->map == _map;
++                        else if (tm) {
++                            tm->gen = s_tmemo_gen; tm->kind = tm_kind; tm->sf = (u32)sf; tm->map = _map;
++                            tm->res = s_d3d.vp_tex[ts].res; memcpy(tm->tex, &dr->tex[_u], sizeof tm->tex);
++                        }
+                         continue;
+                     }
+                 }
+@@ -22169,6 +22252,10 @@ static void render_frame_body_inner(void)
+     }
+     if (FR->rb_late == 2) { FR->rb_late = 3; SetEvent(s_rb_sent); }   /* RSX_READBACK_MODE=3 */
+     ps3_tl('m', FR->draw_count, 0);
++    if (tmemo_on == 2) { static ULONGLONG t; const ULONGLONG n = GetTickCount64();
++        if (n - t >= 5000) { t = n;
++            fprintf(stderr, "[tex-memo] %llu asked, %llu known, %llu the same as looked up, %llu not%c", (unsigned long long)tm_ask,
++                    (unsigned long long)tm_hit, (unsigned long long)tm_same, (unsigned long long)(tm_hit - tm_same), 10); } }
+ 
+     /* Transition render target to RENDER_TARGET state */
+     D3D12_RESOURCE_BARRIER barrier = {0};

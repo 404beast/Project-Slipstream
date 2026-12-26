@@ -1,0 +1,246 @@
+diff --git a/runtime/spu/spu_coherency.c b/runtime/spu/spu_coherency.c
+index 40beed4f..33455bfe 100644
+--- a/runtime/spu/spu_coherency.c
++++ b/runtime/spu/spu_coherency.c
+@@ -12,6 +12,8 @@
+ 
+ #include <stdlib.h>
+ #include "spu_coherency.h"
++#include "spu_context.h"
++#include "ps3emu/timeline.h"
+ 
+ #include <stdint.h>
+ #include <stdio.h>
+@@ -173,13 +175,83 @@ static int spu_coh_mirror_on(void)
+ }
+ static int s_coh_lim = -1;
+ 
++/* SPU_COH_FAST (on; =0 off; a list such as 0,1 takes turns, a second each, for
++ * comparing within one run; kind 'x' in the timeline). Two costs of the above
++ * that every guest thread paid (GT6 race, 2026-12-26):
++ * - g_spu_coh_armed and the bitmap byte were written at every GETLLAR, though
++ *   they nearly always held that value already. Every guest store reads both,
++ *   so each reservation took those cache lines away from every guest thread.
++ *   Now they are written only when they change.
++ * - A store to a line that was reserved once, long ago, read all of
++ *   s_coh_line, which the SPU threads keep writing. s_coh_idx has a word per
++ *   hash of a line: bit i = context i's last line falls there. A line nobody
++ *   holds finds 0 in a word nobody writes. Always kept up, also when off. */
++#define SPU_COH_IDX 4096u
++static uint32_t s_coh_idx[SPU_COH_IDX];
++static volatile int s_coh_fast = -1;
++static unsigned coh_hash(uint32_t line) { return ((line >> 7) ^ (line >> 19)) & (SPU_COH_IDX - 1u); }
++static void coh_line_set(int i, uint32_t v)   /* under the lock-line lock */
++{
++    const uint32_t old = s_coh_line[i];
++    if (old == v) return;
++    if (old) s_coh_idx[coh_hash(old)] &= ~(1u << i);
++    if (v) s_coh_idx[coh_hash(v)] |= 1u << i;
++    s_coh_line[i] = v;
++}
++static int coh_fast(void)   /* under the lock-line lock */
++{
++    static int n[8], count, cur = -1;
++    if (count == 1) return s_coh_fast;
++    if (!count) {
++        const char* e = getenv("SPU_COH_FAST");
++        do { n[count++] = e ? atoi(e) : 1; e = e ? strchr(e, ',') : NULL; if (e) e++; } while (e && count < 8);
++        s_coh_fast = n[0];
++        if (count == 1) return n[0];
++    }
++#if defined(_MSC_VER)
++    { const int i = (int)(GetTickCount64() / 1000 % (unsigned)count);
++      if (i != cur) { cur = i; s_coh_fast = n[i]; ps3_tl('x', (uint32_t)i, (uint32_t)n[i]); } }
++#endif
++    return s_coh_fast;
++}
++/* SPU_COH_STATS=1: every 5 s, how many writes were notified, how many of them
++ * found a holder, and the ten lines written most. */
++static int s_coh_stats = -1;
++static void coh_stats(uint32_t line, int held)
++{
++    static struct { uint32_t line, n, held; } t[512];
++    static uint32_t all, heldn; static unsigned long long t0;
++    if (s_coh_stats < 0) s_coh_stats = getenv("SPU_COH_STATS") != NULL;
++    if (!s_coh_stats) return;
++    unsigned k = coh_hash(line) & 511u, j = 0;
++    while (j < 512 && t[k].n && t[k].line != line) { k = (k + 1) & 511u; j++; }
++    if (j < 512) { t[k].line = line; t[k].n++; t[k].held += held != 0; }
++    all++; heldn += held != 0;
++#if defined(_MSC_VER)
++    { const unsigned long long now = GetTickCount64();
++      if (!t0) t0 = now;
++      if (now - t0 < 5000) return;
++      t0 = now; }
++    fprintf(stderr, "[coh] %u writes to marked lines in 5 s, %u with a holder; most:", all, heldn);
++    for (int r = 0; r < 10; r++) {
++        int b = 0; for (int q = 1; q < 512; q++) if (t[q].n > t[b].n) b = q;
++        if (!t[b].n) break;
++        fprintf(stderr, " %08X x%u(%u)", t[b].line, t[b].n, t[b].held); t[b].n = 0;
++    }
++    fprintf(stderr, "%c", 10);
++    memset(t, 0, sizeof t); all = heldn = 0;
++#endif
++}
++
+ unsigned long g_spu_lr_raise = 0;
+ 
+ void spu_coh_reserve(spu_context* ctx, uint32_t ea)
+ {
+     uint32_t line = ea >> SPU_COH_LINE_SHIFT;
+-    g_spu_coh_bitmap[line >> 3] |= (unsigned char)(1u << (line & 7));
+-    g_spu_coh_armed = 1;
++    const int fast = coh_fast();
++    const unsigned char bit = (unsigned char)(1u << (line & 7));
++    if (!fast || !(*(volatile unsigned char*)&g_spu_coh_bitmap[line >> 3] & bit)) g_spu_coh_bitmap[line >> 3] |= bit;
++    if (!fast || !*(volatile int*)&g_spu_coh_armed) *(volatile int*)&g_spu_coh_armed = 1;
+ 
+     if (!ctx) return;
+     if (s_coh_lim < 0) {
+@@ -188,10 +260,15 @@ void spu_coh_reserve(spu_context* ctx, uint32_t ea)
+         s_coh_lim = v < 1 ? 1 : v > SPU_COH_MAX_CTX ? SPU_COH_MAX_CTX : v;
+     }
+     const uint32_t ml = (ea & ~127u) | 1u;
++    /* Its own entry first, and only then a free one: a slot freed below a
++     * context's own used to give it a second entry, and spu_coh_unregister
++     * dropped just one of the two, leaving a pointer to a finished job. */
++    int slot = -1;
+     for (int i = 0; i < s_coh_lim; i++) {
+-        if (s_coh_ctxs[i] == ctx) { s_coh_line[i] = ml; return; }
+-        if (s_coh_ctxs[i] == NULL) { s_coh_line[i] = ml; s_coh_ctxs[i] = ctx; return; }
++        if (s_coh_ctxs[i] == ctx) { coh_line_set(i, ml); return; }
++        if (s_coh_ctxs[i] == NULL && slot < 0) slot = i;
+     }
++    if (slot >= 0) { coh_line_set(slot, ml); s_coh_ctxs[slot] = ctx; return; }
+     /* More live SPU contexts than the registry holds. The ones already in it
+      * still get their events; this one would silently never wake, so say so. */
+     { static int warned = 0;
+@@ -222,7 +299,7 @@ void spu_coh_unregister(spu_context* ctx)
+      * spu_coh_notify_write, reading a freed thread stack. */
+     spu_lockline_lock();
+     for (int i = 0; i < SPU_COH_MAX_CTX; i++)
+-        if (s_coh_ctxs[i] == ctx) { s_coh_ctxs[i] = NULL; s_coh_line[i] = 0; break; }
++        if (s_coh_ctxs[i] == ctx) { s_coh_ctxs[i] = NULL; coh_line_set(i, 0); break; }
+     spu_lockline_unlock();
+ }
+ 
+@@ -242,7 +319,7 @@ void spu_coh_forget_range(uintptr_t lo, uintptr_t hi)
+             if ((_n < 16 && ++_n))
+                 fprintf(stderr, "[spu-coh] leaked ctx %p (img=%d) dropped at thread exit\n",
+                         (void*)c, s_coh_ctxs[i]->image_id);
+-            s_coh_ctxs[i] = NULL; s_coh_line[i] = 0;
++            s_coh_ctxs[i] = NULL; coh_line_set(i, 0);
+         }
+     }
+     spu_lockline_unlock();
+@@ -258,8 +335,6 @@ void spu_coh_forget_range(uintptr_t lo, uintptr_t hi)
+  * render list; a freeze needs seconds). Each entry also keeps the writing
+  * thread's last SPU transfer PC (0 for a PPU store). SPU_ROWLOG_OUT=<file>
+  * sends the dump there instead of stderr. */
+-#include "spu_context.h"
+-#include "ps3emu/timeline.h"
+ typedef struct { unsigned long long t; unsigned long tid; uint32_t pc; unsigned char b[128]; } rl_ent;
+ static volatile int s_rl_n = -1;
+ static unsigned s_rl_cap = 64;
+@@ -410,7 +485,10 @@ void spu_coh_notify_write_except(uint32_t ea, const void* self)
+     if (s_rl_n) rowlog_note(line);
+     if (s_wl_n) wl_note(line);
+     const int mir = spu_coh_mirror_on();
+-    for (int i = 0; i < SPU_COH_MAX_CTX; i++) {
++    uint32_t left = mir && coh_fast() ? s_coh_idx[coh_hash(line)] : ~0u;
++    if (s_coh_stats) coh_stats(line, s_coh_idx[coh_hash(line)] != 0);
++    for (int i = 0; left; i++, left >>= 1) {
++        if (!(left & 1u)) continue;
+         if (mir && s_coh_line[i] != (line | 1u)) continue;
+         spu_context* c = s_coh_ctxs[i];
+         if (!c || (const void*)c == self) continue;
+@@ -429,7 +507,10 @@ void spu_coh_notify_write(uint32_t ea)
+     if (s_rl_n) rowlog_note(line);
+     if (s_wl_n) wl_note(line);
+     const int mir = spu_coh_mirror_on();
+-    for (int i = 0; i < SPU_COH_MAX_CTX; i++) {
++    uint32_t left = mir && coh_fast() ? s_coh_idx[coh_hash(line)] : ~0u;
++    if (s_coh_stats) coh_stats(line, s_coh_idx[coh_hash(line)] != 0);
++    for (int i = 0; left; i++, left >>= 1) {
++        if (!(left & 1u)) continue;
+         if (mir && s_coh_line[i] != (line | 1u)) continue;
+         spu_context* c = s_coh_ctxs[i];
+         if (!c) continue;
+diff --git a/runtime/spu/tests/test_spu_coherency.c b/runtime/spu/tests/test_spu_coherency.c
+index b28e28ea..4d223404 100644
+--- a/runtime/spu/tests/test_spu_coherency.c
++++ b/runtime/spu/tests/test_spu_coherency.c
+@@ -51,6 +51,11 @@ void ps3_ww_report_inline(uint32_t addr, uint64_t val, int width)
+ /* spu_channels.c's channel-stall wake. Counted, because "the event bit is set"
+  * and "the parked host thread was told" are separate failures: the bit alone
+  * wakes the SPU only on its next 10 ms re-poll. */
++/* The timeline and the last-transfer record (diagnostics, never on here). */
++volatile int g_tl_on;
++void ps3_tl_rec(char kind, uint32_t a, uint32_t b) { (void)kind; (void)a; (void)b; }
++SPU_THREAD_LOCAL uint32_t g_spu_pch[8];
++SPU_THREAD_LOCAL unsigned g_spu_pch_n;
+ static int g_wakes;
+ void spu_ch_wake(spu_context* ctx) { (void)ctx; g_wakes++; }
+ 
+@@ -345,6 +350,53 @@ static void test_block_stores(void)
+ /* ===========================================================================
+  * main: run all and report
+  * ===========================================================================*/
++/* ===========================================================================
++ * SPU_COH_FAST: the index of held lines says what the whole table says
++ * ===========================================================================*/
++static void test_index(void)
++{
++    enum { N = 20 };
++    static spu_context c[N]; static uint32_t held[N];
++    /* 24 lines for 20 SPUs; each of the first 12 shares its index word with one
++     * of the other 12. */
++    uint32_t seed = 7; long wrong = 0, twice = 0, index_bad = 0, events = 0, unheld = 0;
++    for (int i = 0; i < N; i++) spu_reset(&c[i], 10 + i);
++    TEST("random reservations, stores and departures: the right SPUs lose theirs");
++    for (long r = 0; r < 400000; r++) {
++        seed = seed * 1664525u + 1013904223u;
++        const uint32_t x = seed >> 8, k24 = (x >> 7) % 24u,
++            line = k24 < 12u ? 0x00040000u + k24 * 128u : 0x000C0000u + ((k24 - 12u) ^ 1u) * 128u;
++        const int i = (int)((x >> 12) % N);
++        switch (x % 8u) {
++        case 0: case 1: case 2: spu_getllar(&c[i], line); held[i] = line; break;
++        case 3: if ((x >> 17) % 4u == 0) { spu_coh_unregister(&c[i]); c[i].resv_valid = 0; held[i] = 0; } break;
++        default: {
++            uint32_t want = 0, got = 0;
++            for (int k = 0; k < N; k++) { c[k].event_status = 0; if (held[k] == line) want |= 1u << k; }
++            vm_write32(line + 4u * ((x >> 17) % 32u), x);
++            for (int k = 0; k < N; k++) if (c[k].event_status & SPU_EVENT_LR) { got |= 1u << k; held[k] = 0; if (c[k].resv_valid) wrong++; }
++            wrong += got != want; events += got != 0; unheld += want == 0;
++            break; }
++        }
++        if (r % 16 == 0) {
++            for (int a = 0; a < SPU_COH_MAX_CTX; a++) {
++                for (int b = a + 1; s_coh_ctxs[a] && b < SPU_COH_MAX_CTX; b++) twice += s_coh_ctxs[a] == s_coh_ctxs[b];
++                if (s_coh_line[a]) index_bad += !(s_coh_idx[coh_hash(s_coh_line[a])] >> a & 1u);
++            }
++            uint32_t bits = 0; int lines = 0;
++            for (unsigned k = 0; k < SPU_COH_IDX; k++) for (uint32_t m = s_coh_idx[k]; m; m &= m - 1u) bits++;
++            for (int a = 0; a < SPU_COH_MAX_CTX; a++) lines += s_coh_line[a] != 0;
++            index_bad += bits != (uint32_t)lines;
++        }
++    }
++    CHECK(wrong == 0);
++    CHECK(events > 10000 && unheld > 10000);
++    TEST("...no SPU is registered twice, so none is left behind when it goes");
++    CHECK(twice == 0);
++    TEST("...and the index has one bit for each line in the table, in its word");
++    CHECK(index_bad == 0);
++}
++
+ int main(void)
+ {
+     test_bitmap();
+@@ -353,6 +405,7 @@ int main(void)
+     test_all_store_widths();
+     test_store_conditional();
+     test_block_stores();
++    test_index();
+ 
+     printf("\nSPU lock-line coherence tests: %d passed, %d failed\n",
+            g_pass, g_fail);

@@ -52,6 +52,54 @@ races differ by more than most of these gains, so there the stage times count.
   `gt6-prepass-costs`, `gt6-guest-call-costs`. Here: `src/main.cpp`,
   `src/gt6_debug_export.cpp`, the tests above.
 
+## 2026-12-26 - Faster: less work per draw, quieter SPU reservations
+
+Same three races at 1080p as the entry above, on top of it.
+
+- **Vertex data and SPU pixels, several at a time.** A vertex attribute is
+  turned as one value (`RSX_VFAST_SIMD`), pixels for the SPUs 32 at a time
+  (`RSX_SPX_FAST`); `=0`: one by one. Two values the renderer read back from
+  slow upload memory now come from the title's own constants (no switch).
+  Recording the draws, separate races: city 3.6 -> 2.5 ms a frame, kart hall
+  5.4 -> 4.1, outdoor 2.7 -> 1.7.
+- **View slots hold no reference of their own** (`RSX_SRV_SLOT_REF=1`: as
+  before), and a compressed texture is looked up once a batch, not at every draw
+  (`RSX_TEX_MEMO`, `=0` off; `=2` looks it up as well and compares: 13,252,269
+  the same in a city race, 0 not). Pre-pass per batch, separate races: city
+  0.58 -> 0.45 ms, outdoor 1.05 -> 0.86, kart hall 0.85 -> 0.61. Whole frames
+  stayed within what separate races differ by.
+- **SPU reservations disturb the guest less** (`SPU_COH_FAST=0`: as before).
+  Every guest store reads two values that every SPU reservation rewrote, nearly
+  always with what they held already; and a store to a line reserved long ago
+  went through all SPU contexts. **No faster in a race**, in turns: city 21.8 ->
+  21.5 ms, outdoor 17.3 -> 17.2, kart hall 19.6 -> 19.9, all within the noise.
+  Kept for the bug it fixes: an SPU context could be registered twice and
+  removed once, which left a pointer to a finished job.
+  `SPU_COH_STATS=1` lists the lines written most.
+- **Tried, not used.**
+  - `RSX_EARLY_FLUSH` 75 (GT6's default), 150 and 40, in turns: no difference.
+    300 or off costs 2 to 17%. It stays at 75.
+  - Stores to lines no SPU holds, without the shared lock. About 1.2 million a
+    second take it and 94% find no holder. Dropped before any build: `cellSync.c`
+    and `cellSpurs.c` read, then write under that lock, so a store beside it
+    could be lost and hang the game, for at most about 1% of a frame.
+  - The SPU job `9BD024` is audio. Not a lead (third time it was looked at).
+- **Failed on the way.** The first version of the view slots could free a
+  texture still in use once more than 256 waited to be released. Found by its
+  test, before any race; the list now holds twice what the cache does.
+- **Tests.** New, game-free: `scripts/test/vertex_simd.py`,
+  `spu_pixels_fast.py`, `srv_slot_ref.py` (also breaks the code on purpose and
+  must notice). `test_spu_coherency.c` links again and has new checks, which the
+  old code fails. In the game: three courses, pictures looked at, no errors,
+  save unchanged. Not tried: replays, photo mode, GT Auto, the end of a race.
+- **To test.** As the entry above. If a texture is wrong or flickers, set
+  `RSX_TEX_MEMO=0`, then `RSX_SRV_SLOT_REF=1`; if the game hangs in a race,
+  `SPU_COH_FAST=0`.
+- **Files.** Runtime: `libs/video/rsx_d3d12_backend.c`,
+  `runtime/spu/spu_coherency.c` and its test; patches `gt6-draw-data-simd`,
+  `gt6-view-slots`, `gt6-quiet-reservations`. Here: `src/gt6_debug_export.cpp`,
+  the tests above.
+
 ## 2026-12-23 - Fixed: the settings could not be opened from the main menu
 
 - **Symptom.** With mouse and keyboard, My Home gave no way to the game's

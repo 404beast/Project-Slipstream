@@ -1,0 +1,202 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index c50dab2d..cc84f169 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -13075,6 +13075,7 @@ static u32 vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
+         float* expansion = fog + 4;
+         _Static_assert((20 + FP_CB_CONSTS * 4 + 4 + 16) * 4 <= VP_FPCB_BASE,
+                        "texture expansion fits b1 padding");
++        u32 mask0 = 0;
+         for (u32 u = 0; u < RSX_TEX_UNITS; u++) {
+             u32 mask = 0;
+             if (dr && dr->tex[u].set) {
+@@ -13089,13 +13090,15 @@ static u32 vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
+                     if (map[a] < 4 && (lanes & (1u << map[a])))
+                         mask |= 1u << ((a + 3) & 3u); /* ARGB fields to RGBA */
+             }
++            if (!u) mask0 = mask;
+             expansion[u] = (float)mask;
+         }
+         /* Preserve expansion's low mask bits; the 17-bit window register
+          * shifted by four remains exactly representable in a float. */
+         { static int sw = -1;
+           if (sw < 0) { const char* e=getenv("RSX_SHADER_WINDOW"); sw=!(e && e[0]=='0'); }
+-          if (sw) expansion[0] = (float)((u32)expansion[0] | ((st->shader_window & 0x1FFFFu) << 4)); }
++          /* mask0, not expansion[0]: this is upload memory, very slow to read. */
++          if (sw) expansion[0] = (float)(mask0 | ((st->shader_window & 0x1FFFFu) << 4)); }
+         { static int log = -1; static u32 seen[32]; static int count;
+           if (log < 0) log = getenv("RSX_SHADER_WINDOW_LOG") != NULL;
+           if (log && dr && dr->tex[10].set && dr->rt_off && dr->tex[10].raw == dr->rt_off) {
+@@ -13481,7 +13484,11 @@ static u32 vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
+     int uses_c03 = (vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n)
+                        ? s_d3d.vp_vs[vs_idx].uses_c03 : vp_pend_c03(vs_idx);
+     float* c = (float*)dst;
+-    float c00 = c[0];
++    /* Read the title's own constants, not the copy above: that is upload
++     * memory, and reading 64 bytes of it back for every draw was 1% of the
++     * walker's samples in a GT6 race. */
++    const float* cr = (const float*)st->vertex_constants;
++    float c00 = cr[0];
+     /* "Garbage" used to mean c0.x outside (0, 8). That is true of any
+      * ordinary matrix whose first element is negative or large: GT5
+      * Prologue's scene matrix starts with -1.47, and every one of its scene
+@@ -13492,7 +13499,7 @@ static u32 vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
+     { static int oldt = -1; if (oldt < 0) oldt = getenv("VP_FIXPROJ_OLD") ? 1 : 0;
+       if (oldt) garbage = !(c00 > 0.0f && c00 < 8.0f);
+       else { int allz = 1, bad = 0;
+-             for (int _i = 0; _i < 16; _i++) { float f = c[_i];
++             for (int _i = 0; _i < 16; _i++) { float f = cr[_i];
+                  if (f != 0.0f) allz = 0;
+                  if (!(f == f) || f > 1e30f || f < -1e30f) bad = 1; }
+              garbage = allz || bad; } }
+@@ -18597,6 +18604,15 @@ static int spx_on(void)
+     if (on < 0) { const char* e = getenv("RSX_SPU_PIXELS"); on = !(e && e[0] == '0'); }
+     return on;
+ }
++/* RSX_SPX_FAST (on; =0 off): 32 units and four pixels at a time. GT6's SPUs
++ * hand back most of a picture every frame: some 46,000 units, each cleared
++ * with a locked instruction of its own on the walker's thread. */
++static int spx_fast(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_SPX_FAST"); on = !(e && e[0] == '0'); }
++    return on;
++}
+ static int spx_take(u32 line)   /* was the unit stored into since it was last asked? */
+ {
+     const LONG m = (LONG)(1u << (line & 31u));
+@@ -18644,7 +18660,12 @@ static void spx_record(u32 key, u32 base, u32 pitch, u32 x, u32 y, u32 w, u32 h,
+             }
+         } else {
+             const u32* q = (const u32*)s; u32* o = (u32*)d;   /* bytes A,R,G,B -> R,G,B,A */
+-            for (u32 i = 0; i < w; i++) o[i] = (q[i] >> 8) | (q[i] << 24);
++            u32 i = 0;
++            if (spx_fast()) for (; i + 4u <= w; i += 4u) {
++                const __m128i v = _mm_loadu_si128((const __m128i*)(q + i));
++                _mm_storeu_si128((__m128i*)(o + i), _mm_or_si128(_mm_srli_epi32(v, 8), _mm_slli_epi32(v, 24)));
++            }
++            for (; i < w; i++) o[i] = (q[i] >> 8) | (q[i] << 24);
+         }
+     }
+     D3D12DrawRecord* dr = &FR->draws[FR->draw_count++];
+@@ -18680,10 +18701,22 @@ void rsx_d3d12_spu_pixels(void)
+             struct { u32 a, b; } run[8]; int nr = 0;
+             if (y < gh) {
+                 const u32 l0 = (off + y * pitch) >> SPU_VRAM_SHIFT;
++                u32 own = 0, own_end = 0;   /* units already taken as a whole word: x < own_end */
+                 for (u32 x = 0; x < per; x++) {
+                     if (l0 + x >= SPU_VRAM_UNITS) break;
+-                    if (!((l0 + x) & 31u) && !s_spu_vram_bits[(l0 + x) >> 5]) { x += 31u; continue; }
+-                    if (!spx_take(l0 + x)) continue;
++                    if (!((l0 + x) & 31u)) {
++                        volatile LONG* word = &s_spu_vram_bits[(l0 + x) >> 5];
++                        if (!*word) { x += 31u; continue; }
++                        if (x + 32u <= per && spx_fast()) {   /* all of it is this row's */
++                            own = (u32)_InterlockedExchange(word, 0); own_end = x + 32u;
++                            if (own == 0xFFFFFFFFu && (nr < 8 || run[nr-1].b == x)) {
++                                if (nr && run[nr-1].b == x) run[nr-1].b = x + 32u;
++                                else { run[nr].a = x; run[nr].b = x + 32u; nr++; }
++                                x += 31u; continue;
++                            }
++                        }
++                    }
++                    if (x < own_end ? !(own >> ((l0 + x) & 31u) & 1u) : !spx_take(l0 + x)) continue;
+                     if (nr && run[nr-1].b == x) run[nr-1].b = x + 1u;
+                     else if (nr < 8) { run[nr].a = x; run[nr].b = x + 1u; nr++; }
+                 }
+@@ -24588,6 +24621,71 @@ static void vplan_fetch(VtxPlan* p, const rsx_state* st, u32 vi, float* out)
+     }
+ }
+ 
++/* RSX_VFAST_SIMD (on; =0 off): vplan_fetch for a whole attribute at once, bit
++ * for bit the same. It reads 16 bytes, so an attribute at the very end of its
++ * 1 MB page takes the old way. GT6's instanced meshes are converted on the
++ * CPU, on the walker's thread, and a frame waits for that thread. */
++static int vfast_simd(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_VFAST_SIMD"); on = !(e && e[0] == '0'); }
++    return on;
++}
++static __m128 vplan_get(VtxPlan* p, const rsx_state* st, u32 vi)
++{
++    extern u32 cellGcmResolveLocated(int local, u32 offset);
++    if (!p->fetch) return _mm_loadu_ps(st->vertex_data4f[p->idx]);
++    u32 ei = vi;
++    if (p->freq) ei = p->modulo ? (vi % p->freq) : (vi / p->freq);
++    const u32 off = p->off + ei * p->stride, pg = off >> 20, in = off & 0xFFFFFu;
++    if (in > 0xFFFF0u) { float v[4]; vplan_fetch(p, st, vi, v); return _mm_loadu_ps(v); }
++    if (pg != p->page) {
++        p->page = pg;
++        p->page_host = vm_base + cellGcmResolveLocated(p->main ? 0 : 1, pg << 20);
++    }
++    const __m128i raw = _mm_loadu_si128((const __m128i*)(p->page_host + in));
++    const __m128i sw = _mm_or_si128(_mm_slli_epi16(raw, 8), _mm_srli_epi16(raw, 8));   /* 16-bit words, host order */
++    const __m128i zero = _mm_setzero_si128();
++    u32 n = p->n;
++    __m128 v;
++    switch (p->type) {
++    case 3: {
++        const __m128i h = _mm_unpacklo_epi16(sw, zero), e = _mm_and_si128(h, _mm_set1_epi32(0x7C00));
++        const __m128i up = _mm_set1_epi32(112 << 23);          /* exponent bias 15 -> 127 */
++        __m128i f = _mm_add_epi32(_mm_slli_epi32(_mm_and_si128(h, _mm_set1_epi32(0x7FFF)), 13), up);
++        f = _mm_add_epi32(f, _mm_and_si128(_mm_cmpeq_epi32(e, _mm_set1_epi32(0x7C00)), up));   /* infinities, NaNs */
++        f = _mm_andnot_si128(_mm_cmpeq_epi32(e, zero), f);     /* denormals: signed zero */
++        v = _mm_castsi128_ps(_mm_or_si128(f, _mm_slli_epi32(_mm_and_si128(h, _mm_set1_epi32(0x8000)), 16)));
++        break; }
++    case 4:
++        v = _mm_div_ps(_mm_cvtepi32_ps(_mm_unpacklo_epi16(_mm_unpacklo_epi8(raw, zero), zero)), _mm_set1_ps(255.0f));
++        break;
++    case 7:
++        v = _mm_cvtepi32_ps(_mm_unpacklo_epi16(_mm_unpacklo_epi8(raw, zero), zero));
++        break;
++    case 1:
++        v = _mm_div_ps(_mm_cvtepi32_ps(_mm_srai_epi32(_mm_unpacklo_epi16(sw, sw), 16)), _mm_set1_ps(32767.0f));
++        break;
++    case 5:
++        v = _mm_cvtepi32_ps(_mm_srai_epi32(_mm_unpacklo_epi16(sw, sw), 16));
++        break;
++    case 6: {
++        const u32 w = _byteswap_ulong((u32)_mm_cvtsi128_si32(raw));
++        v = _mm_div_ps(_mm_cvtepi32_ps(_mm_setr_epi32((int)(w << 21) >> 21, (int)(w << 10) >> 21, (int)w >> 22, 0)),
++                       _mm_setr_ps(1023.0f, 1023.0f, 511.0f, 1.0f));
++        n = 3;
++        break; }
++    default:   /* 2, and unknown types, as vplan_fetch */
++        v = _mm_castsi128_ps(_mm_shufflehi_epi16(_mm_shufflelo_epi16(sw, 0xB1), 0xB1));
++        break;
++    }
++    if (n >= 4) return v;
++    static const u32 keep[4][4] = { {0,0,0,0}, {~0u,0,0,0}, {~0u,~0u,0,0}, {~0u,~0u,~0u,0} };
++    const __m128 m = _mm_loadu_ps((const float*)keep[n]);
++    const __m128 def = rsx_attrib_array_fill() ? _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f) : _mm_loadu_ps(st->vertex_data4f[p->idx]);
++    return _mm_or_ps(_mm_and_ps(m, v), _mm_andnot_ps(m, def));
++}
++
+ static void read_vp_vertex_fast(const rsx_state* state, u32 vi, VPSlot* out16)
+ {
+     if (s_vplan_built != s_vplan_gen) vplan_build(state);
+@@ -24601,7 +24699,8 @@ static void read_vp_vertex_fast(const rsx_state* state, u32 vi, VPSlot* out16)
+     if (vstat_on()) s_vs_miss++;
+     for (int k = 0; k < s_vplan_n; k++) {
+         const int i = s_vplan[k].idx;
+-        vplan_fetch(&s_vplan[k], state, vi, out16[i].v);
++        if (vfast_simd()) _mm_storeu_ps(out16[i].v, vplan_get(&s_vplan[k], state, vi));
++        else vplan_fetch(&s_vplan[k], state, vi, out16[i].v);
+         memcpy(s_vc_data[h][i].v, out16[i].v, 16);
+         if (i == 0) {
+             const rsx_vertex_attrib* a = &state->vertex_attribs[0];
+@@ -24728,7 +24827,12 @@ static int ix_vertex(const rsx_state* st, u32 vi)
+     u8* d = s_ix_dst + (size_t)s_ix_nv * s_cur_vstride;
+     for (int k = 0; k < s_vplan_n; k++) {
+         float v[4];
+-        vplan_fetch(&s_vplan[k], st, vi, v);
++        if (vfast_simd()) {
++            const __m128 q = vplan_get(&s_vplan[k], st, vi);
++            _mm_storeu_ps((float*)(d + 16 * k), q);
++            if (s_vplan[k].idx) continue;
++            _mm_storeu_ps(v, q);
++        } else vplan_fetch(&s_vplan[k], st, vi, v);
+         if (s_vplan[k].idx == 0) {
+             const rsx_vertex_attrib* a = &st->vertex_attribs[0];
+             u32 n = a->size ? a->size : 4; if (n > 4) n = 4;
