@@ -25,13 +25,20 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   The interpreter's `RSX_SHADER_INTERP_PSO_DISK` and `_ASYNC` (both off) had the same slip;
   put right (compiled, not run).
 - **Seen on the way.** The outside and cockpit views run at 57 to 58 FPS in London, with and
-  without the shadows. Not looked into.
+  without the shadows. Not looked into. `scripts/test/settings_test.ps1` counted the VIDEO rows
+  without the DLSS ones: put right; so were those from CONTROLLERS on, counted for
+  an older order of the pages. It passes to the end now.
+  That test also started the game on the player's own saves, where GT6 rewrites its backup save
+  at start, and sent its keys to whichever game had a settings page. It now keeps the saves and
+  puts them back, refuses while a game or another test runs, and finds its own window by process
+  (run with the game: it had changed four save files, all put back, same checksums as before).
 - **How to test.** Any race from behind the car: press F1, VIDEO, switch Contact shadows off
   and on, and look at the ground by the tyres and at the foot of the barriers.
 - **Files.** Runtime `libs/video/rsx_ao.inc` (new), `libs/video/rsx_d3d12_backend.c`,
   `libs/video/rsx_fp_interp_backend.inc`;
   `src/main.cpp`, `src/gt6_settings*`, `src/gt6_debug_export.cpp`, `launcher/`,
-  `scripts/test/contact_shadows.py`, `scripts/test/recomplauncher_manifest.py`.
+  `scripts/test/contact_shadows.py`, `scripts/test/recomplauncher_manifest.py`,
+  `scripts/test/settings_test.ps1`.
 
 ## 2026-12-26 - Faster at 4K: no wait before a present, quicker copies for the title
 
