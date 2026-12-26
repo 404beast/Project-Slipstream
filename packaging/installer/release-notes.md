@@ -9,7 +9,7 @@ It contains **no game**. You need your own copy of the supported game (US disc, 
 - **Better picture:** sharper textures and car reflections, contact shadows, 21:9 screens. Fixed: soft or smeared race frames, flickering tree shadows, coloured blocks on dashboards.
 - **Fixed:** a graphics card hang at the start of a race.
 - **Mouse, keyboard and controller** work better in the menus, and the pointer no longer shows a clock while nothing loads.
-- **Online play, experimental and off by default:** lobbies and races through servers that players run. There is no public server with this release; [how to host or join one](https://github.com/404beast/Project-Slipstream/blob/main/docs/ONLINE.md). It never contacts the original servers. So far only tried between two games on one PC.
+- **Online play, experimental and off by default:** lobbies and races through servers that players run. There is no public server with this release; [how to host or join one](https://github.com/404beast/Project-Slipstream/blob/main/docs/ONLINE.md). It never contacts the original servers. So far only tried between two games on one PC. Known fault: opening Quick Match can show a message about free disk space; it does not mean your disk is full, and Quick Match goes on.
 
 **Updating from 0.1.0:** run the new setup over the old one, then choose **Build the game** again. Your saves and settings stay.
 
