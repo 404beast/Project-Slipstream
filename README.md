@@ -57,12 +57,14 @@ Windows' Installed apps; it asks before removing saves.
 
 - **Target locked:** US disc, title ID **BCUS98296**, disc version 01.00, no
   update. Details in [docs/TARGET.md](docs/TARGET.md).
-- **Works:** start-up, menus, races, sound, controllers, keyboard and mouse.
-- **Speed:** about 35-46 frames per second in 1080p races on a Ryzen 7 5700X
-  with an RTX 3070. That build was tuned with a recorded profile that cannot
+- **Works:** start-up, menus, races, sound, controllers, keyboard and mouse, 21:9.
+- **Online play, experimental:** lobbies and races through servers that players run, never
+  the original ones. Tried between two games on one PC only. See [docs/ONLINE.md](docs/ONLINE.md).
+- **Speed:** about 55-60 frames per second (60 is the game's limit) in most 1080p races
+  measured on a Ryzen 7 5700X with an RTX 3070, about 45-55 at 4K. That build was tuned with a recorded profile that cannot
   be shared, so a build made by setup may be slower.
-- **Little or not tested:** finishing races, replays, photo mode, 4K, other
-  graphics cards.
+- **Little or not tested:** finishing races, replays, photo mode, online play between
+  two homes, other graphics cards.
 
 Every step, including failed attempts, is recorded in [docs/LOG.md](docs/LOG.md).
 
@@ -79,7 +81,7 @@ The upstream GT5 docs in `docs/` describe upstream behaviour, not this fork's.
    lift SPU images, boot to `main()`, then graphics, audio and input.
 3. **Stabilise**, then **optimise for PC**: shader and pipeline caching, SPU
    hot paths, threading, frame pacing, byte-swap overhead.
-4. **Multiplayer, later:** peer-to-peer races through the game's own menus and
+4. **Multiplayer, begun:** peer-to-peer races through the game's own menus and
    race networking, kept behind a small interface. It will never contact the
    original servers; compatible replacements run by players or the community are
    allowed.
