@@ -1,0 +1,145 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 0f64b771..b4915a9e 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -72,9 +72,24 @@ static int s_dred;
+  * copy in a list's breadcrumbs to the k-th line logged here. */
+ static unsigned short s_dred_cl[4][8192];
+ static int s_dred_n[4], s_dred_cur;
++/* Every marker of the last four frame lists, in order: a draw's own values
++ * (line 0), or the source line of a copy. The report counts the markers in
++ * front of the operation the GPU stopped at and looks the draw up here. */
++typedef struct { u32 line, d, fp, vp, n, ix0, gf, cb, vcb, vb, stride, frame; int rt, z, uvp, uig, vs, par; u32 vpx, vpy, vpw, vph; const void* pso; } DredMark;
++static DredMark s_dred_mk[4][16384];
++static int s_dred_mn[4];
++static DredMark* dred_mark(u32 line)
++{
++    static DredMark none;
++    const int i = s_dred_mn[s_dred_cur]++;
++    DredMark* m = i < 16384 ? &s_dred_mk[s_dred_cur][i] : &none;
++    memset(m, 0, sizeof *m); m->line = line;
++    return m;
++}
+ #define DRED_MARK_COPY(cl) do { if (s_dred) { wchar_t _dm[24]; \
+     int _dq = s_dred_n[s_dred_cur]++; if (_dq < 8192) s_dred_cl[s_dred_cur][_dq] = (unsigned short)__LINE__; \
+     int _dl = swprintf(_dm, 24, L"copy@%d", __LINE__); \
++    if (_dl > 0 && (cl) == s_d3d.cmd_list) dred_mark(__LINE__); \
+     if (_dl > 0) (cl)->lpVtbl->SetMarker((cl), 0, _dm, (UINT)((_dl + 1) * sizeof(wchar_t))); } } while (0)
+ 
+ /* Root signatures' serialized bytes, hashed when created: part of the native
+@@ -1775,6 +1790,57 @@ static const char* dred_op_name(D3D12_AUTO_BREADCRUMB_OP op)
+     }
+ }
+ 
++static void dred_save(const char* dir, const char* what, const void* p, size_t n)
++{
++    char path[600];
++    if (!dir || !p || !n) return;
++    snprintf(path, sizeof path, "%s/%s.bin", dir, what);
++    FILE* f = fopen(path, "wb");
++    if (f) { fwrite(p, 1, n, f); fclose(f); }
++}
++static int vp_interp_find(u32 hash, const u8** bytes, u32* nbytes, u32* base, u32* imask);
++/* The draws around the marker the GPU got to. RSX_DRED_OUT=<folder>: also save
++ * the draw's programs, constants and indices there, as the GPU was given them
++ * (they come from the title: keep them out of the repository). */
++static void dred_draws(const D3D12_AUTO_BREADCRUMB_NODE1* n, UINT last)
++{
++    int at = 0, all = 0, q = -1;
++    for (UINT j = 0; j < n->BreadcrumbCount; j++)
++        if (n->pCommandHistory[j] == D3D12_AUTO_BREADCRUMB_OP_SETMARKER) { all++; if (j <= last) at++; }
++    for (int f = 1; f < 4 && q < 0; f++) if (all && s_dred_mn[(s_dred_cur - f) & 3] == all) q = (s_dred_cur - f) & 3;
++    if (q < 0) { fprintf(stderr, "[DRED]   %d markers: no frame list has as many\n", all); return; }
++    fprintf(stderr, "[DRED]   marker %d of %d\n", at, all);
++    for (int i = at - 4; i < at + 3; i++) {
++        if (i < 0 || i >= all || i >= 16384) continue;
++        const DredMark* m = &s_dred_mk[q][i];
++        if (m->line) { fprintf(stderr, "[DRED]   %s copy at line %u\n", i == at - 1 ? ">>" : "  ", m->line); continue; }
++        fprintf(stderr, "[DRED]   %s draw %u frame %u fp=0x%08X vp=0x%08X vs=%d n=%u ix0=%u rt=%d z=%d fetch=%u cb=%u/%u vb=%u+%u vp_interp=%d fp_interp=%d set=%d view=%d,%d %dx%d pso=%p\n",
++                i == at - 1 ? ">>" : "  ", m->d, m->frame, m->fp, m->vp, m->vs, m->n, m->ix0, m->rt, m->z, m->gf, m->cb, m->vcb,
++                m->vb, m->stride, m->uvp, m->uig, m->par, (int)m->vpx, (int)m->vpy, (int)m->vpw, (int)m->vph, m->pso);
++        if (i != at - 1) continue;
++        const char* dir = getenv("RSX_DRED_OUT");
++        extern uint8_t* vm_base;
++        const u8* vb = NULL; u32 vn = 0, base = 0, im = 0;
++        const size_t set = (size_t)m->par * s_draw_cap;
++        if (m->vp && vp_interp_find(m->vp, &vb, &vn, &base, &im)) dred_save(dir, "vp", vb, vn);
++        extern u32 cellGcmResolveLocated(int local, u32 offset);
++        const u32 fo = m->fp ? cellGcmResolveLocated((m->fp & 3u) == 1, m->fp & ~3u) : 0xFFFFFFFFu;
++        if (vm_base && fo != 0xFFFFFFFFu) dred_save(dir, "fp", vm_base + fo, 0x4000);
++        if (s_d3d.vp_cb_mapped) {
++            dred_save(dir, "cb", (const u8*)s_d3d.vp_cb_mapped + (set + m->cb) * VP_CB_STRIDE, VP_CB_STRIDE);
++            dred_save(dir, "vcb", (const u8*)s_d3d.vp_cb_mapped + (set + m->vcb) * VP_CB_STRIDE, VP_CB_STRIDE);
++        }
++        if (s_d3d.vp_fpcb_mapped) dred_save(dir, "fpcb", (const u8*)s_d3d.vp_fpcb_mapped + (set + m->cb) * VP_FPCB_STRIDE, VP_FPCB_STRIDE);
++        if (s_vfcb_mapped) dred_save(dir, "vfcb", s_vfcb_mapped + (set + m->cb) * VFCB_STRIDE, VFCB_STRIDE);
++        if (s_vp_ib_mapped && m->ix0 != 0xFFFFFFFFu) {
++            u32 lo = ~0u, hi = 0; const u32* ix = s_vp_ib_mapped + m->ix0;
++            for (u32 k = 0; k < m->n; k++) { if (ix[k] < lo) lo = ix[k]; if (ix[k] > hi) hi = ix[k]; }
++            fprintf(stderr, "[DRED]      indices %u to %u\n", lo, hi);
++            dred_save(dir, "ix", ix, (size_t)m->n * 4u);
++        }
++    }
++}
++
+ /* Print what DRED recorded at a device removal (RSX_DRED=1): for each
+  * command list the GPU had not finished, the operations around the last one
+  * it completed, and the draw marker before it; then the page fault, if any. */
+@@ -1812,6 +1878,7 @@ static void dred_report(void)
+                           k, f, f ? "" : " (recording)", k <= s_dred_n[q] && k <= 8192 ? s_dred_cl[q][k - 1] : -1,
+                           s_dred_n[q]);
+               } }
++            dred_draws(n, last);
+             UINT lo = last > 6 ? last - 6 : 0, hi = last + 6 < n->BreadcrumbCount ? last + 6 : n->BreadcrumbCount;
+             for (UINT k = lo; k < hi; k++) {
+                 const wchar_t* c = NULL;
+@@ -23398,8 +23465,17 @@ static void render_frame_body_inner(void)
+                     wchar_t mk[96];
+                     int ml = swprintf(mk, 96, L"d%u fp=%08X n=%u rt=%d z=%d", (unsigned)d, dr->fp_addr,
+                                       ix_slot(d) ? FR->ix_slot_count[d] : dr->vertex_count, cur_rt, cur_z);
+-                    if (ml > 0)
++                    if (ml > 0) {
++                        DredMark* dm = dred_mark(0);
++                        dm->d = (u32)d; dm->fp = dr->fp_addr; dm->vp = dr->vp_hash; dm->vs = dr->vs_idx;
++                        dm->n = ix_slot(d) ? FR->ix_slot_count[d] : dr->vertex_count;
++                        dm->ix0 = ix_slot(d) ? FR->ix_slot_start[d] : 0xFFFFFFFFu;
++                        dm->gf = gf_slot(d) ? 1u : 0u; dm->cb = dr->cb_slot; dm->vcb = dr->vcb_slot;
++                        dm->vb = dr->vb_byte_offset; dm->stride = dr->vtx_stride; dm->frame = (u32)s_d3d.frame_count;
++                        dm->rt = cur_rt; dm->z = cur_z; dm->uvp = use_vp; dm->uig = use_interp; dm->par = FR->parity; dm->pso = dpso;
++                        dm->vpx = (u32)dvp_x; dm->vpy = (u32)dvp_y; dm->vpw = (u32)dvp_w; dm->vph = (u32)dvp_h;
+                         s_d3d.cmd_list->lpVtbl->SetMarker(s_d3d.cmd_list, 0, mk, (UINT)((ml + 1) * sizeof(wchar_t)));
++                    }
+                 }
+                 if (dt_on() == 2) {
+                     s_dt_now.d = d; s_dt_now.vs = dr->vs_idx; s_dt_now.rt = cur_rt; s_dt_now.slot = dr->vcb_slot;
+@@ -23792,7 +23868,7 @@ skip_dump_consider: ;
+     ps3_tl('m', FR->draw_count, 3);
+     ID3D12CommandList* cmd_lists[] = {(ID3D12CommandList*)s_d3d.cmd_list};
+     if (!s_device_lost) s_d3d.cmd_queue->lpVtbl->ExecuteCommandLists(s_d3d.cmd_queue, 1, cmd_lists);
+-    if (s_dred) { s_dred_cur = (s_dred_cur + 1) & 3; s_dred_n[s_dred_cur] = 0; }
++    if (s_dred) { s_dred_cur = (s_dred_cur + 1) & 3; s_dred_n[s_dred_cur] = 0; s_dred_mn[s_dred_cur] = 0; }
+     ps3_tl('m', FR->draw_count, 4);
+ 
+     { HRESULT rr = s_d3d.device->lpVtbl->GetDeviceRemovedReason(s_d3d.device);
+diff --git a/libs/video/rsx_fp_interp_backend.inc b/libs/video/rsx_fp_interp_backend.inc
+index c486d44f..d1018082 100644
+--- a/libs/video/rsx_fp_interp_backend.inc
++++ b/libs/video/rsx_fp_interp_backend.inc
+@@ -1925,7 +1925,7 @@ static void fp_interp_bind(const D3D12DrawRecord* dr, u32 draw_i, u32 hdr_off)
+             u32 range = s == 1u ? 16u : s == 2u ? 32u : 0u;
+             s_d3d.device->lpVtbl->CopyDescriptorsSimple(s_d3d.device, 1,
+                 fp_interp_cpu(base + range + u),
+-                fp_interp_mirror_cpu(DRAW_SRV_BASE + draw_i * RSX_TEX_UNITS + u),
++                fp_interp_mirror_cpu(DRAW_SRV(draw_i) + u),
+                 D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+         }
+         goto bound;
+@@ -1943,7 +1943,7 @@ static void fp_interp_bind(const D3D12DrawRecord* dr, u32 draw_i, u32 hdr_off)
+         u32 range = s == 1u ? 16u : s == 2u ? 32u : 0u;
+         s_d3d.device->lpVtbl->CopyDescriptorsSimple(s_d3d.device, 1,
+             fp_interp_cpu(base + range + u),
+-            fp_interp_cpu(DRAW_SRV_BASE + draw_i * RSX_TEX_UNITS + u),
++            fp_interp_cpu(DRAW_SRV(draw_i) + u),
+             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+     }
+ bound:;

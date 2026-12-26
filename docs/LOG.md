@@ -2,6 +2,41 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Fixed: the GPU hung on a race's first frame
+
+- **Symptom.** City race, 1080p: the picture stops on the first race frame, black but
+  for the displays, clock at 0:00.000. `run.err`: `[renderer-fatal] operation=replay
+  fence wait hr=0x887A0006` (device hung); Windows logs `nvlddmkm` 153 at that time.
+  Three times today: the first race of a build with the lane change below, the sixth of
+  six more city starts and the second of two after that, both without it.
+- **Cause.** Since `RSX_REPLAY_OVERLAP` the per-draw texture view slots are kept twice and
+  each batch of draws uses the other half. The shader interpreter, which stands in while
+  a real shader compiles, still worked out a draw's slot from the start of the first half.
+  In every other batch it so bound views left by an earlier one, whose textures may be
+  gone. A race's first frames are where most draws wait for their shaders. The halves
+  take turns also with `RSX_REPLAY_OVERLAP=0`, so that switch does not avoid it;
+  `RSX_SHADER_INTERP=0` should (not run).
+- **How it was found.** `RSX_DRED=1` gave only "a draw", as the driver drops marker names.
+  The report now counts markers and names the draw: one of the displays, both
+  interpreters in use, four pipelines pending.
+- **Fix.** The interpreter uses `DRAW_SRV(d)`, like every other place.
+- **Tests.** City race at 720p with every draw through the interpreter
+  (`RSX_SHADER_INTERP=f RSX_SHADER_INTERP_VP=f`), once each: the old build lost the
+  device with the same error before the race began, the fixed one drew 4.2 million
+  such draws, no error, picture right. `scripts/test/draw_view_slot.py` fails on the old
+  code and passes now. Six normal city starts at 1080p and seven later races on three
+  courses: no hang.
+- **Wrong turns.** The lane change (the hang came without it). A shader that loops too
+  long: in this PC's 18666 compiled shaders no loop can run away. The interpreter's
+  program buffers: shared, but every write waits for the GPU. That check led me to call
+  the interpreter ruled out too early; its views were not looked at.
+- **Also fixed on the way,** not this hang: a surface made anew had its fixed view slot
+  written while the GPU might still read it for the batch before. It waits now.
+- **Added.** `RSX_DRED_OUT=<folder>`: at a hang the draw's programs, constants and indices
+  are saved there (title data: never commit them).
+- **Files.** Runtime `libs/video/rsx_fp_interp_backend.inc`,
+  `libs/video/rsx_d3d12_backend.c`; `scripts/test/draw_view_slot.py`.
+
 ## 2026-12-26 - Faster: the walk to the scene's copy (hand-over, SPU pixels)
 
 - **Symptom.** From the end of the picture jobs until the title is told that the
