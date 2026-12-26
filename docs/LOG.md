@@ -2,6 +2,22 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-27 - Known fault, left as it is: "Insufficient free space" when opening Quick Match
+
+- **Symptom.** "Insufficient free space on Hard Disk Drive (HDD). At least 32MB required.
+  0x00000001 [647]" right after the game has read `event_list.xml`. It has nothing to do with
+  the space on the disk: the game shows this text when a step in one of its databases fails.
+- **When.** Not every time. Seen in six logs: with the Python server and the stand-in for the
+  Cloudflare service on 2026-12-26, and with the published service on 2026-12-27. Two other logs
+  read the list without it. In the logs looked at the game then fetched the races
+  (`event_8.xml`) as usual.
+- **Cause.** Not known. 1 is SQLite's general error, not 11, a damaged database, so nothing
+  points to a damaged save. 647 is probably a line of a menu script (assumption): the one place
+  in the executable that passes 647 is a library's own debug message. The statement
+  that fails could be read from a running game's memory; that was not done.
+- **Decision.** Left as a known fault on the user's word; no fix.
+- **Files.** None.
+
 ## 2026-12-27 - Fixed: no shader compiler library on a PC without Python
 
 - **Symptom.** A trial build with the downloaded tools only, for release 0.2.0: "Not available,
