@@ -2,6 +2,26 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-27 - No music on the main menu: a save damaged by a build of early December
+
+- **Symptom.** My Home is silent. Music starts in the Garage.
+- **Cause.** Not the sound code. The save holds a small SQLite database (`game024.db`), and the
+  menu's playlist is a query on its table `t_music_files`. In the affected save 31 of its 60 pages
+  are zeros, that table among them. This is the damage of the "Old saves stay damaged" entry below,
+  and also what shows "Insufficient free space ... 0x0000000b". Saves written since that fix are fine.
+- **How it was found.** My Home recorded with the affected save: 40 s of zeros. With a save written
+  after the fix: music as soon as the menu opens. The database was then read from the game's memory.
+- **What was lost.** The game's own list of 149 tracks, tables that are empty in a new save as well,
+  a few version numbers, one paint entry and any small counters. The event and racing gear tables
+  were readable.
+- **Repair.** The database of a healthy save, without that save's counters, was put in place of the
+  damaged one while the game loaded the affected save; the game then saved it itself. No code
+  changed, and nothing of it is in the repo (game data). The repaired save replaced the affected
+  one on 2026-12-27, with a backup kept.
+- **What did not work.** The first tests pressed on into the Garage, where music does play, so the
+  silence was missed at first.
+- **Files.** None.
+
 ## 2026-12-27 - Fixed: the game's pointer was a waiting clock while nothing loaded
 
 - **Symptom.** In the menus the pointer often turned into the game's clock, although nothing was
