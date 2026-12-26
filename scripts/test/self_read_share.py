@@ -6,7 +6,8 @@ in the main view and the rear-view mirror, up to 1.3 GB of copies a frame in a
 user's Monza report (RTX 4060, GPU-bound at 23 FPS). The game draws the three
 layers after one texture-cache invalidate, so the RSX could not have shown one
 layer what the layer before it wrote. Draws into a target with the same
-invalidate count, viewport and scissor now share a snapshot (RSX_SELF_EPOCH),
+invalidate count, viewport and scissor that follow each other directly and read
+it through the same units share a snapshot (RSX_SELF_EPOCH; =2: across other draws),
 only the targets the program samples are copied (RSX_SELF_READ_ONLY), and a
 multisampled target is resolved straight into the snapshot (RSX_SELF_RESOLVE).
 
@@ -28,7 +29,7 @@ HARNESS = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-typedef unsigned char u8; typedef unsigned u32; typedef long LONG; typedef unsigned UINT;
+typedef unsigned char u8; typedef unsigned short u16; typedef unsigned u32; typedef unsigned long long u64; typedef long LONG; typedef unsigned UINT;
 typedef int ID3D12Resource;
 typedef struct { LONG left, top, right, bottom; } D3D12_RECT;
 typedef struct { UINT left, top, front, right, bottom, back; } D3D12_BOX;
@@ -39,7 +40,11 @@ static LONG InterlockedIncrement(volatile LONG* p) { return ++*p; }
 static int copies, regions; static D3D12_BOX last_box;
 static void off_rt_self_capture_box(int slot, const D3D12_BOX* box)
 { (void)slot; copies++; if (box) { regions++; last_box = *box; } }
+static u64 s_rt_seq;
 SOURCE
+/* A draw into the target counts it on, then takes its snapshot, as in the replay. */
+static void draw(int slot, u32 ep, u16 units, const float* vp, const D3D12_RECT* sc)
+{ s_rt_seq++; self_capture_at(slot, ep, units, vp, sc); }
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 int main(void)
 {
@@ -48,31 +53,35 @@ int main(void)
     s_d3d.off_rt[1].w = 3440; s_d3d.off_rt[1].h = 1440;
     const float full[4] = {0, 0, 3440, 1440};
     const D3D12_RECT sc = {0, 0, 3440, 1440};
-    const int share = getenv("RSX_SELF_EPOCH") == NULL;
+    const char* mode = getenv("RSX_SELF_EPOCH");
+    const int share = !mode || mode[0] != '0', wide = mode && mode[0] == '2';
     /* three glass layers after one invalidate */
-    self_capture_at(1, 7, full, &sc); self_capture_at(1, 7, full, &sc); self_capture_at(1, 7, full, &sc);
+    draw(1, 7, 0x400, full, &sc); draw(1, 7, 0x400, full, &sc); draw(1, 7, 0x400, full, &sc);
     CHECK(copies == (share ? 1 : 3));
     CHECK(s_self_shared == (share ? 2 : 0));
+    /* GT6: another draw in between, or a read through other units, ends it (=2: not) */
+    copies = 0; s_rt_seq++; draw(1, 7, 0x400, full, &sc); CHECK(copies == (wide ? 0 : 1));
+    copies = 0; draw(1, 7, 0x1, full, &sc); CHECK(copies == (wide ? 0 : 1));
     /* the next car invalidates first */
-    copies = 0; self_capture_at(1, 8, full, &sc); CHECK(copies == 1);
+    copies = 0; draw(1, 8, 0x400, full, &sc); CHECK(copies == 1);
     /* a mip level drawn after the one above it: another viewport */
     const float lvl[4] = {0, 0, 1720, 720};
-    copies = 0; self_capture_at(1, 8, lvl, &sc); CHECK(copies == 1);
+    copies = 0; draw(1, 8, 0x400, lvl, &sc); CHECK(copies == 1);
     /* another scissor */
     const D3D12_RECT msc = {0, 0, 1376, 341};
-    copies = 0; self_capture_at(1, 8, lvl, &msc); CHECK(copies == 1);
+    copies = 0; draw(1, 8, 0x400, lvl, &msc); CHECK(copies == 1);
     /* the snapshot was re-created */
     s_d3d.off_rt[1].self = &self2;
-    copies = 0; self_capture_at(1, 8, lvl, &msc); CHECK(copies == 1);
+    copies = 0; draw(1, 8, 0x400, lvl, &msc); CHECK(copies == 1);
     /* a new replay starts empty */
     memset(s_self_last, 0, sizeof s_self_last);
-    copies = 0; self_capture_at(1, 8, lvl, &msc); CHECK(copies == 1);
+    copies = 0; draw(1, 8, 0x400, lvl, &msc); CHECK(copies == 1);
     /* whole-target copies unless the experiment is on */
     CHECK(regions == (getenv("RSX_SELF_SCISSOR") ? 4 : 0));
     if (getenv("RSX_SELF_SCISSOR")) {
         CHECK(last_box.right == 1376 && last_box.bottom == 341);
         const float off[4] = {4000, 0, 100, 100};
-        copies = 0; self_capture_at(1, 9, off, &sc); CHECK(copies == 0);   /* draws nothing */
+        copies = 0; draw(1, 9, 0x400, off, &sc); CHECK(copies == 0);   /* draws nothing */
     }
     printf("ok copies shared=%ld\n", (long)s_self_shared);
     return 0;
@@ -90,7 +99,7 @@ def compiler():
 
 def test_rule():
     src = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
-    start = src.index("typedef struct { ID3D12Resource* res; u32 ep; float vp[4]; D3D12_RECT sc; u8 valid; } SelfLast;")
+    start = src.index("typedef struct { ID3D12Resource* res; u32 ep; float vp[4]; D3D12_RECT sc; u64 seq; u16 units; u8 valid; } SelfLast;")
     end = src.index("static void off_rt_self_capture_box(int slot, const D3D12_BOX* box)\n{", start)
     work = Path(tempfile.mkdtemp(prefix="self-share-", dir=ROOT / "scratch"))
     (work / "t.c").write_text(HARNESS.replace("SOURCE", src[start:end]), encoding="utf-8")
@@ -98,7 +107,7 @@ def test_rule():
     assert cc, "no C compiler found"
     exe = work / "t.exe"
     subprocess.run([cc, "-D_CRT_SECURE_NO_WARNINGS", str(work / "t.c"), "-o", str(exe)], check=True)
-    for env in ({}, {"RSX_SELF_EPOCH": "0"}, {"RSX_SELF_SCISSOR": "1"}):
+    for env in ({}, {"RSX_SELF_EPOCH": "0"}, {"RSX_SELF_EPOCH": "2"}, {"RSX_SELF_SCISSOR": "1"}):
         r = subprocess.run([str(exe)], env={**os.environ, **env}, capture_output=True, text=True)
         assert r.returncode == 0, f"{env}: {r.stderr.strip()}"
     shutil.rmtree(work, ignore_errors=True)

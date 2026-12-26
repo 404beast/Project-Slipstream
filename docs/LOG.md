@@ -2,6 +2,41 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Faster at 4K: no scene resolve for draws that do not read the scene
+
+- **Symptom.** The kart hall at 4K with 4x antialiasing ran at about 22 FPS before the start
+  of a race (noted as open in the entry on 4K below).
+- **Cause.** GPU time, and most of it between the draws: 9.0 of 10.9 ms a batch, 6.1 ms in gaps
+  with a resolve, 22 of them a batch, about 70 a frame. Before a draw every target bound to it
+  is made ready for reading, which for the scene means resolving all of its antialiased
+  pixels. GT6 leaves the scene bound on units that a draw's program does not sample. Such units
+  were left out for the target a draw writes to, but not for other targets.
+- **Fix.** Only targets on units the program samples are made ready (`RSX_RT_USED`, on;
+  `0` off).
+- **Result** at 4K, frames in 5 s:
+
+  | | off | on |
+  |---|---|---|
+  | kart hall, before the start | 90 to 136 | 142 to 176 (mostly 150, the title's 30 FPS there) |
+  | kart hall, race | 220 to 231 | 224 to 238 |
+  | city race, two races each | 246, 246 | 253, 256 |
+
+  London cockpit at 1080p: 17.73 ms, as before (17.65).
+- **Checked.** City, kart hall and London pictures agree with those without it, no D3D errors,
+  saves unchanged. The kart hall's floor is brighter in some races than in others, with the fix
+  and without; why is not known. Not tested: replays, the showroom, GT5 and GT5 Prologue.
+- **Measuring.** `RSX_GPU_DRAWTIME=3` now says what was done in each gap (resolve, copy, clear,
+  another target). First guess, wrong as the main cause: the copies for draws that read their
+  own target (27 a frame there, 16 in the race). They cost 1.7 ms a batch (cheaper
+  since the entry above).
+- **Tests.** New: `scripts/test/rt_used_units.py`. `self_read_share.py` failed since the change
+  of `RSX_SELF_EPOCH` for the London replay; it now checks that rule.
+- **How to test.** A kart hall race at 4K: the scene before the start is smooth. If
+  something that mirrors or blurs the scene looks wrong or old, set `RSX_RT_USED=0`.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`
+  (`patches/incremental/gt6-used-targets.patch`), `src/gt6_debug_export.cpp`,
+  `scripts/test/rt_used_units.py`, `scripts/test/self_read_share.py`.
+
 ## 2026-12-26 - Fixed: coloured blocks on a cockpit's dashboard
 
 - **Symptom.** Yellow and green striped blocks where the warning lights and the display of
@@ -187,7 +222,8 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   and 1080p, kart hall at 4K; no errors, pictures looked at, save unchanged.
 - **Still slow.** The kart hall at 4K: 45 FPS while driving, but 21 (48 ms a frame) in the
   12 s recorded at the start of the race, where the scene's pixels were in 25 ms after
-  the replay. Not looked into, and not compared with the build before.
+  the replay. Not looked into, and not compared with the build before
+  (found and fixed on 2026-12-26, above).
 - **To test.** Races at 1080p and 4K: same picture, smoother at 4K. If the picture
   flickers or jumps back, set `RSX_PRESENT_OVERLAP=0`. Not tried: replays, photo
   mode, race end, and a window of another size than the picture.
