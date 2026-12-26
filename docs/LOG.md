@@ -2,6 +2,21 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Fixed: a controller's X did nothing in My Home after the mouse was moved
+
+- **Symptom.** Move the mouse to an empty part of My Home, then press X on a controller:
+  nothing happens. The keyboard's Enter worked.
+- **Cause.** With the pointer on nothing, nothing is selected. Enter brings the selection back
+  first (`nav_held`), the controller's X did not.
+- **Fix.** The controller's X counts there too: the first press brings the selection back, the
+  next one opens it.
+- **Checked.** Same mouse moves and presses: before, My Home stayed; after, the entry opened.
+- **Not explained.** A London test stopped at My Home's "Congratulations" message, although X
+  was pressed 20 times. In these tests the messages closed with the old version too. That run's
+  window had been redrawn from outside; race tests now run without the game's mouse.
+- **How to test.** Rest the mouse on an empty part of My Home, press X twice on a controller.
+- **Files.** `src/gt6_kbm.cpp`.
+
 ## 2026-12-26 - Tests that failed in a fresh checkout, or had fallen behind the runtime
 
 - **Symptom.** `self_read_share`, `fg_refresh_guard`, `issues_85_88` and `issues_89_91` stopped

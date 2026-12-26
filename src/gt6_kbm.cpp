@@ -1171,7 +1171,7 @@ bool nav_held(uint32_t root)
      * with nothing selected first brings the selection back. */
     if (held(pad_keyboard_vk(1u << 10)) || held(pad_keyboard_vk(1u << 11))) return true;
     if (g_pad_title_buttons & (3u << 10)) return true;   /* the controller's */
-    if (s_on_nothing && held(pad_keyboard_vk(kCross))) return true;
+    if (s_on_nothing && (held(pad_keyboard_vk(kCross)) || (g_pad_title_buttons & kCross))) return true;
     for (int i = GT6_DK_THROTTLE; i <= GT6_DK_STEER_RIGHT; i++) if (drive_held(i)) return true;
     const uint32_t in = vm_read32(root + 0x14);   /* func_00567E54: the buttons held, the low four the directions */
     return in && (vm_read32(in + 0x54) & 0xF) != 0;
