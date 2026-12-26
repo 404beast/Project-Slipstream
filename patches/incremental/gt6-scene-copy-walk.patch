@@ -1,0 +1,296 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index a721c491..0f64b771 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -14670,6 +14670,7 @@ static void off_rt_views(int slot)
+     D3D12_CPU_DESCRIPTOR_HANDLE sh;
+     s_d3d.srv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.srv_heap, &sh);
+     sh.ptr += (u64)RT_SRV_SLOT(slot) * s_d3d.srv_inc;
++    rp_drain(RPD_TEX);           /* RSX_REPLAY_OVERLAP: the batch before may read this slot on the GPU */
+     srv_slot_forget(RT_SRV_SLOT(slot));
+     s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, r->res, &sv, sh);
+ }
+@@ -17945,6 +17946,7 @@ static void rb_late_finish(int told)
+     SetEvent(s_rb_in);
+     if (t0) ps3_tl_rec('Q', 2, (u32)(ps3_tl_us() - t0));   /* in, this long after the replay */
+ }
++static u32 s_walk_early, s_walk_last; static ULONGLONG s_walk_at;   /* RSX_EARLY_TAIL */
+ void rsx_d3d12_readbacks_go(void)
+ {
+     static u32 same; static ULONGLONG last;
+@@ -17969,6 +17971,7 @@ void rsx_d3d12_readbacks_go(void)
+         fprintf(stderr, "[readback] group %08X seen %u times, display %d, one-off %d, mode %d: %s%c",
+                 s_rb_group, same, s_rb_first_disp, FR->oneshot, mode, late ? "not waited for" : "waited for", 10); }
+     FR->rb_late = late ? (mode >= 3 ? 2 : 1) : 0;
++    if (late) { s_walk_last = s_walk_early + FR->draw_count; s_walk_at = now; }
+     FR->present = 0;
+     render_frame();
+     FR->present = 1;
+@@ -18631,6 +18634,13 @@ static void sw_presented(int slot)
+ #define SPU_VRAM_SHIFT 4
+ #define SPU_VRAM_UNITS (0x10000000u >> SPU_VRAM_SHIFT)
+ static volatile LONG s_spu_vram_bits[SPU_VRAM_UNITS / 32u];
++/* One bit per 8 KB with a unit set in it, so that the search below passes over
++ * what no SPU stored into: it runs at every label, over every display buffer.
++ * The unit is set before its page is looked at, and the search takes the page
++ * before it looks at the units, both with locked instructions: a store beside
++ * the search is found by it or leaves the page set for the next one. */
++#define SPU_VRAM_PAGE 13
++static volatile LONG s_spu_vram_pages[(0x10000000u >> SPU_VRAM_PAGE) / 32u];
+ static volatile LONG s_spu_vram_gen;
+ static LONG s_spu_vram_seen;
+ #define SPX_CAP (24u << 20)
+@@ -18645,6 +18655,9 @@ static void spu_vram_note(uint32_t ea, uint32_t size)
+         _InterlockedOr(&s_spu_vram_bits[w], (LONG)m);
+         a = (w + 1u) << 5;
+     }
++    a = (ea & 0x0FFFFFFFu) >> SPU_VRAM_PAGE; b = ((ea & 0x0FFFFFFFu) + size - 1u) >> SPU_VRAM_PAGE;
++    for (; a <= b && a < 0x10000000u >> SPU_VRAM_PAGE; a++)
++        if (!((u32)s_spu_vram_pages[a >> 5] >> (a & 31u) & 1u)) _InterlockedOr(&s_spu_vram_pages[a >> 5], (LONG)(1u << (a & 31u)));
+     _InterlockedIncrement(&s_spu_vram_gen);
+ }
+ static int spx_on(void)
+@@ -18655,7 +18668,9 @@ static int spx_on(void)
+ }
+ /* RSX_SPX_FAST (on; =0 off): 32 units and four pixels at a time. GT6's SPUs
+  * hand back most of a picture every frame: some 46,000 units, each cleared
+- * with a locked instruction of its own on the walker's thread. */
++ * with a locked instruction of its own on the walker's thread. A row's share
++ * of each word is taken at once, also at the row's ends, where a word belongs
++ * to two rows, and its runs are read off with bit scans. */
+ static int spx_fast(void)
+ {
+     static int on = -1;
+@@ -18746,26 +18761,59 @@ void rsx_d3d12_spu_pixels(void)
+         /* Runs of stored lines per row, joined with the row above's. */
+         struct { u32 a, b, y, h; } open[8]; int no = 0;
+         const u32 per = pitch >> SPU_VRAM_SHIFT;
++        /* The buffer's written pages, taken; those it shares with something else
++         * at either end stay set. */
++        static u32 pages[(0x10000000u >> SPU_VRAM_PAGE) / 32u];
++        const int skip = spx_fast() && off < 0x10000000u && gh && (u64)gh * pitch <= 0x10000000u - off;
++        if (skip) {
++            const u32 end = off + gh * pitch, p1 = (end - 1u) >> SPU_VRAM_PAGE;
++            u32 any = 0;
++            for (u32 q = off >> SPU_VRAM_PAGE; q <= p1; ) {
++                const u32 lo = q & 31u, n = 32u - lo < p1 - q + 1u ? 32u - lo : p1 - q + 1u;
++                const u32 m = (n == 32u ? 0xFFFFFFFFu : (1u << n) - 1u) << lo;
++                u32 take = m;
++                if (q << SPU_VRAM_PAGE < off) take &= ~(1u << lo);
++                if (q + n - 1u == p1 && (end & ((1u << SPU_VRAM_PAGE) - 1u))) take &= ~(1u << (p1 & 31u));
++                u32 got = (u32)s_spu_vram_pages[q >> 5] & m;
++                if (got) got = (u32)_InterlockedAnd(&s_spu_vram_pages[q >> 5], (LONG)~take) & m;
++                pages[q >> 5] = lo ? (pages[q >> 5] & ~m) | got : got;
++                any |= got; q += n;
++            }
++            if (!any) continue;
++        }
+         for (u32 y = 0; y <= gh; y++) {
+             struct { u32 a, b; } run[8]; int nr = 0;
+-            if (y < gh) {
++            int look = y < gh;
++            if (look && skip) {
++                const u32 q0 = (off + y * pitch) >> SPU_VRAM_PAGE, q1 = (off + (y + 1u) * pitch - 1u) >> SPU_VRAM_PAGE;
++                look = 0;
++                for (u32 q = q0; q <= q1; q++) look |= (int)(pages[q >> 5] >> (q & 31u) & 1u);
++                if (!look && !no) continue;
++            }
++            if (look) {
+                 const u32 l0 = (off + y * pitch) >> SPU_VRAM_SHIFT;
+-                u32 own = 0, own_end = 0;   /* units already taken as a whole word: x < own_end */
+-                for (u32 x = 0; x < per; x++) {
+-                    if (l0 + x >= SPU_VRAM_UNITS) break;
+-                    if (!((l0 + x) & 31u)) {
+-                        volatile LONG* word = &s_spu_vram_bits[(l0 + x) >> 5];
+-                        if (!*word) { x += 31u; continue; }
+-                        if (x + 32u <= per && spx_fast()) {   /* all of it is this row's */
+-                            own = (u32)_InterlockedExchange(word, 0); own_end = x + 32u;
+-                            if (own == 0xFFFFFFFFu && (nr < 8 || run[nr-1].b == x)) {
+-                                if (nr && run[nr-1].b == x) run[nr-1].b = x + 32u;
+-                                else { run[nr].a = x; run[nr].b = x + 32u; nr++; }
+-                                x += 31u; continue;
+-                            }
+-                        }
++                const int fast = spx_fast();
++                for (u32 l = l0, end = l0 + per < SPU_VRAM_UNITS ? l0 + per : SPU_VRAM_UNITS; fast && l < end; ) {
++                    volatile LONG* word = &s_spu_vram_bits[l >> 5];
++                    const u32 lo = l & 31u, n = 32u - lo < end - l ? 32u - lo : end - l;
++                    const u32 m = (n == 32u ? 0xFFFFFFFFu : (1u << n) - 1u) << lo;   /* this row's units of the word */
++                    u32 got = (u32)*word & m;
++                    if (got) got = (u32)_InterlockedAnd(word, (LONG)~m) & m;
++                    while (got) {
++                        unsigned long a, len;
++                        _BitScanForward(&a, got);
++                        if (!_BitScanForward(&len, ~(got >> a))) len = 32u;
++                        const u32 x = l - lo + a - l0;
++                        if (nr && run[nr-1].b == x) run[nr-1].b = x + len;
++                        else if (nr < 8) { run[nr].a = x; run[nr].b = x + len; nr++; }
++                        got &= got + (1u << a);   /* without its lowest run */
+                     }
+-                    if (x < own_end ? !(own >> ((l0 + x) & 31u) & 1u) : !spx_take(l0 + x)) continue;
++                    l += n;
++                }
++                for (u32 x = 0; !fast && x < per; x++) {
++                    if (l0 + x >= SPU_VRAM_UNITS) break;
++                    if (!((l0 + x) & 31u) && !s_spu_vram_bits[(l0 + x) >> 5]) { x += 31u; continue; }
++                    if (!spx_take(l0 + x)) continue;
+                     if (nr && run[nr-1].b == x) run[nr-1].b = x + 1u;
+                     else if (nr < 8) { run[nr].a = x; run[nr].b = x + 1u; nr++; }
+                 }
+@@ -20754,7 +20802,7 @@ static void render_frame(void)
+ {
+     if (s_device_lost) return;
+     vswait_settle();
+-    if (!s_early_cut) s_cut_epoch++;
++    if (!s_early_cut) { s_cut_epoch++; s_walk_early = 0; }
+     s_rec_oneshot = 0;
+     flip_dbg();
+     scene_frame_scan();
+@@ -20993,6 +21041,46 @@ static void rp_begin(void)
+     turn ^= 1u;
+     s_rp_srv0 = halves && turn ? s_draw_cap : 0u;
+ }
++/* The pre-pass's second half for one draw: its pipeline. RSX_PSO_LATE (on; =0
++ * off): in a batch whose copies the title waits for (RSX_READBACK_MODE=3) all
++ * of them come after the title is told. They read nothing of the title's but
++ * program code, which the replay reads again later still. */
++static int pso_late(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_PSO_LATE"); on = !e ? 1 : strchr(e, ',') ? 2 : e[0] != '0'; }
++    if (on < 2) return on;
++    static int cur = -1;   /* 0,1: a second each, marked 'x' in a PS3_TIMELINE */
++    const int i = (int)(GetTickCount64() / 1000 & 1u);
++    if (i != cur) { cur = i; ps3_tl('x', 100u + (u32)i, (u32)i); }
++    return i;
++}
++static void prepass_pipeline(D3D12DrawRecord* dr, u32 _d)
++{
++    extern u8* vm_base;
++    /* Stale bindings on units the program never reads must not trigger
++     * a full scene snapshot/resolve for every later draw. */
++    if (dr->tex_self && dr->fp_addr && vm_base) {
++        extern u32 cellGcmResolveLocated(int local, u32 offset);
++        u32 a = dr->fp_addr;
++        u32 off = cellGcmResolveLocated((a & 3u) == 1, a & ~3u);
++        if (off != 0xFFFFFFFFu)
++            dr->tex_self &= (u16)rsx_fp_texture_mask(vm_base + off, FP_UCODE_MAX);
++    }
++    double _ps0 = perf_on() ? perf_now() : 0.0;
++    u32 _un_dim[16][2];
++    u32 _un_mask = dr_unnorm(dr, _un_dim);
++    s_pso_vmask = dr->vtx_mask ? dr->vtx_mask : 0xFFFFu; s_pso_ghi = dr->tex_gamma_hi | (dr_volume_mask(dr) << 16);
++    s_pso_unhi = dr_unnorm_hi(dr); pso_set_border(dr);
++    s_pso_shd = dr->tex_shd ? (dr->tex_shd | ((u32)dr->shd_func << 16)) : 0u;
++    if (dr->fp_addr && dr->vs_idx != VS_PENDING) vp_get_fp_pso(dr->vs_idx, dr->fp_addr, dr->blend_key,
++                                   dr_num_rts(dr),
++                                   dr->rt_off ? rsx_surface_dxgi(dr->rt_fmt)
++                                              : DXGI_FORMAT_R8G8B8A8_UNORM,
++                                   dr->fp_exp32, (dr->zonly ? 0u : dr->cmask) | mv_draw_bits(dr) | dlss_upres_bit(_d), dr->cull, dr_cube_mask(dr), dr->stencil,
++                                   _un_mask, _un_dim, dr->samp_key);
++    if (perf_on()) s_perf_pso += perf_now() - _ps0;
++}
+ static void render_frame_body_inner(void)
+ {
+     if (s_device_lost) return;
+@@ -21518,6 +21606,7 @@ static void render_frame_body_inner(void)
+     static u64 tm_ask, tm_hit, tm_same;
+     if (tmemo_on < 0) { const char* e = getenv("RSX_TEX_MEMO"); tmemo_on = e ? atoi(e) : 1; }
+     if (!++s_tmemo_gen) { memset(s_tmemo, 0, sizeof s_tmemo); s_tmemo_gen = 1; }
++    const int later = FR->rb_late == 2 && pso_late();
+     for (u32 _d = 0; _d < FR->draw_count && _d < MAX_DRAWS; _d++) {
+         D3D12DrawRecord* dr = &FR->draws[_d];
+         if (!dr->is_vp || dr->is_clear) continue;
+@@ -22226,31 +22315,12 @@ static void render_frame_body_inner(void)
+             srv_write(wslot, NULL, DXGI_FORMAT_R8G8B8A8_UNORM,
+                       D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING);
+         }
+-        /* Stale bindings on units the program never reads must not trigger
+-         * a full scene snapshot/resolve for every later draw. */
+-        if (dr->tex_self && dr->fp_addr && vm_base) {
+-            extern u32 cellGcmResolveLocated(int local, u32 offset);
+-            u32 a = dr->fp_addr;
+-            u32 off = cellGcmResolveLocated((a & 3u) == 1, a & ~3u);
+-            if (off != 0xFFFFFFFFu)
+-                dr->tex_self &= (u16)rsx_fp_texture_mask(vm_base + off, FP_UCODE_MAX);
+-        }
+         if (perf_on()) s_perf_srv += perf_now() - _sv0;
+-        double _ps0 = perf_on() ? perf_now() : 0.0;
+-        u32 _un_dim[16][2];
+-        u32 _un_mask = dr_unnorm(dr, _un_dim);
+-        s_pso_vmask = dr->vtx_mask ? dr->vtx_mask : 0xFFFFu; s_pso_ghi = dr->tex_gamma_hi | (dr_volume_mask(dr) << 16);
+-        s_pso_unhi = dr_unnorm_hi(dr); pso_set_border(dr);
+-        s_pso_shd = dr->tex_shd ? (dr->tex_shd | ((u32)dr->shd_func << 16)) : 0u;
+-        if (dr->fp_addr && dr->vs_idx != VS_PENDING) vp_get_fp_pso(dr->vs_idx, dr->fp_addr, dr->blend_key,
+-                                       dr_num_rts(dr),
+-                                       dr->rt_off ? rsx_surface_dxgi(dr->rt_fmt)
+-                                                  : DXGI_FORMAT_R8G8B8A8_UNORM,
+-                                       dr->fp_exp32, (dr->zonly ? 0u : dr->cmask) | mv_draw_bits(dr) | dlss_upres_bit(_d), dr->cull, dr_cube_mask(dr), dr->stencil,
+-                                       _un_mask, _un_dim, dr->samp_key);
+-        if (perf_on()) s_perf_pso += perf_now() - _ps0;
++        if (!later) prepass_pipeline(dr, _d);
+     }
+     if (FR->rb_late == 2) { FR->rb_late = 3; SetEvent(s_rb_sent); }   /* RSX_READBACK_MODE=3 */
++    if (later) for (u32 _d = 0; _d < FR->draw_count && _d < MAX_DRAWS; _d++)
++        if (FR->draws[_d].is_vp && !FR->draws[_d].is_clear) prepass_pipeline(&FR->draws[_d], _d);
+     ps3_tl('m', FR->draw_count, 0);
+     if (tmemo_on == 2) { static ULONGLONG t; const ULONGLONG n = GetTickCount64();
+         if (n - t >= 5000) { t = n;
+@@ -25568,6 +25638,18 @@ static int vgpu_finish_impl(void)
+ /* The descriptors of the upload just made, into record slot `slot`. */
+ static u32 vgpu_def_hash(void)
+ {
++    /* Asked for every draw and every merge, and only compared with itself: 16
++     * bytes at a time (RSX_VFAST_SIMD=0: one by one). Both halves of each
++     * product are used, or flipped signs of two attributes would cancel out. */
++    if (vfast_simd()) {
++        u64 h = 0xCBF29CE484222325ull;
++        for (size_t i = 0; i < sizeof s_gf_def; i += 16) {
++            u64 w[2], hi; memcpy(w, (const u8*)s_gf_def + i, 16);
++            h = _umul128(w[0] ^ h, w[1] ^ 0x9E3779B97F4A7C15ull, &hi); h ^= hi;
++        }
++        { u64 hi; h = _umul128(h ^ 0xC2B2AE3D27D4EB4Full, 0x9FB21C651E98DF25ull, &hi); h ^= hi; }
++        return (u32)(h ^ (h >> 32));
++    }
+     u32 h = 2166136261u; const u8* b = (const u8*)s_gf_def;
+     for (size_t i = 0; i < sizeof s_gf_def; i++) h = (h ^ b[i]) * 16777619u;
+     return h;
+@@ -26681,6 +26763,28 @@ static int early_flush_draws(void)
+     if (i != cur) { cur = i; ps3_tl('x', (u32)i, (u32)n[i]); }
+     return n[i];
+ }
++/* RSX_EARLY_TAIL (0: off; a list takes turns like RSX_EARLY_FLUSH; 120 was tried
++ * on two courses and changed neither the frame nor when the title is told): no early
++ * hand-over when fewer draws than that are left until the scene is copied, going
++ * by the frame before. The title is told of the copy once the batch with it is
++ * under way, and a batch handed over just before had to be replayed first: with
++ * the hand-over waiting for the GPU, half the frames in a city race were cut
++ * within the last tenths of a millisecond and told 2 ms later. */
++static u32 s_walk_early;        /* draws handed over early since the last cut of the title's own */
++static u32 s_walk_last;         /* draws up to the copy, the frame before */
++static ULONGLONG s_walk_at;     /* when that was */
++static int early_tail(void)
++{
++    static int n[8], count = 0, cur = -1;
++    if (!count) {
++        const char* e = getenv("RSX_EARLY_TAIL");
++        do { n[count++] = e ? atoi(e) : 0; e = e ? strchr(e, ',') : NULL; if (e) e++; } while (e && count < 8);
++    }
++    if (count == 1) return n[0];
++    const int i = (int)(GetTickCount64() / 1000 % (unsigned)count);
++    if (i != cur) { cur = i; ps3_tl('x', (u32)i, (u32)n[i]); }
++    return n[i];
++}
+ static void early_flush_maybe(void)
+ {
+     const int n = early_flush_draws();
+@@ -26689,6 +26793,9 @@ static void early_flush_maybe(void)
+     /* RSX_REPLAY_OVERLAP=2: also while the GPU is on the batch before. */
+     if (s_rt_fence->lpVtbl->GetCompletedValue(s_rt_fence) <
+         (rp_overlap_mode() >= 2 ? s_frs[(FR - s_frs + 1) % FRAME_SETS].fv : s_rt_fv_sub)) return;
++    { const u32 so_far = s_walk_early + FR->draw_count, tail = (u32)early_tail();
++      if (tail && so_far < s_walk_last && so_far + tail > s_walk_last && GetTickCount64() - s_walk_at < 200) return; }
++    s_walk_early += FR->draw_count;
+     static volatile LONG64 s_n; static ULONGLONG s_last;
+     InterlockedIncrement64(&s_n);
+     if (getenv("RSX_PSO_TIMING") && GetTickCount64() - s_last >= 5000) {

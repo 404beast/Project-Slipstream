@@ -2,6 +2,51 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Faster: the walk to the scene's copy (hand-over, SPU pixels)
+
+- **Symptom.** From the end of the picture jobs until the title is told that the
+  scene is copied: 4 to 7 ms a frame, with the main thread waiting.
+- **Cause 1.** Draws are handed to the replay thread early (`RSX_EARLY_FLUSH`), but
+  only while the GPU is idle. In half the frames of a city race that was so again
+  just before the walk's end; the copy's batch then waited for all of that replay.
+  Such frames were told after 6.05 ms, the others after 3.85.
+- **Fix 1.** `RSX_EARLY_TAIL` (a number of draws, e.g. 120): no early hand-over when fewer than that
+  are left, going by the frame before. No gain on
+  three courses (off/on: 16.9/16.9, 17.9/18.1, 16.9/17.0 ms), so it is off by default.
+- **Cause 2.** The search for pixels the SPUs stored into a display buffer
+  (`rsx_d3d12_spu_pixels`) runs at every label the walker passes and looked at every row of
+  every buffer: about 7% of the walker's time.
+- **Fix 2** (in `RSX_SPX_FAST`, `=0` off). One bit per 8 KB says whether anything was
+  stored there; clean rows are passed over. At a row's ends a whole word is taken at
+  once, too. Nothing new: 110 to 3 us a search; 60 new rows: 103 to 11 us. See below.
+- **Also.** Pipelines of the copy's batch are looked up after the title is told
+  (`RSX_PSO_LATE`, `=0` before): told 0.1 ms sooner, the frame the same within the noise. The hash of a draw's constant attributes, made
+  for every draw and merge, 16 bytes at a time (in `RSX_VFAST_SIMD`).
+- **Failed on the way.** The first version of that hash let two flipped signs cancel
+  out (3,564 equal hashes among 200,961 states, 5 by chance); it would have merged
+  draws with different colours. Now 7 of 242,625, as by chance.
+- **Looked at, not a cost.** SPU jobs that wait 2.5 to 3 ms for the scene's pixels in 7
+  to 51% of the frames: the main thread is not waiting for them.
+- **Tests.** `scripts/test/spu_pixels_pages.py` (new: same rectangles in 4,500 searches,
+  nothing lost beside four storing threads), `spu_pixels_fast.py`.
+  `surface_format_split.py` had stopped building with `RSX_RT_INDEX`; repaired.
+- **Result**, races at 1080p, 32 s each, against the last build's (entry below, new
+  loops); no errors, pictures right:
+
+  | Course | before | now | frames over 17.2 ms |
+  |---|---|---|---|
+  | city | 18.6 ms | 16.9 ms | 35% |
+  | outdoor | 17.6 ms | 17.0 ms | 38% |
+  | kart hall | 19.4 ms | 18.0 ms | 61% |
+
+  City and outdoor are at the game's own 60 fps limit, so the frame time says less
+  from here on: in the city the main thread waits 7 ms a frame for the display. Two
+  separate races, not taking turns; the cars differ from race to race.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`; `src/gt6_debug_export.cpp`, the
+  tests above, patches.
+- **To test.** Race at 1080p. Parts missing that the SPUs draw: `RSX_SPX_FAST=0`; wrong
+  colours: `RSX_VFAST_SIMD=0`; otherwise `RSX_PSO_LATE=0`.
+
 ## 2026-12-26 - Faster: the two picture loops again (15% less time a pass)
 
 - **Symptom.** A race frame is a chain: the five picture jobs (4.7 to 4.9 ms),
