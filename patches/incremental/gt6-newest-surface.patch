@@ -1,0 +1,82 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 81f97820..99b34f4e 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -495,6 +495,7 @@ typedef struct {
+     u64                   gsum;        /* hash of the guest bytes it was filled from (RSX_RT_EVICT_WB) */
+     int                   gsum_ok;
+     u64                   last_use;    /* frame_count when last drawn to (RSX_RT_RETIRE_FRAMES) */
++    u64                   drawn;       /* order stamp of the last draw into it (RT_DEPTH_NEWEST) */
+     u64                   drawn_seq;   /* s_rt_seq of the last draw into it */
+     u64                   gather_seq;  /* s_rt_seq when it last took in the targets inside it (rt_sheet_gather) */
+ } OffRT;
+@@ -21650,7 +21651,13 @@ static void render_frame_body_inner(void)
+     /* Depth surfaces drawn with this frame, and the size of what was drawn. */
+     /* Kept from frame to frame: the title may draw the scene in one batch
+      * and the passes that read its depth in the next. */
+-    static struct { u32 off, rt, w, h, aa, big, bw, bh; } zs[8]; static int nzs = 0;   /* big: the largest target seen with it, the last of that size */
++    static struct { u32 off, rt, w, h, aa, big, bw, bh;      /* big: the largest target seen with it, the last of that size */
++                    u64 drawn, before; u32 first; } zs[8];   /* order stamps of its last draw, and of the last before this batch; its first draw here + 1 */
++    static int nzs = 0;
++    /* RT_DEPTH_NEWEST (on; =0 off): order stamps, batch and draw, for "which was
++     * drawn last at this address, the colour target or the depth surface". */
++    static u64 z_batch; z_batch++;
++    for (int _i = 0; _i < nzs; _i++) { zs[_i].before = zs[_i].drawn; zs[_i].first = 0; }
+     /* RSX_RT_FRAME_MAX (on; =0 off): first the largest extent each surface (address and format) is
+      * drawn at this frame. Draws reach a surface under several clips (a blur chain: 256 to 511 rows,
+      * 720 to 1437), and as a target only grows, asking in draw order recreated it at every step,
+@@ -21702,8 +21709,10 @@ static void render_frame_body_inner(void)
+                 zs[nzs].h = (dr->rt_off && dr->rt_h) ? dr->rt_h : s_gh;
+                 zs[nzs].aa = (dr->rt_fmt >> 12) & 0xFu;
+                 zs[nzs].big = zs[nzs].bw = zs[nzs].bh = 0;
++                zs[nzs].drawn = zs[nzs].before = 0; zs[nzs].first = 0;
+                 nzs++;
+             }
++            if (k < nzs) { zs[k].drawn = (z_batch << 20) + _d; if (!zs[k].first) zs[k].first = _d + 1; }
+             if (k < nzs && dr->rt_off && !dr->zonly) {
+                 const u32 bw = dr->rt_w ? dr->rt_w : s_gw, bh = dr->rt_h ? dr->rt_h : s_gh;
+                 if (bw >= zs[k].bw && bh >= zs[k].bh) { zs[k].big = dr->rt_off; zs[k].bw = bw; zs[k].bh = bh; }
+@@ -21718,6 +21727,7 @@ static void render_frame_body_inner(void)
+         }
+         if (dr->is_vp && dr->rt_off) {
+             int _sl = off_rt_get(dr->rt_off, ew, eh, dr->rt_fmt, dr->rt_pitch);
++            if (_sl >= 0) s_d3d.off_rt[_sl].drawn = (z_batch << 20) + _d;
+             /* RSX_MSAA_FORCE (on): a window-sized target drawn with a depth
+              * buffer is the 3D scene. GT5 Prologue asks for antialiasing on
+              * it at 720p (mode 3) but for none at 1080p, where its edges and
+@@ -21748,7 +21758,8 @@ static void render_frame_body_inner(void)
+         }
+         for (int _m = 0; _m < 3; _m++)
+             if (dr->is_vp && dr->rt_mrt[_m])
+-                off_rt_get(dr->rt_mrt[_m], ew, eh, dr->rt_fmt, dr->rt_pitch);
++                { const int _sm = off_rt_get(dr->rt_mrt[_m], ew, eh, dr->rt_fmt, dr->rt_pitch);
++                  if (_sm >= 0) s_d3d.off_rt[_sm].drawn = (z_batch << 20) + _d; }
+     }
+ 
+     /* Per-frame VP textures + guest-FP pipelines: for each VP draw, upload the
+@@ -22159,12 +22170,22 @@ static void render_frame_body_inner(void)
+                    * 0x02880000, where the pit page had its 2048x1437 exposure
+                    * target; the race's post pass then sampled that stale
+                    * picture as "depth" and the track came out as a ghost of
+-                   * the pit. RT_DEPTH_FIRST=0: colour targets first, as before. */
+-                  { static int df = -1;
++                   * the pit. RT_DEPTH_FIRST=0: colour targets first, as before.
++                   * Only when that depth is the newer of the two, though: Gran
++                   * Turismo 6 draws a shadow depth at 0x02200000, later in the
++                   * frame a cockpit's warning lights as colour, and reads those
++                   * for the dashboard. With a batch boundary in between, the
++                   * dashboard got the depth: yellow and green blocks that came
++                   * and went. RT_DEPTH_NEWEST=0: any depth there, as before. */
++                  { static int df = -1, dn = -1;
+                     if (df < 0) { const char* e = getenv("RT_DEPTH_FIRST"); df = !(e && e[0] == '0'); }
++                    if (dn < 0) { const char* e = getenv("RT_DEPTH_NEWEST"); dn = !(e && e[0] == '0'); }
+                     if (df && rt >= 0 && !s_d3d.off_rt[rt].used)
+                         for (int k = 0; k < nzs; k++)
+-                            if (zs[k].off == raw) { rt = -1; break; } }
++                            if (zs[k].off == raw) {
++                                if (!dn || (zs[k].first && zs[k].first <= _d) || zs[k].before > s_d3d.off_rt[rt].drawn) rt = -1;
++                                break;
++                            } }
+                   /* The colour target at a depth surface's address holds the
+                    * stencil masks drawn there (rsx_stencil_mask_pass). Their
+                    * reader takes the stencil byte, the last of the four; a

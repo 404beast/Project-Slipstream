@@ -2,6 +2,28 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Fixed: coloured blocks on a cockpit's dashboard
+
+- **Symptom.** Yellow and green striped blocks where the warning lights and the display of
+  the dashboard are (London, cockpit view); there in most frames, gone in others.
+- **Cause.** GT6 uses the surface at `0x02200000` for several things in a frame: a shadow depth
+  buffer, later the 512x512 picture of the dashboard's lights as colour, then the glow. The
+  renderer gives a texture there the depth when no colour was drawn at the address in the same
+  batch (`RT_DEPTH_FIRST`, for GT5 Prologue). With a batch boundary between drawing the lights
+  and reading them the dashboard got the depth: 1,108 of 1,504 reads in one race.
+- **Fix.** The one drawn last wins (`RT_DEPTH_NEWEST`, on; `0` off).
+- **Checked.** All 1,956 reads of a race get the lights; eight cockpit pictures clean;
+  London, a 4K city race and the kart hall look right, no D3D errors, frame time unchanged.
+  The new test runs the rule on random draw orders. The lights are dark in these pictures: a
+  lit one was not seen. Not tested: replays, GT5 and GT5 Prologue.
+- **Wrong turn.** The stripes looked like the half-float glow read as 8-bit colour; the trace
+  (`RT_TEXDBG_RAW=2200000`) showed the depth instead. The blocks were in the earlier cockpit
+  pictures of this day too, which were noted as right.
+- **How to test.** A race from the cockpit: the dashboard shows no coloured blocks.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`
+  (`patches/incremental/gt6-newest-surface.patch`), `src/gt6_debug_export.cpp`,
+  `scripts/test/rt_depth_newest.py`.
+
 ## 2026-12-26 - Steadier: the picture jobs start when written, not with the car jobs
 
 - **Symptom.** In the London cockpit at 1080p about one frame in nine took 19.5 ms or more
