@@ -2,6 +2,34 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - New: contact shadows
+
+- **Why.** GT6 has no ambient occlusion: the ground under a car, kerbs and the foot of walls
+  are as bright as open ground, so things look as if they float a little.
+- **What.** Once a scene, when GT6 leaves its scene target with everything solid drawn and
+  before glass, smoke, mirror, glow and HUD: the depth as distance at half size, how much is
+  covered within 0.7 m of each point (12 samples), and that, smoothed without crossing edges,
+  times the scene's colour. The camera is read from c[20..23], which every draw carries; with
+  no plain perspective there, or two players on one screen, nothing is drawn.
+- **Switches.** F1 > VIDEO > Contact shadows and `video.contact_shadows` (on; applies live);
+  `RSX_AO=0` off. `RSX_AO_RADIUS`, `RSX_AO_STRENGTH`, `RSX_AO_VIEW` (1 shadows alone, 2 left
+  half only, 3 both, 4 on and off in turns), `RSX_AO_LOG`, `RSX_AO_TIME`.
+- **Tests.** 1080p, London time trial: menu, bumper, cockpit and outside views; 2560x1080,
+  High Speed Ring; 3840x2160, London. GPU time a scene (`RSX_AO_TIME`): 0.15 to 0.2 ms, at
+  4K 0.6 ms. Frames flipped in 5 s
+  from behind the car: 288 to 292 with, 288 to 291 without. `scripts/test/contact_shadows.py`
+  runs the shaders on a made-up scene. Not tested: two players, other makes of GPU.
+- **Wrong turn.** The first pictures were white: a helper read every setting through one
+  `getenv`, and `getenv_cache.h` keeps one name per call site, so all returned `RSX_AO`'s
+  value and the test view was on. `(getenv)(name)` goes round the cache; the test checks it.
+- **Seen on the way.** The outside and cockpit views run at 57 to 58 FPS in London, with and
+  without the shadows. Not looked into.
+- **How to test.** Any race from behind the car: press F1, VIDEO, switch Contact shadows off
+  and on, and look at the ground by the tyres and at the foot of the barriers.
+- **Files.** Runtime `libs/video/rsx_ao.inc` (new), `libs/video/rsx_d3d12_backend.c`;
+  `src/main.cpp`, `src/gt6_settings*`, `src/gt6_debug_export.cpp`, `launcher/`,
+  `scripts/test/contact_shadows.py`, `scripts/test/recomplauncher_manifest.py`.
+
 ## 2026-12-26 - Faster at 4K: no wait before a present, quicker copies for the title
 
 - **Found.** The city at 4K, 21 ms a frame with the GPU busy for 13 of them. In two

@@ -43,6 +43,7 @@ resolution = "1080p"
 aspect = "16:9"
 window = "windowed"
 msaa = 4
+contact_shadows = true
 vsync = true
 shader_cache = true
 shader_compiler = "dxc"

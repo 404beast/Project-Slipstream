@@ -26,6 +26,7 @@ struct Gt6Settings {
     int frame_gen  = 0;         /* 0 off, 1 2x, 2 3x, 3 4x (RSX_FG) */
     bool ultrawide = false;     /* 21:9 picture (GT6_ULTRAWIDE, docs/plan-ultrawide.md) */
     bool borderless = false;    /* a borderless window over the monitor (RSX_WINDOW_MODE) */
+    bool contact_shadows = true; /* soft shadows where things meet (RSX_AO; GT6 only) */
     bool vsync        = true;   /* wait for the monitor's vblank when presenting */
     bool shader_cache = true;   /* keep compiled shaders in shadercache/ between runs */
     bool shader_dxc = true;     /* guest SM 6.0 (default since 0.1.0); "fxc" selects SM 5.0 */

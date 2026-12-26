@@ -288,7 +288,7 @@ void apply_online(const Gt6Settings& s)
 bool known_key(std::string_view section, std::string_view key)
 {
     static const struct { const char* section; const char* key; } kKnown[] = {
-        {"video", "resolution"},     {"video", "msaa"},           {"video", "dlss"}, {"video", "frame_gen"}, {"video", "aspect"},
+        {"video", "resolution"},     {"video", "msaa"}, {"video", "contact_shadows"}, {"video", "dlss"}, {"video", "frame_gen"}, {"video", "aspect"},
         {"video", "window"}, {"video", "shader_compiler"},
         {"video", "vsync"},          {"video", "shader_cache"},
         {"video", "shader_indicator"}, {"video", "preload_indicator"}, {"video", "shader_precompile"}, {"video", "shader_warmup"}, {"video", "shader_warmup_before_start"}, {"video", "pipeline_async"}, {"video", "race_preload"}, {"video", "shader_interp"},
@@ -452,6 +452,7 @@ void parse_into(const toml::table& tbl, Gt6Settings& s)
     }
     read_resolution(tbl["video"]["resolution"], s.resolution);
     read_msaa(tbl["video"]["msaa"], s.msaa);
+    read_bool(tbl["video"]["contact_shadows"], "video.contact_shadows", s.contact_shadows);
     if (auto n = tbl["video"]["dlss"]) {
         const auto v = n.value<std::string>();
         const int c = v ? dlss_code(v->c_str()) : -1;
@@ -636,6 +637,8 @@ void apply_env(const Gt6Settings& s)
     set_default_env("RSX_SHADER_ASYNC", s.shader_precompile ? "1" : "0");
     set_default_env("RSX_PSO_ASYNC", s.pipeline_async ? "1" : "0");
     set_default_env("RSX_RACE_PREWARM", s.race_preload ? "1" : "0");
+    /* On is src/main.cpp's default, for the title it was made for. */
+    if (!s.contact_shadows) set_default_env("RSX_AO", "0");
     /* The vertex interpreter follows the fragment one unless set on its own. */
     set_default_env("RSX_SHADER_INTERP", s.shader_interp ? "1" : "0");
     set_default_env("RSX_SHADER_INTERP_VP", s.shader_interp ? "1" : "0");
@@ -725,6 +728,7 @@ void reflect_env(Gt6Settings& s)
     if (const char* e = getenv("RSX_SHADER_WARMUP_STARTUP")) s.shader_warmup_startup = e[0] == '1';
     if (const char* e = getenv("RSX_PSO_ASYNC")) s.pipeline_async = e[0] != '0';
     if (const char* e = getenv("RSX_RACE_PREWARM")) s.race_preload = e[0] != '0';
+    if (const char* e = getenv("RSX_AO")) s.contact_shadows = atoi(e) != 0;
     if (const char* e = getenv("RSX_SHADER_INTERP")) s.shader_interp = e[0] && e[0] != '0';
     if (const char* e = getenv("RSX_SHADER_ASYNC")) s.shader_precompile = e[0] == '1';
     s.sdl_controllers = getenv("PAD_NO_SDL") == nullptr;
@@ -868,6 +872,9 @@ bool gt6_settings_save(const Gt6Settings& s, const std::string& path)
          "# Antialiasing samples for what the game antialiases: 1 (off), 2, 4 or 8.\n"
          "# The console used 2. [RSX_MSAA]\n"
          "msaa = " << s.msaa << "\n"
+         "# Soft shadows where things meet: under cars, at kerbs and walls. The console\n"
+         "# game has none of these. [RSX_AO]\n"
+         "contact_shadows = " << (s.contact_shadows ? "true" : "false") << "\n"
          "# NVIDIA DLAA / DLSS Super Resolution (RTX GPU + slipstream_upscale_dlss.dll + nvngx_dlss.dll):\n"
          "# \"off\", \"dlaa\", \"quality\", \"balanced\", \"performance\" or \"ultra\". [RSX_AA]\n"
          "dlss = \"" << kDlssNames[s.dlss_mode >= 0 && s.dlss_mode < 6 ? s.dlss_mode : 0] << "\"\n"

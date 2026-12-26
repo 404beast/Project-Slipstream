@@ -29,6 +29,8 @@
         {"key": "video.msaa", "label": "Anti-aliasing (MSAA)", "type": "choice", "default": 4,
          "help": "Samples for what the game anti-aliases. The console used 2x.",
          "choices": [{"value": 1, "label": "Off"}, {"value": 2, "label": "2x"}, {"value": 4, "label": "4x"}, {"value": 8, "label": "8x"}]},
+        {"key": "video.contact_shadows", "label": "Contact shadows", "type": "toggle", "default": true,
+         "help": "Soft shadows where things meet: under cars, at kerbs and at the foot of walls. The console game has none of these."},
         {"key": "game.anisotropy", "label": "Texture filtering", "type": "choice", "default": 16,
          "help": "Anisotropic filtering keeps surfaces at a slant sharp into the distance. Trilinear is the game's own.",
          "choices": [{"value": 1, "label": "Trilinear"}, {"value": 4, "label": "4x"}, {"value": 8, "label": "8x"}, {"value": 16, "label": "16x"}]},

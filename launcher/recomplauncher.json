@@ -181,6 +181,29 @@
       }
     },
     {
+      "id": "contact_shadows",
+      "label": "Contact Shadows",
+      "group": "Video",
+      "help": "Soft shadows where things meet: under cars, at kerbs and at the foot of walls. The console game has none of these.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "video/contact_shadows": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "video/contact_shadows": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "video/contact_shadows": "true"
+      }
+    },
+    {
       "id": "vsync",
       "label": "V-Sync",
       "group": "Video",

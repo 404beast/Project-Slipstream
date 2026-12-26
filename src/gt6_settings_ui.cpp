@@ -80,6 +80,7 @@ void wheel_host_set_ffb(int gain, int invert, int spring, int min_force);   /* w
 void wheel_host_set_map(const char* steer, const char* pedals, const char* buttons); /* wheel_host_win.c */
 void rsx_d3d12_set_present_sync(int interval);  /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_dlss_mode(int mode);         /* rsx_d3d12_backend.c */
+void rsx_d3d12_set_contact_shadows(int on);     /* rsx_ao.inc */
 void rsx_d3d12_set_fg_mode(int mode);           /* rsx_d3d12_backend.c */
 void gt6_shader_indicator_enable(int on);      /* gt6_shaderbusy.cpp */
 void gt6_preload_indicator_enable(int on);
@@ -360,6 +361,13 @@ const std::vector<Item>& items()
           "RSX_MSAA", { {1, L"Off"}, {2, L"2x"}, {4, L"4x"}, {8, L"8x"} },
           [](const UiSettings& s) { return s.msaa; },
           [](UiSettings& s, int v) { s.msaa = v; }, nullptr },
+        { L"VIDEO", L"Contact shadows",
+          L"Soft shadows where things meet: under cars, at kerbs and at the foot of walls. "
+          L"The console game has none of these. Costs little. Applies live.",
+          "RSX_AO", kOnOff,
+          [](const UiSettings& s) { return s.contact_shadows ? 1 : 0; },
+          [](UiSettings& s, int v) { s.contact_shadows = v != 0; },
+          [](int v) { rsx_d3d12_set_contact_shadows(v); } },
         { L"VIDEO", L"NVIDIA DLSS / DLAA",
           L"AI anti-aliasing (DLAA) or Super Resolution upscaling on NVIDIA RTX GPUs (requires "
           L"slipstream_upscale_dlss.dll and nvngx_dlss.dll; falls back cleanly otherwise). Replaces MSAA "
