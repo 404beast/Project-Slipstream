@@ -2,6 +2,40 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Steadier: the picture jobs start when written, not with the car jobs
+
+- **Symptom.** In the London cockpit at 1080p about one frame in nine took 19.5 ms or more
+  (about 21), the others 17.
+- **Cause.** GT6 writes five picture jobs (`0x012F2D00`) into the list of `GPUSyncArray`
+  (workload 5) just after its flip, but the kick comes 6 to 7 ms later, with the car jobs. The
+  job manager also looks at the place after the last published job, so a lane that was still
+  trying took them at once. When every lane had left, they ran with the car jobs and held the
+  lanes the main thread waits for.
+- **Change.** The list also starts when its next command can run (`SPURS_WWS_EARLY=5`, set for
+  GT6 by `src/main.cpp`; `0` off).
+- **Result**, London cockpit 1080p, 8 s a race, three races off and four on:
+
+  | | off | on |
+  |---|---|---|
+  | mean | 17.68 ms | 17.67 ms |
+  | median | 17.36 ms | 17.52 ms |
+  | 95th percentile | 20.76 ms | 19.90 ms |
+  | frames of 19.5 ms or more | 11.4% | 6.9% |
+  | standard deviation | 1.53 ms | 1.20 ms |
+
+  So steadier, not faster: the median is 0.16 ms worse. City at 4K, one race off and two on:
+  mean 20.42 / 20.45 and 20.39 ms, standard deviation 3.92 / 2.97 and 2.90.
+- **Checked.** No stalls, saves unchanged, pictures right, `wws_early` and `wws_dead_flag` pass.
+- **Failed attempts.** (1) The first form looked only at published jobs and never fired.
+  (2) Pinning the workload's lanes to cores (`SPURS_LANE_CPU_WIDS=5`): jobs 8-10% shorter,
+  mean 17.68 -> 17.47, but worse slow frames; with whole cores 17.74, with the last cores
+  hard-pinned 19.0. Taken out or left off.
+- **How to test.** A race from the cockpit should hitch less. With
+  `SPURS_WWS_EARLY=0` it is as before.
+- **Files.** Runtime `libs/spurs/cellSpurs.c`, `include/ps3emu/timeline.h`
+  (`patches/incremental/gt6-early-jobs.patch`), `src/main.cpp`, `src/gt6_debug_export.cpp`,
+  `scripts/test/wws_early.*`.
+
 ## 2026-12-26 - Faster: the car models' SPU job uses FMA and keeps its registers
 
 - **Symptom.** London time trial at 1080p: 60 fps from the bumper, about 51 from the cockpit

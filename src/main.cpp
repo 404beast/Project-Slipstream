@@ -989,6 +989,10 @@ static int locate_project_root(void)
  *   after the job manager's last check, it has set its own ready count to 0
  *   and nothing kicks it again, so the render thread spins on its progress
  *   for ever (docs/LOG.md, 2026-12-03). =0 turns it off.
+ * - SPURS_WWS_EARLY=5, GT6 only: that list also starts when its next command
+ *   can run. GT6 writes its picture jobs 6 ms before it kicks them; when no
+ *   lane was still looking they ran late and held the lanes the cars needed
+ *   (some cockpit frames, about 21 ms each). =0: only the kick.
  * - RSX_VTXGPU_MB=128, GT6 only: room for a frame's vertices (runtime: 48).
  *   The paint shop's garage scene needs 72 MB; what did not fit was left out
  *   (rear rims, windows, lamps).
@@ -1072,6 +1076,7 @@ static void apply_env_defaults()
         {"RSX_READBACK_MODE",    "3",                gt6},
         {"PS3_USLEEP_GCM_WAKE",  "1",                gt6},   /* the RSX's user command: at once, not at the next 1 ms poll */
         {"SPURS_LANE_SHARE",     "5",                gt6},   /* the five picture jobs: one a lane */
+        {"SPURS_WWS_EARLY",      "5",                gt6},   /* and they start when written, not at the kick 6 ms later */
         {"SPURS_LANE_PIN",       "2",                true},
         {"SPURS_LANE_STAGGER_MS", "0",               stagger},
         {"SPURS_LANE_PIN_SCOPE", "1",                gt5 && race_scope},

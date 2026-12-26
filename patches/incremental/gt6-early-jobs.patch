@@ -1,0 +1,93 @@
+diff --git a/include/ps3emu/timeline.h b/include/ps3emu/timeline.h
+index 3539f71c..04ec3612 100644
+--- a/include/ps3emu/timeline.h
++++ b/include/ps3emu/timeline.h
+@@ -12,6 +12,7 @@
+  *   K  SPURS ready-count store                 (wid, value)
+  *   D  kernel dispatches a workload            (wid, lanes)
+  *   E  the dispatch returns                    (wid, us)
++ *   e  a list with a job waiting starts without a kick (wid, 0; SPURS_WWS_EARLY)
+  *   L  one policy-module run on a lane         (wid << 8 | spu, us)
+  *   W  GetWorkloadInfo's answer changed        (wid, contention << 8 | ready)
+  *   F  the title asks for a flip               (buffer, 0)
+diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
+index cc84a08f..d0bc7e92 100644
+--- a/libs/spurs/cellSpurs.c
++++ b/libs/spurs/cellSpurs.c
+@@ -2144,6 +2144,48 @@ static int wws_work_waiting(u32 hd)
+     }
+     return 0;
+ }
++/* SPURS_WWS_EARLY=<wid>[,<wid>...] (=0 or unset: off): a list whose next command
++ * can run starts without a kick. Gran Turismo 6 writes the five picture jobs of
++ * GPUSyncArray just after its flip, does not count them in the published head,
++ * and kicks 6 to 7 ms later, together with the car jobs. The job manager looks
++ * one place past the head too, so a lane still trying (1 ms retries) took them
++ * at once. In some frames (6 to 8% of the picture jobs) the lanes had all left
++ * by then: the picture jobs ran late and held the lanes the cars needed, and
++ * the frame took about 21 ms instead of 17. The title clears a list before it uses it again, so what
++ * stands past the head is a new command or zero. The same command starts the
++ * list once: if the lanes leave it, only a kick or the slow poll sends them. */
++static u32 wws_job_waiting(u32 hd)
++{
++    if (!wws_addr_ok(hd, 0x80) || (hd & 0x7F)) return 0;
++    for (u32 q = 0; q < 4; q++) {
++        const u32 head = vm_read16(hd + 0x40 + 16 * q), next = vm_read16(hd + 0x42 + 16 * q);
++        const u32 at = vm_read32(hd + 0x30 + 4 * q) + 8 * next;
++        if (head >= 0x1000 || next > head || !wws_addr_ok(at, 8)) continue;
++        const u32 type = vm_read16(at + 2), fea = vm_read32(at + 4);
++        if (type == 1) return at;
++        if ((type == 2 || type == 5) && wws_addr_ok(fea, 2) && vm_read16(fea) == 0) return at;   /* a wait that is over */
++    }
++    return 0;
++}
++static u32 s_wws_early_last[CELL_SPURS_MAX_WORKLOAD];   /* cleared by a kick */
++static int wws_early(u32 wid, u32 hd)
++{
++    static int mask = -1;
++    if (mask < 0) {
++        int m = 0;
++        for (const char* q = getenv("SPURS_WWS_EARLY"); q && *q; ) {
++            const int w = atoi(q);
++            if (w > 0 && w < CELL_SPURS_MAX_WORKLOAD) m |= 1 << w;
++            while (*q && *q != ',') q++;
++            if (*q == ',') q++;
++        }
++        mask = m;
++    }
++    if (wid >= CELL_SPURS_MAX_WORKLOAD || !(mask >> wid & 1)) return 0;
++    const u32 at = wws_job_waiting(hd), go = at && at != s_wws_early_last[wid];
++    s_wws_early_last[wid] = at;
++    return (int)go;
++}
+ /* SPURS_WWS_RECALL (default on; with SPURS_WWS_PENDING_POLL_MS): lanes that left
+  * a running pass at a wait come back when the list can go on. Gran Turismo 6's
+  * car jobs stand between type-5 waits on a GPU progress flag, some 30 a frame.
+@@ -3451,6 +3493,8 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
+              * own ready count to 0, nothing kicks it again, and the render
+              * thread spins on the list's progress for ever. On the console
+              * the report comes first. */
++            int early = 0;
++            if (s_gate && kicked) s_wws_early_last[wid] = 0;
+             if (s_gate && !kicked) {
+                 static int pms = -1;
+                 if (pms < 0) { const char* e = getenv("SPURS_WWS_PENDING_POLL_MS"); pms = e ? atoi(e) : 0; }
+@@ -3473,7 +3517,9 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
+                     const ULONGLONG now = GetTickCount64();
+                     const int due = now - last[wid] >= (ULONGLONG)pms;
+                     const int dead = wws_dead_flag((u32)wid, hd);
+-                    if (dead || (due && wws_queue_pending(hd)) || (peek && !due && wws_wait_cleared(hd))) {
++                    early = wws_early((u32)wid, hd);
++                    if (dead || early || (due && wws_queue_pending(hd)) || (peek && !due && wws_wait_cleared(hd))) {
++                        if (early) ps3_tl('e', (u32)wid, 0);   /* timeline: started without a kick */
+                         last[wid] = now;
+                         kicked = 1;
+                         wws_pending_dbg(wid, hd, now * 1000u);
+@@ -3573,6 +3619,7 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
+                    * (SPURS_WWS_PENDING_POLL_MS) gets all its SPUs: one lane
+                    * alone could not be joined and ran a frame's jobs, 300 ms. */
+                   if (want < maxcont && !*rdy && wws_recall_on() && wws_work_waiting((u32)arg)) want = maxcont;
++                  if (early) want = maxcont;   /* SPURS_WWS_EARLY */
+                   if (!s_rl) want = 1;
+                   if (want < maxcont) maxcont = want;
+               } }
