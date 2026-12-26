@@ -1,0 +1,167 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 8f4d5125..75537c4c 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -261,7 +261,7 @@ static u32 s_pso_shd;               /* shadow units, bit = unit, and their compa
+ static u32 s_pso_border;
+ static u32 s_pso_border_col[16];
+ /* Depth buffers of depth-only passes (zb_*); DSV heap slots 2.. hold their views. */
+-#define ZB_MAX 12
++#define ZB_MAX 32   /* never freed; a GT6 race uses 10 (each enlarged cube face has its own) */
+ static int zb_on(void);
+ static int x16_depth_on(void)
+ {
+@@ -13812,28 +13812,40 @@ static void pso_set_border(const D3D12DrawRecord* dr)
+  * is flipped, and a blit right after that found no draw into its source. Gran
+  * Turismo 6 reads its exposure meter (16x2) just behind its copy of the whole
+  * scene, so the meter hardly ever got a measurement and the picture's
+- * brightness wandered. RSX_BLIT_READBACK_CUT=0: this batch's draws only. */
+-typedef struct { u32 off, pitch, w, h; u64 batch; } DrawnSurf;
++ * brightness wandered. RSX_BLIT_READBACK_CUT=0: this batch's draws only.
++ * With 16 entries, the first one given up among equals, the scene itself was
++ * now and then pushed out before its copy: no copy was made, and the SPUs
++ * finished that frame from the buffer's old picture. RSX_DRAWN_SURFACES=16:
++ * that size again. */
++typedef struct { u32 off, pitch, w, h; u64 batch, use; } DrawnSurf;
+ /* The walker's count of batch cuts, early hand-overs (RSX_EARLY_FLUSH) left
+  * out: the ages below ("three batches ago", one-off pictures) mean cuts the
+  * title's own commands make, however many extra the walker adds. */
+ static u64 s_cut_epoch;
+ static int s_early_cut;
+ static int s_rec_oneshot;   /* the batch being recorded draws a one-off picture: no early cut */
+-#define DRAWN_MAX 16
++#define DRAWN_MAX 64
+ static DrawnSurf s_drawn[DRAWN_MAX];
+ static int s_drawn_last;
++static int drawn_max(void)
++{
++    static int n;
++    if (!n) { const char* e = getenv("RSX_DRAWN_SURFACES"); n = e ? atoi(e) : DRAWN_MAX; if (n < 1 || n > DRAWN_MAX) n = DRAWN_MAX; }
++    return n;
++}
+ static void drawn_note(const D3D12DrawRecord* dr)
+ {
+     if (dr->is_clear || !dr->rt_off || !dr->rt_pitch) return;
+     DrawnSurf* t = &s_drawn[s_drawn_last];
+     if (t->off != dr->rt_off || t->pitch != dr->rt_pitch) {
++        static u64 tick;
+         int at = 0;
+-        for (int i = 0; i < DRAWN_MAX; i++) {
++        for (int i = 0; i < drawn_max(); i++) {
+             if (s_drawn[i].off == dr->rt_off && s_drawn[i].pitch == dr->rt_pitch) { at = i; break; }
+-            if (s_drawn[i].batch < s_drawn[at].batch) at = i;
++            if (s_drawn[i].use < s_drawn[at].use) at = i;
+         }
+-        s_drawn_last = at; t = &s_drawn[at];
++        t->use = ++tick;   /* the one left now was in use until here */
++        s_drawn_last = at; t = &s_drawn[at]; t->use = ++tick;
+         t->off = dr->rt_off; t->pitch = dr->rt_pitch;
+     }
+     t->w = dr->rt_w; t->h = dr->rt_h; t->batch = s_cut_epoch;
+@@ -17883,6 +17895,9 @@ int rsx_d3d12_note_blit_copy(u32 off, u32 pitch, u32 w, u32 h, u32 dst_ea, u32 d
+     }
+     { static int _n; if (lrb_dbg(&_n))
+         fprintf(stderr, "[blit-rb] large: no draw this frame into 0x%X (pitch %u, %ux%u)%c", off, pitch, w, h, 10); }
++    { static int _n; if (w >= 256u && _n < 60 && ++_n)
++        fprintf(stderr, "[scene-copy] 0x%X %ux%u pitch %u at frame %llu: nothing known was drawn there, not copied%c",
++                off, w, h, pitch, (unsigned long long)s_d3d.frame_count, 10); }
+     return 0;
+ }
+ 
+@@ -17903,9 +17918,13 @@ static void lrb_replay(const D3D12DrawRecord* dr, int cur_rt)
+                 slot, slot >= 0 ? s_d3d.off_rt[slot].w : 0, slot >= 0 ? s_d3d.off_rt[slot].h : 0,
+                 slot >= 0 ? rt_gw(slot) : 0, slot >= 0 ? rt_gh(slot) : 0, dr->rt_w, dr->rt_h, cur_rt,
+                 off_rt_find(dr->rt_off), 10); }
+-    if (slot < 0 || s_lrb_n >= LRB_MAX) return;
++    if (slot < 0 || s_lrb_n >= LRB_MAX || !dxgi_is_rgba8_class(s_d3d.off_rt[slot].dxgi)) {
++        static int _n; if (_n < 60 && ++_n)
++            fprintf(stderr, "[scene-copy] 0x%X %ux%u at frame %llu: not copied (target %d, %d copies waiting)%c",
++                    dr->rt_off, dr->rb_w, dr->rb_h, (unsigned long long)s_d3d.frame_count, slot, s_lrb_n, 10);
++        return;
++    }
+     OffRT* r = &s_d3d.off_rt[slot];
+-    if (!dxgi_is_rgba8_class(r->dxgi)) return;
+     const u32 gwid = rt_gw(slot), ghei = rt_gh(slot);
+     /* A widened scene (RSX_SCENE_WIDE): the guest gets a filtered copy of its own size. */
+     const int low = sw_scene_copy(slot, dr);
+@@ -18101,7 +18120,7 @@ typedef struct {
+     int valid; u32 x0, y0, x1, y1;   /* the part the guest was given since the last present */
+     int answered;
+     u64 use;
+-} SwBuf;
++u64 dropped; } SwBuf;
+ static SwBuf s_sw[SW_MAX];
+ static ID3D12DescriptorHeap* s_sw_rtv;
+ static u64 s_sw_tick;
+@@ -18344,6 +18363,12 @@ static void sw_spu_picture(const D3D12DrawRecord* dr, ID3D12Resource* up)
+     s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &d, x0, y0, 0, &s, NULL);
+     /* Units of four pixels: the picture may start or end inside one. */
+     const int part = b->valid && x0 + 4u > b->x0 && y0 >= b->y0 && x1 < b->x1 + 4u && y1 <= b->y1;
++    if (!part) {   /* the whole frame is soft: say why (rare, always logged) */
++        static int _n; if (_n < 200 && ++_n)
++            fprintf(stderr, "[scene-wide] frame %llu 0x%X: SPU picture %u,%u %ux%u drawn over, not added: copy %s, answered %d, %u,%u-%u,%u, last dropped at %llu%c",
++                    (unsigned long long)s_d3d.frame_count, r->off, x0, y0, dr->rb_w, dr->rb_h, b->valid ? "kept" : "none", b->answered,
++                    b->x0, b->y0, b->x1, b->y1, (unsigned long long)b->dropped, 10);
++    }
+     sw_state(e, 0, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+     sw_state(e, 1, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+     off_rt_transition(slot, D3D12_RESOURCE_STATE_RENDER_TARGET);
+@@ -18367,7 +18392,7 @@ static void sw_spu_picture(const D3D12DrawRecord* dr, ID3D12Resource* up)
+ static void sw_presented(int slot)
+ {
+     const int e = sw_find(s_d3d.off_rt[slot].off);
+-    if (e >= 0) s_sw[e].valid = 0;
++    if (e >= 0) { if (s_sw[e].valid) s_sw[e].dropped = s_d3d.frame_count; s_sw[e].valid = 0; }
+ }
+ 
+ /* Replay: the copy for a readback record. */
+@@ -22098,6 +22123,15 @@ static void render_frame_body_inner(void)
+             int cur_rt = -1;                       /* target A: -1 = backbuffer */
+             int cur_z = -1;                        /* depth-only buffer bound (zb_*), -1 = none */
+             int cur_rtz = -1;                      /* own depth buffer bound with a colour target */
++            /* A batch can end in the middle of a depth-only pass; its other
++             * draws come first in the next one. Binding the buffer again must
++             * not clear what the pass drew so far: in GT6 the shadows of all
++             * that was drawn before the cut were gone for that frame, and as
++             * the cut's place depends on timing they flickered.
++             * RSX_ZB_KEEP_CUT=0: cleared, as before. */
++            static int s_zb_open = -1, zb_keep = -1;
++            if (zb_keep < 0) { const char* e = getenv("RSX_ZB_KEEP_CUT"); zb_keep = !(e && e[0] == '0'); }
++            int zb_cont = zb_keep ? s_zb_open : -1;   /* the buffer still bound when the last batch ended */
+             int cur_has_dsv = 1;                   /* depth buffer bound with it */
+             u32 cur_zeta = 0;                      /* guest depth surface last drawn with */
+             /* Contents of each physical shared DSV survive colour-only and
+@@ -22182,6 +22216,8 @@ static void render_frame_body_inner(void)
+                 int wantm[3];
+                 for (int _m = 0; _m < 3; _m++)
+                     wantm[_m] = dr->rt_mrt[_m] ? off_rt_find(dr->rt_mrt[_m]) : -1;
++                if (zb_cont >= 0 && dr->is_clear && dr->clear_z_flags && dr->zeta_off == s_zb[zb_cont].off)
++                    zb_cont = -1;   /* the title starts a new pass */
+                 int wantz = dr->zonly ? zb_get(dr->zeta_off, dr->rt_w, dr->rt_h) : -1;
+                 static int dk_zeta = -1;
+                 if (dk_zeta < 0) { const char* e = getenv("RSX_DEPTH_KEEP_ZETA"); dk_zeta = !(e && e[0] == '0'); }
+@@ -22239,7 +22275,7 @@ static void render_frame_body_inner(void)
+                     D3D12_RECT zsc = {0, 0, (LONG)s_zb[wantz].w, (LONG)s_zb[wantz].h};
+                     s_d3d.cmd_list->lpVtbl->RSSetViewports(s_d3d.cmd_list, 1, &zvp);
+                     s_d3d.cmd_list->lpVtbl->RSSetScissorRects(s_d3d.cmd_list, 1, &zsc);
+-                    s_d3d.cmd_list->lpVtbl->ClearDepthStencilView(s_d3d.cmd_list, dsv_handle,
++                    if (wantz != zb_cont) s_d3d.cmd_list->lpVtbl->ClearDepthStencilView(s_d3d.cmd_list, dsv_handle,
+                         D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, NULL);
+                     s_zb[wantz].fresh = 0;
+                     if (!s_zb_first) s_zb_first = s_d3d.frame_count;
+@@ -22359,6 +22395,7 @@ static void render_frame_body_inner(void)
+                   }
+                   cur_z = wantz;
+                   cur_rtz = wantrz;
++                  zb_cont = -1;
+                   vp_valid = 0;
+                 }
+                 if (dr->is_clear) {
+@@ -23006,6 +23043,7 @@ static void render_frame_body_inner(void)
+                             dr->cull, dr->blend, 10); } }
+             }
+             #undef D3D_SD_RESET
++            s_zb_open = cur_z;
+             /* The batch may end on the scene target, with the passes that
+              * read its depth coming in the next one. */
+             (void)last_zeta_rt;

@@ -35,6 +35,44 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   `scripts/release/check_installer.py`, `packaging/installer/`, `README.md`,
   `docs/DEV_SETUP.md`, `.gitignore`.
 
+## 2026-12-23 - Soft frames and flickering tree shadows, both from frames cut in two
+
+A frame is handed to the graphics card in about four batches. Where it is cut
+depends on timing, and two pieces of code did not cope with that.
+
+- **Symptom 1.** Now and then one race frame was soft, as if drawn at the old size
+  (about 1 in 75 flips in two runs).
+- **Cause.** `RSX_SCENE_WIDE` hands the SPUs a copy of the scene and adds only what
+  they changed. The copy looks the scene up in a table of recently drawn surfaces
+  (`drawn_note`). It had 16 places and gave up the first of several equally old
+  ones, sometimes the scene itself. Then no copy was made, and the SPUs' small
+  picture replaced the sharp one.
+- **Fix.** 64 places, and the one unused longest goes first
+  (`RSX_DRAWN_SURFACES=16`: that size again).
+- **Symptom 2.** Tree shadows flickered, seen best with the race paused.
+- **Cause.** When a batch ended in the middle of the sun shadow map, the next batch
+  cleared the map before going on, so everything drawn before the cut cast no
+  shadow in that frame.
+- **Fix.** The map is not cleared if the pass goes on from the batch before; the
+  game's own clear still counts (`RSX_ZB_KEEP_CUT=0`: as before).
+- **Checked.** Paused 1080p races. Soft frames: 48 and 55 logged in two runs before,
+  0 in three runs after. Shadow map: a different one in each of four frames before
+  (175,000 to 233,000 texels used), byte for byte the same in four after. In the
+  picture only the game's own blinking arrow still changes. The finished build at
+  720p: no soft frame, nothing in the scene changes. At 21:9 and
+  1080p: over two minutes of racing, no soft frame; shadows not checked paused.
+- **New messages.** `[scene-wide] ... drawn over, not added` (a soft frame) and
+  `[scene-copy] ... not copied` (why). Neither should appear in a race.
+- **Tried, off: a larger shadow map.** `RSX_SHADOW_SCALE=2` draws it at 2048. It
+  costs 0.076 to 0.096 ms of graphics card time a batch (standard error 0.009). In
+  five paused race views at 1080p the scene showed no difference above noise, and
+  in the garage at most 7 of 255 on a few edges. Those race views had few tree
+  shadows, so it may still help elsewhere; the default is 1.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`;
+  `patches/incremental/gt6-frame-cuts.patch`, `gt6-shadow-scale.patch`;
+  `src/gt6_debug_export.cpp`; `scripts/test/drawn_surfaces.py` (new),
+  `scripts/test/surface_format_split.py`.
+
 ## 2026-12-23 - Sharper car reflections: the cube's faces drawn at 512 instead of 256
 
 - **Wanted.** Finer reflections on paint and glass at 1080p and above. GT6 draws

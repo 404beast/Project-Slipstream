@@ -1,0 +1,59 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 75537c4c..1c5f5fb0 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -17229,6 +17229,27 @@ static int zb_get(u32 off, u32 w, u32 h)
+     }
+     return i;
+ }
++/* RSX_SHADOW_SCALE (1, off; 2 to 4): GT6's sun shadows come from one 1024x1024 map
++ * (a depth-only pass), blurred by two more such passes through a second one.
++ * All of them are made this many times larger each way; draws keep the title's
++ * pixels and are scaled like those of any enlarged surface (gw, gh), and the
++ * programs read the map by coordinates from 0 to 1. Off: 2 cost about 0.09 ms
++ * of GPU time a batch at 1080p and five paused race views looked the same. */
++static int zb_shadow_scale(u32 w, u32 h)
++{
++    static int k = -1;
++    if (k < 0) { const char* e = getenv("RSX_SHADOW_SCALE"); k = e ? atoi(e) : 1; if (k < 1) k = 1; if (k > 4) k = 4; }
++    return w == 1024u && h == 1024u ? k : 1;
++}
++/* zb_get for a depth-only pass and for the units that read what it drew. */
++static int zb_get_pass(u32 off, u32 w, u32 h)
++{
++    const u32 k = (u32)zb_shadow_scale(w, h);
++    if (k == 1u) return zb_get(off, w, h);
++    const int i = zb_get_impl(off, w * k, h * k);
++    if (i >= 0 && s_zb[i].w == w * k && s_zb[i].h == h * k) { s_zb[i].gw = w; s_zb[i].gh = h; }
++    return i;
++}
+ /* The guest size a target or depth surface holds (native scaling). */
+ static u32 rt_gw(int i) { const OffRT* r = &s_d3d.off_rt[i]; return r->gw ? r->gw : uw_guest_w(r->w, r->h); }
+ static u32 rt_gh(int i) { const OffRT* r = &s_d3d.off_rt[i]; return r->gh ? r->gh : uw_guest_h(r->w, r->h); }
+@@ -21489,7 +21510,7 @@ static void render_frame_body_inner(void)
+             if (zb_on() && dr->tex[_u].set && !dr->tex[_u].depth && texture_can_alias_rt(dr->tex[_u].local) && !dr->tex[_u].cube &&
+                 (dr->tex[_u].fmt & 0x9Fu) >= 0x90 && (dr->tex[_u].fmt & 0x9Fu) <= 0x93) {
+                 int z = zb_find(dr->tex[_u].raw);
+-                if (z < 0) z = zb_get(dr->tex[_u].raw, dr->tex[_u].w, dr->tex[_u].h);
++                if (z < 0) z = zb_get_pass(dr->tex[_u].raw, dr->tex[_u].w, dr->tex[_u].h);
+                 if (z >= 0) {
+                     dr->tex_shd |= (u16)(1u << _u);
+                     srv_write(wslot, s_zb[z].res, DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+@@ -21503,7 +21524,7 @@ static void render_frame_body_inner(void)
+             if (x16_depth_on() && dr->tex[_u].w > 1 && !dr->tex[_u].depth && !dr->tex[_u].cube &&
+                 texture_can_alias_rt(dr->tex[_u].local) && (dr->tex[_u].fmt & 0x9Fu) == 0x94) {
+                 int z = zb_find(dr->tex[_u].raw);
+-                if (z < 0) z = zb_get(dr->tex[_u].raw, dr->tex[_u].w, dr->tex[_u].h);
++                if (z < 0) z = zb_get_pass(dr->tex[_u].raw, dr->tex[_u].w, dr->tex[_u].h);
+                 if (z >= 0) {
+                     dr->tex_x16 |= (u16)(1u << _u);
+                     srv_write(wslot, s_zb[z].res, DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+@@ -22218,7 +22239,7 @@ static void render_frame_body_inner(void)
+                     wantm[_m] = dr->rt_mrt[_m] ? off_rt_find(dr->rt_mrt[_m]) : -1;
+                 if (zb_cont >= 0 && dr->is_clear && dr->clear_z_flags && dr->zeta_off == s_zb[zb_cont].off)
+                     zb_cont = -1;   /* the title starts a new pass */
+-                int wantz = dr->zonly ? zb_get(dr->zeta_off, dr->rt_w, dr->rt_h) : -1;
++                int wantz = dr->zonly ? zb_get_pass(dr->zeta_off, dr->rt_w, dr->rt_h) : -1;
+                 static int dk_zeta = -1;
+                 if (dk_zeta < 0) { const char* e = getenv("RSX_DEPTH_KEEP_ZETA"); dk_zeta = !(e && e[0] == '0'); }
+                 int depth_ms = want >= 0 && s_d3d.off_rt[want].ms != NULL;
