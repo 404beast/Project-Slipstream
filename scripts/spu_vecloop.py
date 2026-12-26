@@ -21,6 +21,15 @@ is worked out one pass after the other. Reads of later passes come before the
 writes of earlier ones; the copy looks on entry whether a write could hit such
 a read, and leaves the loop to the one-pass copy if so.
 
+What costs time in it is keeping values: there are three to five times more than
+host registers. So its round is written twice with "newest" and "the one
+before" trading names, where one round would copy each value (swapped); a long
+loop is cut in two stages, not three; counters used only in addresses are plain
+numbers; two neighbouring lines are read and written as one of 32 bytes; and
+pairs of operations whose middle value nothing else sees become one (clamp, rfi).
+Shuffle controls from a table are checked once, on entry (v_table). Every result
+is the same as the one-pass copy's.
+
 GT6_SPU_VECLOOP at run time: 2 two passes at once (default), 1 one pass, 0 off;
 off without AVX2 + FMA.
 Only with the local-store probes compiled out (SPU_LS_NO_PROBES, the default).
@@ -42,8 +51,9 @@ END = "/* spu_vecloop end */"
 MIN_PASSES = 8      # below this, setting up costs more than it saves
 MIN_WIDE = 24       # the same for two passes at once
 STAGES = 3          # see emit_wide
+LONG = 100          # operations from which a loop is cut in two: more stages keep more values than fit in registers
 KEEP = 16384        # bytes of a loop's output it can put back
-COST = dict(rd=8, fm=3, fa=3, fs=3, fma=4, fms=4, fnms=4, cuflt=8, cfltu=12, frest=8, fi=14, sumb=6, shufb=4,
+COST = dict(rd=8, clamp=12, rfi=16, shuft=3, fm=3, fa=3, fs=3, fma=4, fms=4, fnms=4, cuflt=8, cfltu=12, frest=8, fi=14, sumb=6, shufb=4,
             gb=8, absdb=2, clgt=3, clgth=3, selb=2, rotqbii=2, shlqbii=2)   # cycles, roughly; others 1
 R = r"ctx->gpr\[(\d+)\]"
 TWO = "fm fa fs fi a ah sfh avgb absdb clgt clgth sumb".split()
@@ -141,6 +151,20 @@ def emit_wide(name, code, counter, plain):
     old = {r: origin((i, 0)) for r, i in last.items()}      # what each register holds after a pass
     src = [{r: origin(s) for r, s in v.items()} for v in src]
     num = [i for i in num if i not in copy]
+    carried = sorted({r for r in range(128) if any(f"g{r}" in re.findall(r"\bg\d+\b", " ".join(a)) and r in last and
+                                                   r not in {d for d, _, _ in st[:i]} for i, (_, _, a) in enumerate(st))})
+    # Two operations of which nothing else sees the value between them become one:
+    # a float made a clamped number and that a float again, and the two steps of one over a number
+    for i in list(num):
+        s = src[i].get(int(st[i][2][-1 if st[i][1] == "fi" else 0][1:])) if st[i][1] in ("cuflt", "fi") else None
+        if s and st[s[0]][1] == {"cuflt": "cfltu", "fi": "frest"}[st[i][1]] and all(old[r][0] != s[0] for r in carried) and \
+                sum(v is not None and v[0] == s[0] for k in num for v in src[k].values()) == 1:
+            (r, t), = src[s[0]].items()
+            if t and (st[i][1] == "cuflt" or src[i][int(st[i][2][0][1:])] == (t[0], t[1] + s[1])):
+                src[i] = {r: (t[0], t[1] + s[1])}
+                st[i] = (st[i][0], "rfi", [f"g{r}"]) if st[i][1] == "fi" else \
+                    (st[i][0], "clamp", [f"g{r}", st[s[0]][2][1], st[i][2][1]])
+                num.remove(s[0])
     after = {i: {s[0] for s in src[i].values() if s} for i in num}
     reach = {}
     for i in num:
@@ -169,6 +193,10 @@ def emit_wide(name, code, counter, plain):
                     steady[i] = (b[0], b[1] + s[1], b[2] + int(args[1], 0))
         return steady[i]
     step = lambda i: int(st[i][2][-1], 0)
+    # Of these only addresses are made, from the plain numbers b<i>: what they are at the end is worked out there
+    quiet = {i for i in num if line(i) == (i, 0, 0) and
+             all(st[k][1] in ("rd", "wr") and f"W0(g{r})" in st[k][2][0] and (st[k][1] == "rd" or st[k][2][1] != f"g{r}")
+                 for k in num if k != i for r, v in src[k].items() if v and v[0] == i)}
 
     def parts(i):
         """The terms of an address: (C text or None, statement it comes from, passes behind, plus)."""
@@ -206,9 +234,13 @@ def emit_wide(name, code, counter, plain):
         if st[i][1] == "wr":
             start[i] = max(start[i], 1 + max(start[j] for j in num if st[j][1] == "rd"))
     writes = [i for i in num if st[i][1] == "wr"]
+    order_of = lambda i: sorted((p[1], step(p[1])) for p in parts(i) if p[1] is not None and p[2] is not None)
+    # reads whose second pass is the line after the first's: one of 32 bytes
+    whole = {i for i in num if st[i][1] == "rd" and [n for _, n in order_of(i)] == [16] and
+             all(p[1] is None or p[2] is not None for p in parts(i))}
     for i in writes:    # and the writes together, in their order
         start[i] = max(start[j] for j in writes)
-    length = -(-span // STAGES)
+    length = -(-span // (min(STAGES, 2) if len(num) >= LONG else STAGES))
     stage = {i: start[i] // length for i in num}
     depth = max(stage.values()) + 1
     order = sorted((i for i in num if group.get(i, (i,))[0] == i), key=lambda i: (start[i] % length, i))
@@ -262,7 +294,7 @@ def emit_wide(name, code, counter, plain):
     # table look-up lies within the table's reach. Where that reach is not known beforehand, the largest look-up
     # is noted on the way; if it turns out that a write could have hit the table, what was written is put back.
     checks, late, noted = [], [], set()
-    steps = lambda i: sorted((p[1], step(p[1])) for p in parts(i) if p[1] is not None and p[2] is not None)
+    steps = order_of
     for w in writes:
         if len(steps(w)) != 1 or steps(w)[0][1] != 16 or any(p[1] is not None and p[2] is None for p in parts(w)):
             raise ValueError("a write does not go up by 16 every pass")
@@ -282,6 +314,27 @@ def emit_wide(name, code, counter, plain):
             else:
                 raise ValueError("a read's address cannot be told from the writes'")
 
+    # Two passes' writes go out as one of 32 bytes, all of the first write before the second's: the same, unless
+    # one write's second line is another's first. And nothing of 32 bytes may run over the end of local store.
+    checks += [f"v_next({address(a, 0)}, {address(b, 0)})" for n, a in enumerate(writes) for b in writes[n + 1:]]
+    checks += [f"v_over({address(i, 0)}, 32 * pairs)" for i in sorted(whole) + writes]
+    checks = list(dict.fromkeys(checks))
+    # Shuffle controls that come out of a table of up to 16 lines: looked at on entry for constant bytes (0x80 and
+    # up; a table with one is left to the other copies) and taken from a copy made ready for v2_shuft
+    tables = {}
+    for i in num:
+        uses = [k for k in num for v in src[k].values() if v and v[0] == i]
+        if st[i][1] == "rd" and i not in whole and uses and all(old[r][0] != i for r in carried) and \
+                all(st[k][1] == "shufb" and [src[k][int(a[1:])] is not None and src[k][int(a[1:])][0] == i for a in st[k][2]] == [False, False, True] for k in uses):
+            ps = list(parts(i))
+            free = [p for p in ps if p[1] is not None and p[2] is None]
+            m = most(i, free[0][1]) if len(free) == 1 and all(p[1] is None for p in ps if p is not free[0]) else None
+            if m is not None and m < 256:
+                tables[i] = (" + ".join(p[0] for p in ps if p[0]), free[0][1])
+                for k in uses:
+                    st[k] = (st[k][0], "shuft", st[k][2])
+    tabs = list(dict.fromkeys(t for t, _ in tables.values()))
+    checks += [f"!v_table(ls, {t}, t{n})" for n, t in enumerate(tabs)]
     if noted & set(group):
         raise ValueError("a table look-up by a running value")
     def turn(q, go):
@@ -291,7 +344,7 @@ def emit_wide(name, code, counter, plain):
             out.append((j, [(h, f"x{j}_{h} = x{j}_{h - 1};") for h in range(9, 0, -1)]))   # cut to what is kept, below
             out.append(f"x{j}_0 = {text};")
             at[j] += 1
-        for i in (i for i in order if go(stage[i])):
+        for i in (i for i in order if go(stage[i]) and i not in quiet):
             d, op, args = st[i]
             p = q - stage[i]
             put = lambda i, t=None: ", ".join(value(i, int(a[1:]), p, t) if re.fullmatch(r"g\d+", a) else a if t is not None else a.replace("P", "Q")
@@ -300,6 +353,10 @@ def emit_wide(name, code, counter, plain):
                 out += [f"const __m128i y{m}_{t} = v_{st[m][1]}({put(m, t)});" for t in (0, 1) for m in group[i]]
                 for m in group[i]:
                     made(m, f"v2_two(y{m}_0, y{m}_1)")
+            elif i in tables:
+                made(i, "v2_two(" + ", ".join(f"t{tabs.index(tables[i][0])}[W0({value(i, tables[i][1], p, t)}) >> 4]" for t in (0, 1)) + ")")
+            elif i in whole:
+                made(i, f"v2_rd2({address(i, 0, p)})")
             elif op == "rd":
                 made(i, f"v2_rd({address(i, 0, p)}, {address(i, 1, p)})")
             elif op != "wr":
@@ -308,18 +365,41 @@ def emit_wide(name, code, counter, plain):
                     out.append(f"m{i} = _mm256_max_epu32(m{i}, x{i}_0);")
             elif i == writes[0]:
                 out += [f"const __m256i s{w} = v2_sw({value(w, int(st[w][2][1][1:]), p)});" for w in writes]
-                out += [f"v_put({address(w, t, p)}, v2_{t}(s{w}));" for t in (0, 1) for w in writes]
+                out += [f"v2_put({address(w, 0, p)}, s{w});" for w in writes]
         return out + [f"b{b} += (uint32_t)({2 * step(b)});" for b in num if line(b) == (b, 0, 0)]
 
     # the first rounds have only the first stages to do, the last ones only the last
     rounds = [turn(q, lambda k: k <= q) for q in range(depth - 1)] + [turn(depth - 1, lambda k: True)] + \
         [turn(depth - 1 + q, lambda k: k >= q) for q in range(1, depth)]
-    carried = sorted({r for r in range(128) if any(f"g{r}" in re.findall(r"\bg\d+\b", " ".join(a)) and r in last and
-                                                   r not in {d for d, _, _ in st[:i]} for i, (_, _, a) in enumerate(st))})
     if counter not in carried:
         raise ValueError("the counter is not carried")
     # the pass that always follows writes every other register before it reads it
-    back = [f"ctx->gpr[{r}] = v_out(v2_{1 - old[r][1] % 2}({pair(old[r][0], depth - 1 - old[r][1] // 2)}));" for r in carried]
+    back = [f"ctx->gpr[{r}] = v_out(_mm_add_epi32(z{old[r][0]}, _mm_set1_epi32((int)((passes - {old[r][1]}u) * (uint32_t)({step(old[r][0])})))));"
+            if old[r][0] in quiet else
+            f"ctx->gpr[{r}] = v_out(v2_{1 - old[r][1] % 2}({pair(old[r][0], depth - 1 - old[r][1] // 2)}));" for r in carried]
+    # The loop's own round, twice. In a round "newest" is copied to "the one before", mostly a load and a store
+    # as there are far more values than host registers. The two names trade places instead, so no copy is left
+    # for values kept one round, and after the second round every name is back where it was.
+    def swapped(q, now):
+        out, new = [], None
+        for e in q:
+            if not isinstance(e, str):
+                new = e[0]
+                for h in range(kept[new], 1, -1):
+                    out.append(f"x{new}_{now.get((new, h), h)} = x{new}_{now.get((new, h - 1), h - 1)};")
+                if kept[new]:
+                    now[new, 0], now[new, 1] = now.get((new, 1), 1), now.get((new, 0), 0)
+                continue
+            if new is not None:
+                if not e.startswith(f"x{new}_0 = ") or re.search(rf"\bx{new}_", e[4:]):
+                    raise ValueError("a value is made from itself")
+                new = None
+            out.append(re.sub(r"\bx(\d+)_(\d+)\b", lambda m: f"x{m[1]}_{now.get((int(m[1]), int(m[2])), m[2])}", e))
+        return out
+    now = {}
+    twice = [swapped(rounds[depth - 1], now), swapped(rounds[depth - 1], now)]
+    if any(h != v for (_, h), v in now.items()):
+        raise ValueError("the names do not come back after two rounds")
     rounds = [[l for e in q for l in ([e] if isinstance(e, str) else [t for h, t in e[1] if h <= kept[e[0]]])] for q in rounds]
     text = "\n".join([l for q in rounds for l in q] + checks + late)
     bases = sorted({int(b) for b in re.findall(r"\bb(\d+)\b", text)})
@@ -340,16 +420,20 @@ def emit_wide(name, code, counter, plain):
             *(f"    const __m256i G{r} = v2_all(g{r});" for r in plainly if re.search(rf"\bG{r}\b", text)),
             *(f"    const v_shuf P{r} = v_prep(g{r}); const v2_shuf Q{r} = v2_prep(P{r});" for r in fixed),
             *([f"    if (!({' & '.join(plain)})) return;"] if plain else []),
+            *(["    const uint32_t passes = 2 * pairs;"] if quiet else []),
+            *(f"    const __m128i z{i} = v_in(ctx->gpr[{st[i][0]}]);" for i in sorted(quiet)),
             *(f"    uint32_t b{b} = ctx->gpr[{st[b][0]}]._u32[0];" for b in bases),
+            *(f"    __m128i t{n}[16];" for n in range(len(tabs))),
             f"    if (pairs < {depth}" + "".join(f"\n        || {c}" for c in checks) + ") return;",
             *(["    const uint32_t wrote = 32 * pairs;",
                *(f"    const uint32_t w{w} = V_AT({address(w, 0)}); uint8_t old{w}[{KEEP}];" for w in writes),
                f"    if (wrote > {KEEP}" + "".join(f" || w{w} + wrote > SPU_LS_SIZE" for w in writes) + ") return;",
                *(f"    memcpy(old{w}, ls + w{w}, wrote);" for w in writes),
                *(f"    __m256i m{j} = _mm256_setzero_si256();" for j in sorted(noted))] if late else []),
-            *(f"    __m256i " + ", ".join(f"x{j}_{h} = {first(j, h)}" for h in range(kept[j] + 1)) + ";" for j in sorted(kept)),
+            *(f"    __m256i " + ", ".join(f"x{j}_{h} = {first(j, h)}" for h in range(kept[j] + 1)) + ";" for j in sorted(kept) if j not in quiet),
             *(l for q in rounds[:depth - 1] for l in block(q)),
-            f"    for (pairs -= {depth - 1}; pairs; pairs--)", *block(rounds[depth - 1]),
+            f"    pairs -= {depth - 1};", "    if (pairs & 1)", *block(rounds[depth - 1]),
+            "    for (pairs /= 2; pairs; pairs--) {", *(l for q in twice for l in block(q)), "    }",
             *(l for q in rounds[depth:] for l in block(q)),
             *([f"    if ({' || '.join(late)}) {{", *(f"        memcpy(ls + w{w}, old{w}, wrote);" for w in writes),
                "        return;", "    }"] if late else []),

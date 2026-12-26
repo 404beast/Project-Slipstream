@@ -2,6 +2,50 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Faster: the two picture loops again (15% less time a pass)
+
+- **Symptom.** A race frame is a chain: the five picture jobs (4.7 to 4.9 ms),
+  recording and copying the scene (about 4 ms), the main thread (about 7 ms). The
+  jobs' own code spends 88% of its time in the two loops of 2026-12-23.
+- **Cause.** A third of the loops' instructions only moved values to and from the
+  stack: a round keeps 76 to 137 values, the processor has 16 registers. 53 of
+  them were plain "newest becomes the one before" copies.
+- **Fix**, all in the generator `scripts/spu_vecloop.py`:
+  - The round is written twice and the two names trade places: no copy left for
+    values kept one round.
+  - The longer loop is cut in two stages instead of three; fewer values are alive.
+  - Counters that only make addresses are plain numbers, not vectors.
+  - Two neighbouring lines are read and written at once (32 bytes). Checked on
+    entry: no run over the end of local store, no two writes one line apart.
+  - A float made a clamped number and a float again is one operation, and so are
+    the two steps of one over a number (`v2_clamp`, `v2_rfi`): the same bits.
+  - Shuffle patterns from a table of 16 are checked once a row, not at every use.
+- **Offline**, 96 recordings of each loop, three runs each, nothing else running:
+  28.0 to 23.9 ns a pass, and 13.9 to 11.9.
+- **In a race**, 1080p, both versions in one program taking turns every second:
+
+  | Course | picture job | frame |
+  |---|---|---|
+  | city | 5.43 to 4.67 ms | 19.4 to 18.6 ms |
+  | outdoor | 5.55 to 4.71 ms | 17.9 to 17.6 ms |
+  | kart hall | 5.15 to 4.37 ms | 20.2 to 19.4 ms |
+
+  No errors, pictures right.
+- **Checked.** Registers and local store are identical to the one-pass copy's in all
+  1,152 cases. `scripts/test/spu_vecloop.py`: 166 million operations and 4,000 states
+  of a made-up loop with all of the above, 0 differ.
+- **Failed on the way**, found by that test before any race: one over minus zero lost
+  its sign; and numbers of 2^93 and up gave another last digit, because a product in
+  the original falls below the smallest number there. Those go the long way now.
+- **Looked at, not done.** Telling the compiler to schedule for Zen 3: 0.5%. The
+  processor model (`llvm-mca`) promised 28% and 21%; it takes stack traffic for
+  dearer than it is, so only timings count. Packing the main thread's functions by
+  use: 80% of its time is in 439 functions of 2.9 MB, which would fill as many pages
+  as it touches now.
+- **To test.** Race at 1080p: same picture. If edges look wrong, `GT6_SPU_VECLOOP=1`.
+  An existing checkout needs `python scripts/spu_vecloop.py` and a build.
+- **Files.** `scripts/spu_vecloop.py`, `src/gt6_spu_vec.h`, `scripts/test/spu_vecloop.py`.
+
 ## 2026-12-26 - Faster: races at 1080p, less waiting between threads
 
 City, kart hall and outdoor races at 1080p, with the test settings.

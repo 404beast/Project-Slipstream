@@ -35,6 +35,9 @@ loc_00001000:
         ctx->gpr[14] = spu_cuflt(ctx->gpr[11], 163);
         ctx->gpr[15] = spu_fma(ctx->gpr[14], ctx->gpr[21], ctx->gpr[22]);
         ctx->gpr[16] = spu_cfltu(ctx->gpr[15], 141);
+        ctx->gpr[32] = spu_cfltu(ctx->gpr[14], 141);
+        ctx->gpr[33] = spu_cuflt(ctx->gpr[32], 123);
+        ctx->gpr[16] = spu_a(ctx->gpr[16], ctx->gpr[33]);
         ctx->gpr[13] = spu_absdb(ctx->gpr[16], ctx->gpr[10]);
         ctx->gpr[26] = spu_shufb(ctx->gpr[10], ctx->gpr[10], ctx->gpr[25]);
         ctx->gpr[26] = spu_ls_read128(ctx, ctx->gpr[27]._u32[0] + ctx->gpr[26]._u32[0]);
@@ -43,6 +46,15 @@ loc_00001000:
         ctx->gpr[4] = spu_ai(ctx->gpr[4], -1);
         ctx->gpr[17] = spu_selb(ctx->gpr[17], ctx->gpr[16], ctx->gpr[20]);
         ctx->gpr[17] = spu_ah(ctx->gpr[17], ctx->gpr[19]);
+        ctx->gpr[34] = spu_gb(ctx->gpr[10]);
+        ctx->gpr[34] = spu_rotqbii(ctx->gpr[34], 4);
+        ctx->gpr[35] = spu_ls_read128(ctx, ctx->gpr[36]._u32[0] + ctx->gpr[34]._u32[0]);
+        ctx->gpr[37] = spu_shufb(ctx->gpr[10], ctx->gpr[12], ctx->gpr[35]);
+        ctx->gpr[38] = spu_frest(ctx->gpr[15]);
+        ctx->gpr[39] = spu_fi(ctx->gpr[15], ctx->gpr[38]);
+        ctx->gpr[17] = spu_a(ctx->gpr[17], ctx->gpr[37]);
+        ctx->gpr[39] = spu_cfltu(ctx->gpr[39], 160);
+        ctx->gpr[17] = spu_ah(ctx->gpr[17], ctx->gpr[39]);
         ctx->gpr[30] = spu_rotqbii(ctx->gpr[29], 0);
         ctx->gpr[29] = spu_ai(ctx->gpr[28], 0);
         ctx->gpr[28] = spu_rotqbii(ctx->gpr[3], 0);
@@ -77,7 +89,12 @@ def main_c():
     chk.append('{ v_shuf p = v_prep(C); v2_shuf q = v2_prep(p);' + "".join(
         f' W("{o}", v2_{o}(A2, B2, q), v_{o}(A, B, p), v_{o}(B, C, p));' for o in ("shufp", "shufz")) + "".join(
         f' W("{o}", v2_{o}(A2, q), v_{o}(A, p), v_{o}(B, p));' for o in ("shufs", "shufsz")) + ' }')
+    # a number and back as one operation, for every pair of scales the loops can name
+    chk += [f'W("clamp", v2_clamp(A2, {n}, {m}), v_cuflt(v_cfltu(A, {n}), {m}), v_cuflt(v_cfltu(B, {n}), {m}));'
+            for n in IMM["cfltu"] for m in IMM["cuflt"]]
     chk.append('{ u128 e = spu_frest(a); T("frest+fi", held(spu_fi(a, e)), v_fi(A, v_in(e))); T("fi", held(spu_fi(a, b)), v_fi(A, B)); }')
+    chk.append('T("rfi", v_out(v_fi(A, v_frest(A))), v_rfi(A)); W("rfi", v2_rfi(A2), v_rfi(A), v_rfi(B));')
+    chk.append('{ const __m128i c3 = _mm_and_si128(C, _mm_set1_epi8(0x7F)), x3 = _mm_xor_si128(c3, _mm_set1_epi8(3)); W("shuft", v2_shuft(A2, B2, v2_all(x3)), v_shufb(A, B, c3), v_shufb(B, C, c3)); }')
     return '''#include "spu_context.h"
 #include "spu_helpers.h"
 #include "HDR"
@@ -120,6 +137,7 @@ int main(void) {
         if (t % 5 == 1) x.gpr[31]._u32[0] = x.gpr[5]._u32[0] + 16 * (rn() % 24) - 128;      /* output on input */
         if (t % 5 == 2) x.gpr[27]._u32[0] = x.gpr[3]._u32[0] + x.gpr[31]._u32[0] + 16 * (rn() % 120) - 960;    /* on the table */
         for (uint32_t i = 0; i < SPU_LS_SIZE; i += 4) { uint32_t r = rn(); memcpy(x.ls_store + i, &r, 4); }
+        x.gpr[36]._u32[0] = rn(); if (t % 16) for (int i = 0; i < 256; i++) x.ls_store[(((x.gpr[36]._u32[0] & SPU_LS_MASK & ~15u) + i) & SPU_LS_MASK)] &= 0x7F;   /* the shuffles' table */
         x.ls = x.ls_store; memcpy(&z, &x, sizeof x); plain(&x); ln++;
         for (g_gt6_spu_vecloop = 1; g_gt6_spu_vecloop <= 2; g_gt6_spu_vecloop++) {
             memcpy(&y, &z, sizeof y); y.ls = y.ls_store; hooked(&y);
