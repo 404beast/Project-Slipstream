@@ -1,0 +1,13 @@
+diff --git a/libs/video/rsx_fp_interp_backend.inc b/libs/video/rsx_fp_interp_backend.inc
+index d1018082..29cc12e8 100644
+--- a/libs/video/rsx_fp_interp_backend.inc
++++ b/libs/video/rsx_fp_interp_backend.inc
+@@ -943,7 +943,7 @@ static int fp_interp_ssaa(void)
+  * a specialized pipeline that is still compiling. Both default off. */
+ static int interp_flag(const char* name, int* cache)
+ {
+-    if (*cache < 0) { const char* e = getenv(name); *cache = e && e[0] == '1'; }
++    if (*cache < 0) { const char* e = (getenv)(name); *cache = e && e[0] == '1'; }   /* not the per-site cache: two names */
+     return *cache;
+ }
+ static int interp_pso_disk(void) { static int c = -1; return interp_flag("RSX_SHADER_INTERP_PSO_DISK", &c); }

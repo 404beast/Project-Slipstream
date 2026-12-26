@@ -22,11 +22,14 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
 - **Wrong turn.** The first pictures were white: a helper read every setting through one
   `getenv`, and `getenv_cache.h` keeps one name per call site, so all returned `RSX_AO`'s
   value and the test view was on. `(getenv)(name)` goes round the cache; the test checks it.
+  The interpreter's `RSX_SHADER_INTERP_PSO_DISK` and `_ASYNC` (both off) had the same slip;
+  put right (compiled, not run).
 - **Seen on the way.** The outside and cockpit views run at 57 to 58 FPS in London, with and
   without the shadows. Not looked into.
 - **How to test.** Any race from behind the car: press F1, VIDEO, switch Contact shadows off
   and on, and look at the ground by the tyres and at the foot of the barriers.
-- **Files.** Runtime `libs/video/rsx_ao.inc` (new), `libs/video/rsx_d3d12_backend.c`;
+- **Files.** Runtime `libs/video/rsx_ao.inc` (new), `libs/video/rsx_d3d12_backend.c`,
+  `libs/video/rsx_fp_interp_backend.inc`;
   `src/main.cpp`, `src/gt6_settings*`, `src/gt6_debug_export.cpp`, `launcher/`,
   `scripts/test/contact_shadows.py`, `scripts/test/recomplauncher_manifest.py`.
 
