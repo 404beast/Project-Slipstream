@@ -18,6 +18,7 @@ def test_86_cull_front_face():
     end = backend.index("static u32 rsx_blend_key(", start)
     snippet = backend[start:end]
 
+    (ROOT / "scratch").mkdir(exist_ok=True)   # absent in a fresh checkout
     work = Path(tempfile.mkdtemp(prefix="test-86-", dir=ROOT / "scratch"))
     (work / "cull_key.inc").write_text(snippet, encoding="utf-8")
     (work / "test.c").write_text(

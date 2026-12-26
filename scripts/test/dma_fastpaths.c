@@ -38,6 +38,8 @@ int g_spu_line_hist;   /* SPU_LINE_HIST: off */
 void spu_line_hist_rec(int k, uint32_t ea, uint32_t n, uint32_t pc, uint32_t id) { abort(); }
 void (*g_spu_vram_hook)(uint32_t, uint32_t);   /* no display buffer here */
 void gcm_label_log(char k, uint32_t off, uint32_t val, uint32_t at) {}
+volatile int g_spu_gate_on;   /* RSX_READBACK_MODE=2: off */
+void (*g_spu_gate_hook)(uint32_t, uint32_t);
 void spu_halt(spu_context* c) { fprintf(stderr, "unexpected halt\n"); abort(); }
 
 static uint32_t seed = 0x12345678, hash = 2166136261u;

@@ -37,6 +37,7 @@ def test_90_rs_dpad_and_speed_hotkeys():
     end = pad_c.index("void cellPad_poll(void)", start)
     helpers = pad_c[start:end]
 
+    (ROOT / "scratch").mkdir(exist_ok=True)   # absent in a fresh checkout
     work = Path(tempfile.mkdtemp(prefix="test-90-", dir=ROOT / "scratch"))
     (work / "rs_dpad.inc").write_text(helpers, encoding="utf-8")
     (work / "test.c").write_text(

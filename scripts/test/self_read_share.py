@@ -101,6 +101,7 @@ def test_rule():
     src = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
     start = src.index("typedef struct { ID3D12Resource* res; u32 ep; float vp[4]; D3D12_RECT sc; u64 seq; u16 units; u8 valid; } SelfLast;")
     end = src.index("/* RSX_SELF_DIRTY=2: target and snapshot into one readback buffer", start)
+    (ROOT / "scratch").mkdir(exist_ok=True)   # absent in a fresh checkout
     work = Path(tempfile.mkdtemp(prefix="self-share-", dir=ROOT / "scratch"))
     (work / "t.c").write_text(HARNESS.replace("SOURCE", src[start:end]), encoding="utf-8")
     cc = compiler()

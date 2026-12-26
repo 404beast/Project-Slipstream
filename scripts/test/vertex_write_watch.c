@@ -106,7 +106,7 @@ static void cache_tests(int mode)
 {
     s_vc = calloc(VC_N, sizeof(*s_vc));
     s_vper_mirror = malloc(VPER_BYTES);
-    s_vraw_mapped = malloc(3 * VRAW_BYTES);
+    s_vraw_mapped = malloc((FRAME_SETS + 1) * VRAW_BYTES);
     CHECK(s_vc && s_vper_mirror && s_vraw_mapped);
     GfStream stream = {16, 0, 0x8000, 0x8010};
     GfPlace pl;
@@ -114,14 +114,14 @@ static void cache_tests(int mode)
     CHECK(!vc_place(&stream, 0, 127, &pl));
     ++s_vc_frame;
     CHECK(vc_place(&stream, 0, 127, &pl));
-    CHECK(!memcmp(s_vper_mirror + pl.dst - 2 * VRAW_BYTES, vm_base + 0x8000, 2048));
+    CHECK(!memcmp(s_vper_mirror + pl.dst - FRAME_SETS * VRAW_BYTES, vm_base + 0x8000, 2048));
     CHECK(vc_place(&stream, 0, 127, &pl));
     if (mode) CHECK(s_vwatch_hits > 0);
     /* Reach the legacy eight-clean-frame threshold, then mutate mid-frame. */
     for (int i = 0; i < 12; ++i) { ++s_vc_frame; CHECK(vc_place(&stream, 0, 127, &pl)); }
     vm_base[0x8010] = 0xA9;
     CHECK(vc_place(&stream, 0, 127, &pl));
-    if (mode) CHECK(s_vper_mirror[pl.dst - 2 * VRAW_BYTES + 16] == 0xA9);
+    if (mode) CHECK(s_vper_mirror[pl.dst - FRAME_SETS * VRAW_BYTES + 16] == 0xA9);
     /* Stream B resets a page shared with A. The real cache must invalidate A. */
     GfStream other = {16, 0, 0x8800, 0x8810};
     CHECK(!vc_place(&other, 0, 7, &pl)); ++s_vc_frame;
@@ -129,7 +129,7 @@ static void cache_tests(int mode)
     vm_base[0x8030] = 0xB7;
     CHECK(vc_place(&other, 0, 7, &pl));
     CHECK(vc_place(&stream, 0, 127, &pl));
-    if (mode) CHECK(s_vper_mirror[pl.dst - 2 * VRAW_BYTES + 48] == 0xB7);
+    if (mode) CHECK(s_vper_mirror[pl.dst - FRAME_SETS * VRAW_BYTES + 48] == 0xB7);
 
     /* Non-contiguous IO pages and a clean remap: save/compare exact ranges. */
     RsxWwRange ranges[RSX_WW_RANGES];
@@ -149,13 +149,13 @@ static void cache_tests(int mode)
         CHECK(vc_place(&mapped, 0, 7, &pl));
         mappings[0] = 0x200000; /* no writes after this remap */
         CHECK(vc_place(&mapped, 0, 7, &pl));
-        CHECK(s_vper_mirror[pl.dst - 2 * VRAW_BYTES] == 0x62);
+        CHECK(s_vper_mirror[pl.dst - FRAME_SETS * VRAW_BYTES] == 0x62);
         mappings[0] = 0;
         /* API failure must use byte comparisons even for a formerly stable entry. */
         rsx_ww_fail(&s_vwatch);
         vm_base[0x210000] = 0x73;
         CHECK(vc_place(&mapped, 0, 7, &pl));
-        CHECK(s_vper_mirror[pl.dst - 2 * VRAW_BYTES] == 0x31);
+        CHECK(s_vper_mirror[pl.dst - FRAME_SETS * VRAW_BYTES] == 0x31);
         CHECK(!s_vwatch_bad);
     }
     vc_watch_stats();

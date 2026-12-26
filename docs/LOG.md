@@ -2,6 +2,19 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Tests that failed in a fresh checkout, or had fallen behind the runtime
+
+- **Symptom.** `self_read_share`, `fg_refresh_guard`, `issues_85_88` and `issues_89_91` stopped
+  at once in a fresh checkout. `dma_fastpaths` and `vertex_write_watch` failed everywhere.
+- **Cause.** The first four put their work in `scratch/`, which is not in the repository. The
+  other two had not followed the runtime: three frame sets instead of two, a 28th probe switch
+  (`SPU_POISON_DMA`), and two variables of the SPU write gate the DMA test did not have.
+- **Fix.** The folder is made when it is missing; `vertex_write_watch` takes the number of frame
+  sets from the source; the DMA test knows the switch and has the two variables.
+- **Checked.** All six pass here; the first four also pass outside the working folder
+  (`issues_85_88` and `issues_89_91` in an export of the commit).
+- **Files.** Those six in `scripts/test/`, and `dma_fastpaths.c`, `vertex_write_watch.c`.
+
 ## 2026-12-26 - Fixed: some race frames were soft
 
 - **Symptom.** Now and then a whole race frame at the old, lower size, with `[scene-wide] ... drawn

@@ -38,6 +38,7 @@ def test_fit_table():
     src = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
     start = src.index("static u32 fg_fit_for_hz(u32 hz)")
     end = src.index("static u32 fg_refresh_fit(void)", start)
+    (ROOT / "scratch").mkdir(exist_ok=True)   # absent in a fresh checkout
     work = Path(tempfile.mkdtemp(prefix="fg-guard-", dir=ROOT / "scratch"))
     (work / "t.c").write_text(
         "#include <stdio.h>\n#include <stdint.h>\ntypedef uint32_t u32;\n"

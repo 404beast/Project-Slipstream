@@ -21,13 +21,15 @@ def main():
         found = re.search(pattern, source)
         assert found, pattern
         return found.group(0)
-    parts = [decl(r"typedef struct \{ u32 S, loc, lo, hi; \} GfStream;"),
+    parts = [decl(r"#define FRAME_SETS \d+"),
+             decl(r"typedef struct \{ u32 S, loc, lo, hi; \} GfStream;"),
              decl(r"typedef struct \{ u32 dst, src_lo, base, region; int reused, cached; \} GfPlace;"),
              decl(r"typedef struct \{ u64 key;[\s\S]+?\} VcEnt;"),
              "static VcEnt* s_vc;\n",
              between("static int vraw_copy(", "/* Guest bytes into ring offset"),
              between("static VcEnt* vc_get(", "static void vc_frame_end(void)\n{"),
              between("static int vc_place(", "/* The per-frame ring for one stream:")]
+    (ROOT / "scratch").mkdir(exist_ok=True)   # absent in a fresh checkout
     folder = Path(tempfile.mkdtemp(prefix="vertex-watch-", dir=ROOT / "scratch"))
     (folder / "vertex_watch_impl.inc").write_text("\n".join(parts), encoding="utf-8")
     vm = (RUNTIME / "runtime/memory/vm.h").read_text(encoding="utf-8")
