@@ -2,6 +2,52 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Faster at 4K: no wait before a present, quicker copies for the title
+
+- **Found.** The city at 4K, 21 ms a frame with the GPU busy for 13 of them. In two
+  frames of three the replay thread waited about 4 ms for the GPU before it
+  replayed the batch that ends in a present (2.7 ms a frame; at 1080p 0.02).
+  Then five SPU lanes waited for the scene's pixels: the drawing itself, and
+  1.5 ms more to copy them.
+- **A presenting batch no longer waits for the one before**
+  (`RSX_PRESENT_OVERLAP`, on; `=0` off). `RSX_REPLAY_OVERLAP` left presents out.
+  What only presents use (view slots of the shown image and of the output pass,
+  the overlay) is shared from one present to the next, so the wait stays when the
+  batch before was a present too, and for picture dumps and Frame Generation.
+  4K city, in turns: 21.07 (±0.23) -> 20.36 (±0.08) ms. 1080p: 16.8 -> 16.7, no
+  difference worth the name; that race is at 60 FPS anyway.
+- **The second copy of the scene's pixels goes past the caches**
+  (`RSX_LRB_STREAM`, on; `=0` off). Each pixel is written to two places, 11 MB a
+  frame; the jobs read the first. 4K city, in turns: 0.99 -> 0.71 ms for the two
+  pieces of the scene (frame 21.22 -> 20.92 ms, within the noise).
+- **The glow at 4K takes the quick way too** (`RSX_LRB_SIMD=0`: off). Its target is
+  larger than the title's there, and such copies still went pixel by pixel.
+  0.40 ms (city) -> 0.25 ms (kart hall, a separate race).
+- **The output pass only runs for what is shown.** When the window has another
+  size than the picture, every batch scaled the back buffer, shown or not. That is
+  GPU time for nothing, and its view slot could be rewritten while the shown
+  picture was still being scaled. Found by reading; no wrong picture was ever seen.
+- **Failed on the way.**
+  - Waiting SPU lanes that help to copy the pixels: 1.37 -> 1.30 ms at 4K, nothing at
+    1080p. The time is memory's, more threads do not shorten it. Removed.
+  - Touching the pixels' pages while the GPU still draws, because Windows' write
+    tracking makes the first write to a page slow. True in a test (1.3 -> 0.3 ms),
+    not in the game (1.47 -> 1.47): there the pages had been touched already. Removed.
+- **Tests.** New: `scripts/test/readback_rows.py` (every quick copy writes the same
+  guest memory as the plain one, 72 shapes). Extended: `replay_overlap.py` (presents,
+  a fifth way to break it), `rt_index.py` (`RSX_LRB_STREAM`). `PS3_TIMELINE` has two
+  more marks: `Q` with a = 3, and `i`/`I` for one large copy. In the game: city at 4K
+  and 1080p, kart hall at 4K; no errors, pictures looked at, save unchanged.
+- **Still slow.** The kart hall at 4K: 45 FPS while driving, but 21 (48 ms a frame) in the
+  12 s recorded at the start of the race, where the scene's pixels were in 25 ms after
+  the replay. Not looked into, and not compared with the build before.
+- **To test.** Races at 1080p and 4K: same picture, smoother at 4K. If the picture
+  flickers or jumps back, set `RSX_PRESENT_OVERLAP=0`. Not tried: replays, photo
+  mode, race end, and a window of another size than the picture.
+- **Files.** Runtime: `libs/video/rsx_d3d12_backend.c`, `include/ps3emu/timeline.h`;
+  patches `gt6-readback-rows`, `gt6-present-overlap`. Here: `src/gt6_debug_export.cpp`,
+  the tests above.
+
 ## 2026-12-26 - Fixed: the scene before a race was smeared, menu text sharp
 
 - **Symptom.** Sometimes, in the menus before a race and in the camera flight after Start,

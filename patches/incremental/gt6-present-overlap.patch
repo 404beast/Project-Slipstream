@@ -1,0 +1,55 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 2c37d8d3..d87f3f88 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -19508,7 +19508,9 @@ static int output_pso_ensure(void)
+ /* After the display image went to PRESENT (COMMON) at the end of a frame. */
+ static void output_present(u32 fi)
+ {
+-    if (!s_out_on || !output_pso_ensure()) return;
++    /* Only what is shown: a batch without a present would scale a picture nobody
++     * sees, and its view of it goes where the shown one's still is in use. */
++    if (!s_out_on || !FR->present || !output_pso_ensure()) return;
+     ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
+     D3D12_RESOURCE_BARRIER b[2] = {0};
+     b[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+@@ -21167,6 +21169,25 @@ static void render_frame_body(void)
+         fprintf(stderr, "[rdoc] frame capture ended: %s%c", ok ? "saved" : "failed", 10);
+     }
+ }
++/* RSX_PRESENT_OVERLAP (on; 0 off; a list takes turns, one second each): a batch
++ * that ends in a present need not wait for the batch before it either. What
++ * only presents use (the view slots of the shown image and of the output pass,
++ * the overlay) is shared from one present to the next, so it still waits when
++ * the batch before was one too, and for a dump or Frame Generation. At 4K GT6
++ * waited 2.7 ms a frame here, and the GPU then had nothing to do. */
++static int s_rp_prev_present;
++static int present_overlap_on(void)
++{
++    static int n[8], count, cur = -1;
++    if (!count) {
++        const char* e = getenv("RSX_PRESENT_OVERLAP");
++        do { n[count++] = e && *e ? atoi(e) : 1; e = e ? strchr(e, ',') : NULL; if (e) e++; } while (e && count < 8);
++    }
++    if (count == 1) return n[0];
++    const int i = (int)(GetTickCount64() / 1000 % (unsigned)count);
++    if (i != cur) { cur = i; ps3_tl('x', 220u + (u32)n[i], (u32)n[i]); }
++    return n[i];
++}
+ static u32 s_tl_rp_wait;   /* timeline kind 'y': the GPU wait at the start of the batch */
+ /* The wait at a batch's start (RSX_REPLAY_OVERLAP, see rp_drain). */
+ static void rp_begin(void)
+@@ -21186,11 +21207,12 @@ static void rp_begin(void)
+         s_rp_over = !s_device_lost && s_rt_fence->lpVtbl->GetCompletedValue(s_rt_fence) < last;
+         if (s_rp_over) {
+             s_rp_overlapped++;
+-            if (FR->present) rp_drain(RPD_PRESENT);
++            if (FR->present && (s_rp_prev_present || !present_overlap_on() || s_d3d.dump_frames_left > 0 || fg_want_mode() > 0)) rp_drain(RPD_PRESENT);
+             else if (s_lrb_n) rp_drain(RPD_READBACK);
+             else if ((s_d3d.tex_bound && (!s_d3d.tex_ready || s_d3d.tex_dirty)) || !s_d3d.vp_ready || FR->mv.n) rp_drain(RPD_OTHER);
+         }
+     } else wait_for_gpu();
++    s_rp_prev_present = FR->present;
+     s_rp_pend_wide = !halves;
+     turn ^= 1u;
+     s_rp_srv0 = halves && turn ? s_draw_cap : 0u;

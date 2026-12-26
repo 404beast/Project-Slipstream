@@ -1,0 +1,117 @@
+diff --git a/include/ps3emu/timeline.h b/include/ps3emu/timeline.h
+index ab258902..3539f71c 100644
+--- a/include/ps3emu/timeline.h
++++ b/include/ps3emu/timeline.h
+@@ -21,6 +21,9 @@
+  *   A  the FIFO walk got past a label wait     (label offset, us waited)
+  *   Q  a large blit: replay and GPU wait        (width << 16 | height, us)
+  *      (a = 0: the same with the conversion; a = 1: up to the GPU wait)
++ *      (a = 2: a group's pixels are in, us since its replay; 3: the GPU was done)
++ *   i  one large copy was written to the title  (width << 16 | height, us;
++ *      I: from a target of another size than the title's)
+  *   G  a pool lane woke for a pass             (wid << 8 | lane, 0)
+  *   j  a lane sent to join a running pass      (wid << 8 | lane, ready)
+  *   S  sys_timer_usleep returned               (us asked for, us it took)
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 1476c871..2c37d8d3 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -18035,6 +18035,7 @@ static void rb_late_finish(int told)
+     if (!told) SetEvent(s_rb_sent);
+     const uint64_t t0 = g_tl_on ? ps3_tl_us() : 0;
+     wait_for_gpu();
++    if (t0) ps3_tl_rec('Q', 3, (u32)(ps3_tl_us() - t0));   /* the GPU is done */
+     wb_flush();
+     lrb_flush();
+     g_spu_gate_on = 0;
+@@ -18311,12 +18312,32 @@ void rsx_d3d12_blit_done(void)
+     if (!s_rbw_next.wh) return;
+     rbw_arm(vm_base + s_rbw_next.ea, s_rbw_next.size, s_rbw_next.wh, 1); s_rbw_next.wh = 0;
+ }
++/* RSX_LRB_STREAM (on; 0 off; a list takes turns, one second each): the second
++ * of the two places, the source surface's guest memory, is written past the
++ * caches. GT6 copies 1.4 million pixels a frame this way, and the time is
++ * memory's (more threads did not help); an ordinary write reads the old
++ * contents first. The title's SPU jobs read the first place. */
++static int s_lrb_stream;
++static int lrb_stream_on(void)
++{
++    static int n[8], count, cur = -1;
++    if (!count) {
++        const char* e = getenv("RSX_LRB_STREAM");
++        do { n[count++] = e && *e ? atoi(e) : 1; e = e ? strchr(e, ',') : NULL; if (e) e++; } while (e && count < 8);
++    }
++    if (count == 1) return n[0];
++    const int i = (int)(GetTickCount64() / 1000 % (unsigned)count);
++    if (i != cur) { cur = i; ps3_tl('x', 210u + (u32)n[i], (u32)n[i]); }
++    return n[i];
++}
+ /* Start of the next frame, GPU idle (after wb_flush). */
+ static void lrb_flush(void)
+ {
+     extern uint8_t* vm_base;
+     if (!s_lrb_n || !vm_base) { s_lrb_n = 0; return; }
++    s_lrb_stream = lrb_stream_on();
+     for (int k = 0; k < s_lrb_n; k++) {
++        const uint64_t tl0 = g_tl_on ? ps3_tl_us() : 0;
+         void* mp = NULL; D3D12_RANGE rr = {0, (SIZE_T)s_lrb[k].cap};
+         if (FAILED(s_lrb[k].buf->lpVtbl->Map(s_lrb[k].buf, 0, &rr, &mp)) || !mp) continue;
+         const u8* b = (const u8*)mp;
+@@ -18357,6 +18378,14 @@ static void lrb_flush(void)
+                     const size_t nb = (size_t)n * 4u;
+                     if (simd && (d2 == d || d2 >= d + nb || d >= d2 + nb)) {
+                         u32 x = 0;
++                        if (s_lrb_stream && d2 != d && !((uintptr_t)d2 & 15u)) {
++                            for (; x + 4 <= n; x += 4) {
++                                const __m128i v = _mm_loadu_si128((const __m128i*)(q + x));
++                                const __m128i c = _mm_or_si128(_mm_slli_epi32(v, 8), _mm_srli_epi32(v, 24));
++                                _mm_storeu_si128((__m128i*)(d + x * 4u), c);
++                                _mm_stream_si128((__m128i*)(d2 + x * 4u), c);
++                            }
++                        }
+                         for (; x + 4 <= n; x += 4) {
+                             const __m128i v = _mm_loadu_si128((const __m128i*)(q + x));
+                             const __m128i c = _mm_or_si128(_mm_slli_epi32(v, 8), _mm_srli_epi32(v, 24));
+@@ -18371,6 +18400,33 @@ static void lrb_flush(void)
+                 memcpy(vm_base + s_lrb[k].ea + y * s_lrb[k].pitch, d, (size_t)n * 4u);
+                 continue;
+             }
++            /* A target of another size (GT6's glow above 1080p): the same pixels,
++             * their columns worked out once (RSX_LRB_SIMD=0: one by one). */
++            static u32 col[LRB_MAX_SIDE];
++            static int cols = -1;
++            if (cols < 0) { const char* e = getenv("RSX_LRB_SIMD"); cols = !(e && e[0] == '0'); }
++            if (cols && s_lrb[k].w <= LRB_MAX_SIDE) {
++                const u32 n = s_lrb[k].w;
++                if (!y) for (u32 x = 0; x < n; x++) col[x] = (u32)((s_lrb[k].gx + x) * s_lrb[k].kx) - s_lrb[k].hx;
++                u8 *d = vm_base + s_lrb[k].dst_ea + y * s_lrb[k].dst_pitch, *d2 = vm_base + s_lrb[k].ea + y * s_lrb[k].pitch;
++                if (s_lrb[k].bpp == 8) {   /* GT6's; (v + 128) / 257 as above */
++                    const u8* q = b + (u64)hr * s_lrb[k].row;
++                    const __m128i r128 = _mm_set1_epi16(128), m257 = _mm_set1_epi16((short)65281);
++                    for (u32 x = 0; x < n; x++) {
++                        __m128i v = _mm_loadl_epi64((const __m128i*)(q + col[x] * 8u));
++                        v = _mm_srli_epi16(_mm_mulhi_epu16(_mm_adds_epu16(v, r128), m257), 8);
++                        const u32 p = (u32)_mm_cvtsi128_si32(_mm_packus_epi16(v, v)), c = (p << 8) | (p >> 24);
++                        memcpy(d + x * 4u, &c, 4); memcpy(d2 + x * 4u, &c, 4);
++                    }
++                    continue;
++                }
++                const u32* q = (const u32*)(b + (u64)hr * s_lrb[k].row);
++                for (u32 x = 0; x < n; x++) {
++                    const u32 v = q[col[x]], c = (v << 8) | (v >> 24);
++                    memcpy(d + x * 4u, &c, 4); memcpy(d2 + x * 4u, &c, 4);
++                }
++                continue;
++            }
+             for (u32 x = 0; x < s_lrb[k].w; x++) {
+                 const u32 hc = (u32)((s_lrb[k].gx + x) * s_lrb[k].kx) - s_lrb[k].hx;
+                 u8 g[4];
+@@ -18386,6 +18442,8 @@ static void lrb_flush(void)
+                 memcpy(vm_base + s_lrb[k].ea + y * s_lrb[k].pitch + x * 4u, g, 4);
+             }
+         }
++        _mm_sfence();   /* the streamed pixels, before anyone is told of them */
++        if (tl0) ps3_tl_rec(native ? 'i' : 'I', s_lrb[k].w << 16 | s_lrb[k].h, (u32)(ps3_tl_us() - tl0));
+         D3D12_RANGE wr = {0, 0};
+         s_lrb[k].buf->lpVtbl->Unmap(s_lrb[k].buf, 0, &wr);
+         if (watch) { s_rbw_next.ea = s_lrb[k].dst_ea; s_rbw_next.size = s_lrb[k].h * s_lrb[k].dst_pitch; s_rbw_next.wh = s_lrb[k].w << 16 | s_lrb[k].h; }

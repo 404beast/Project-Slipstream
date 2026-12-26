@@ -7,7 +7,7 @@ stand-ins:
     are filled, moved and emptied at random;
   * every statement of the source that gives a target slot a resource or an
     address, or takes one away, must also clear s_rt_ix_ok;
-  * the four-at-a-time copy (RSX_LRB_SIMD) must write what the one-by-one copy
+  * the four-at-a-time copy (RSX_LRB_SIMD, RSX_LRB_STREAM) must write what the one-by-one copy
     writes, for every width, with the two destinations apart, equal or
     overlapping.
 
@@ -35,11 +35,12 @@ typedef uint32_t u32; typedef uint8_t u8; typedef uint64_t u64;
 static struct { struct { void* res; char pad[90]; u32 off; } off_rt[MAX_OFF_RTS]; } s_d3d;
 static const char* g_env = "1";
 #define getenv(n) g_env
+static int s_lrb_stream;
 '''
 
 MAIN = r'''
 static u32 seed = 7; static u32 rnd(void) { seed = seed * 1664525u + 1013904223u; return seed >> 8; }
-static uint8_t A[1 << 16], B[1 << 16];
+static __declspec(align(16)) uint8_t A[1 << 16], B[1 << 16];
 int main(void)
 {
     long bad = 0, hits = 0, n = 0;
@@ -55,9 +56,13 @@ int main(void)
     u32 px[80]; for (int i = 0; i < 80; i++) px[i] = rnd() << 12 ^ rnd();
     long cbad = 0, cn = 0;
     for (u32 w = 0; w <= 70; w++) for (int gap = -300; gap <= 300; gap += 4) {
-        for (u32 i = 0; i < sizeof A; i++) A[i] = B[i] = (uint8_t)(i * 31u);
-        copy_row(A, px, w, 4096, 4096 + gap, 1); copy_row(B, px, w, 4096, 4096 + gap, 0);
-        cn++; cbad += memcmp(A, B, sizeof A) != 0;
+        for (u32 i = 0; i < sizeof A; i++) B[i] = (uint8_t)(i * 31u);
+        copy_row(B, px, w, 4096, 4096 + gap, 0);
+        for (s_lrb_stream = 0; s_lrb_stream < 2; s_lrb_stream++) {
+            for (u32 i = 0; i < sizeof A; i++) A[i] = (uint8_t)(i * 31u);
+            copy_row(A, px, w, 4096, 4096 + gap, 1); _mm_sfence();
+            cn++; cbad += memcmp(A, B, sizeof A) != 0;
+        }
     }
     printf("copies %ld, wrong %ld\n", cn, cbad);
     return bad || cbad;
