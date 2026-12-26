@@ -44,6 +44,10 @@
  * Menus: GT6_KBM_ITEMS=0 leaves lists and grids to the d-pad; GT6_KBM_LIST=0:
  * no one-click car list; GT6_KBM_WHEEL=0: the wheel does nothing in menus;
  * GT6_KBM_PAN and GT6_KBM_EDGE: scrolling near a screen edge (see pane()).
+ * GT6_KBM_TAB=0: a click on the START / MENU tab and Escape on My Home do
+ * not open the game's menu.
+ * GT6_KBM_ARROW_STICK=1: the arrow keys push the left stick in menus as well
+ * as the d-pad, as they once did (each press then steps twice).
  * GT6_KBM_HIDE_CURSOR=0 leaves the Windows cursor over the picture (it is
  * hidden while the game's own cursor follows the mouse).
  * GT6_KBM_HOLD="[@<milestone>+]<from>-<to>:<key>,..." holds keys for an
@@ -90,6 +94,7 @@ int gt6_settings_ui_in_race(void);                 /* gt6_settings_ui.cpp */
 long long pad_milestone_age_ms(const char* name);  /* cellPad.c, -1 until seen */
 extern volatile int g_pad_input_blocked;           /* cellPad.c */
 extern volatile int g_pad_keyboard_with_pad;
+extern volatile int g_pad_keyboard_no_stick;
 /* cellPad.c's PadExtraInput: keep in step. */
 typedef struct { uint16_t buttons; uint8_t lx, ly, rx, ry; uint8_t l2, r2; } PadExtraInput;
 extern void (*g_pad_extra_hook)(PadExtraInput* out);
@@ -286,6 +291,7 @@ void mouse_moved(int cx, int cy)
  * A menu is up while the menu cursor's hook says so (menu_up), and for
  * 300 ms after, so a page change is not a race. */
 std::atomic<uint64_t> s_menu_at{0}, s_nomenu_since{0};
+std::atomic<bool> s_at_home{false};      /* My Home is in front: Back does nothing there */
 std::atomic<bool> s_esc_paused{false};
 std::atomic<uint64_t> s_esc_at{0};   /* when Escape last paused */
 std::atomic<bool> s_menu_hooked{false};
@@ -302,6 +308,7 @@ void escape_pressed()
     else if (s_menu_hooked) {
         if (!in_menu()) { b = kStart; s_esc_paused = true; s_esc_at = t; }
         else if (s_esc_paused) { b = kStart; s_esc_paused = false; }
+        else if (s_at_home) b = kStart;   /* its MENU, with the options */
         else b = kCircle;
     } else b = (drove && t - drove < (uint64_t)s_race_ms) ? kStart : kCircle;
     s_esc_btn.store(b);
@@ -412,8 +419,12 @@ bool drive_held(int i)
 }
 
 /* cellPad's poll, a few times a frame: the driving keys and Escape. */
+bool s_arrow_stick;   /* GT6_KBM_ARROW_STICK=1: arrows push the stick in menus too */
 void pad_extra(PadExtraInput* x)
 {
+    /* cellPad makes the arrows the d-pad and the left stick at once. The
+     * menus take a step for each, so there they are the d-pad alone. */
+    g_pad_keyboard_no_stick = !s_arrow_stick && !driving();
     const auto t = std::chrono::steady_clock::now();
     const double dt = s_steer_t.time_since_epoch().count() ? std::chrono::duration<double>(t - s_steer_t).count() : 0.0;
     s_steer_t = t;
@@ -432,6 +443,10 @@ void pad_extra(PadExtraInput* x)
     }
     if (s_assume_focus)   /* cellPad reads only the real keyboard */
         for (int b = 0; b < GT6_KEY_BUTTONS; b++) { const int vk = pad_keyboard_vk(gt6_key_button(b).pad_bit); if (vk > 0 && vk < 256 && s_posted[vk]) x->buttons |= (uint16_t)gt6_key_button(b).pad_bit; }
+    if (s_assume_focus && !g_pad_keyboard_no_stick) {   /* and their stick */
+        if (x->buttons & 0xA0) x->lx = x->buttons & 0x80 ? 0 : 255;
+        if (x->buttons & 0x50) x->ly = x->buttons & 0x10 ? 0 : 255;
+    }
     if (now_ms() < s_auto_until.load()) x->buttons |= s_auto_btn.load();
     /* While driving, a click would be the throttle: not for 5 s after a drive key. */
     const bool at_wheel = s_menu_hooked && !in_menu() && s_drove_at.load() && now_ms() - s_drove_at.load() < 5000;
@@ -676,8 +691,13 @@ bool slid_out(uint32_t w)
     uint32_t l = w;
     for (int i = 0; l && i < 8; i++, l = vm_read32(l + 0x48)) { char cn[96]; class_name(l, cn, sizeof cn); if (strstr(cn, "mListBox")) break; }
     if (!l) return false;
-    const float x = rdf(w + 0x110), y = rdf(w + 0x114), c = rdf(w + 0x118), h = rdf(w + 0x11C);
-    return c > 0 && h > 0 && (y >= 1080 || y + h <= 0 || x >= 1920 || x + c <= 0);
+    /* The list as well: once it is out its items are not placed any more, and
+     * keep where they last were (the pause menu after Continue). */
+    for (uint32_t o : { w, l }) {
+        const float x = rdf(o + 0x110), y = rdf(o + 0x114), c = rdf(o + 0x118), h = rdf(o + 0x11C);
+        if (c > 0 && h > 0 && (y >= 1080 || y + h <= 0 || x >= 1920 || x + c <= 0)) return true;
+    }
+    return false;
 }
 
 std::atomic<uint32_t> s_free_pg{0};   /* the page on top with the cursor free */
@@ -802,7 +822,9 @@ int item_at(ppu_context* ctx, int kind, uint32_t box, uint32_t w, float x, float
         const bool down = vm_read32(box + 0x1C4) != 0;
         const float step = rdf(box + (down ? 0x208 : 0x204)) + rdf(box + 0x1CC);
         if (!(step >= 1)) return -1;
-        const float at = (down ? y - rdf(box + 0x114) : x - rdf(box + 0x110)) - rdf(box + 0x240);
+        /* +0x1C8: the room the list leaves before its first item (80 in the
+         * options, for their heading) */
+        const float at = (down ? y - rdf(box + 0x114) : x - rdf(box + 0x110)) - rdf(box + 0x240) - rdf(box + 0x1C8);
         const int n = (int)guest(ctx, s_list_count, box), i = at < 0 ? -1 : (int)(at / step);
         return i >= 0 && i < n && (guest(ctx, s_list_ok, box, (uint32_t)i) & 0xFF) ? i : -1;
     }
@@ -1054,14 +1076,75 @@ uint32_t whole(ppu_context* ctx, uint32_t w)
  * the list has slid in. One click does it all: focus the category, Right,
  * wait for the slide, then press the row. GT6_KBM_LIST=0: not. */
 bool s_list_on = true;
-uint32_t s_side, s_side_pg;      /* the last focused widget outside a list (held), its page */
+struct Side { uint32_t pg, w; } s_sides[4];   /* the last focused widget outside a list (held), by page: a dialog has its own */
+uint32_t side_of(uint32_t pg) { for (const Side& a : s_sides) if (a.pg == pg) return a.w; return 0; }
+void side_set(ppu_context* ctx, uint32_t pg, uint32_t w)
+{
+    static unsigned next;
+    Side* a = nullptr;
+    for (Side& b : s_sides) if (b.pg == pg) a = &b;
+    if (!a) a = &s_sides[next++ % 4];
+    a->pg = pg;
+    if (a->w != w) hold(ctx, &a->w, w);
+}
 int s_list_step;
 bool s_list_pressed;
 uint32_t s_list_box;
+uint32_t s_list_row;             /* the row clicked (held) */
 uint32_t s_list_pg;
 uint64_t s_list_at, s_list_click;
 void press(uint16_t b, unsigned ms) { s_auto_btn = b; s_auto_until = now_ms() + ms; }
+/* Its rows are all on the screen though the box is not (the options). */
+bool rows_fit(uint32_t box) { return vm_read32(box + 0x1C4) != 0 && rdf(box + 0x110) + rdf(box + 0x204) <= 1930; }
 bool list_off(uint32_t box) { return rdf(box + 0x110) > 10 && rdf(box + 0x110) + rdf(box + 0x118) > 1930; }
+
+/* The START / MENU tab in the top right corner only shows a controller's
+ * button: it is a row (mHBox: a picture, then the word) on a page of its own
+ * that takes no input. It slides along when the menu opens. Clicking it is
+ * Start, and so is Escape on My Home. GT6_KBM_TAB=0: neither. */
+bool s_tab_on = true;
+uint64_t s_tab_at;               /* clicked: Start is due */
+std::atomic<uint32_t> s_home_pg{0}; std::atomic<uint64_t> s_home_at{0};   /* My Home's page, seen by its pane */
+bool tab_in(uint32_t w, int depth, float x, float y, int* left)
+{
+    if (--*left < 0) return false;
+    const float bx = rdf(w + 0x110), by = rdf(w + 0x114), bw = rdf(w + 0x118), bh = rdf(w + 0x11C);
+    const uint32_t kid = vm_read32(w + 0x178);
+    if (by > -5 && by < 10 && bw > 120 && bw < 500 && bh > 60 && bh < 130 && bx > 1000 && x >= bx && x <= bx + bw && y >= by && y <= by + bh && alive(kid) && rdf(w + 0x70) > 0.5f) {
+        char a[96], b[96]; class_name(w, a, sizeof a); class_name(kid, b, sizeof b);
+        if (strstr(a, "mHBox") && strstr(b, "mImageFace")) return true;
+    }
+    if (depth >= 5) return false;
+    uint32_t q = kid;
+    for (int i = 0; i < 24 && alive(q) && vm_read32(q + 0x48) == w; i++, q = vm_read32(q + 0x50)) {
+        char c[96]; class_name(q, c, sizeof c);
+        if (!strstr(c, "Face") && tab_in(q, depth + 1, x, y, left)) return true;
+    }
+    return false;
+}
+bool on_tab(uint32_t root, float x, float y)
+{
+    if (y > 130 || x < 1000) return false;
+    const uint32_t b = vm_read32(root + 0x118), e = vm_read32(root + 0x11C);
+    if (!b || e <= b || e - b > 0x1000) return false;
+    int left = 300;
+    for (uint32_t p = e; p > b; p -= 4) {
+        const uint32_t pg = vm_read32(p - 4);
+        if (alive(pg) && !(vm_read32(pg + 0x1DC) & 0x4000u) && tab_in(pg, 0, x, y, &left)) return true;
+    }
+    return false;
+}
+
+/* The rows of the options reach past the screen for good and never slide:
+ * such a list is in once it has the focus and has stood still for 150 ms. */
+bool list_settled(uint32_t root, uint32_t box)
+{
+    static uint32_t of; static float was; static uint64_t since;
+    const float x = rdf(box + 0x110); const uint64_t t = now_ms();
+    if (box != of || x != was || since < s_list_at) { of = box; was = x; since = t; }
+    const uint32_t f = vm_read32(root + 0x15C);
+    return t - since > 150 && alive(f) && list_of(f) == box;
+}
 
 /* A direction is held: an arrow, a key bound to the d-pad, a drive key
  * (they are the d-pad in menus), or the game's own reading of a pad. */
@@ -1080,15 +1163,144 @@ bool nav_held(uint32_t root)
     return in && (vm_read32(in + 0x54) & 0xF) != 0;
 }
 
+/* The game's own free cursor is on this page, not one this code gave it. */
+bool own_cursor(uint32_t root, uint32_t pg)
+{
+    return pg && (vm_read32(pg + 0x1DC) & kFree) && !freed(pg) && vm_read8(root + 0x2A7);
+}
+
 /* A menu has the input: a focused widget, or (the mouse off every widget,
  * so none is) one focused before and still usable on the page on top. A race runs the
- * same framework with a page but no focus. */
+ * same framework with a page but no focus. The online lounge opens with
+ * nothing focused, but shows its own cursor, which a race does not. */
 bool menu_up(ppu_context* ctx, uint32_t root, uint32_t pg)
 {
     if (!pg) return false;
+    if (own_cursor(root, pg)) return true;
     const uint32_t f = vm_read32(root + 0x15C);
     if (alive(f) && !slid_out(f)) return true;
     return last_on(ctx, pg) != 0;
+}
+
+/* A slider that is open (mScaleBar: the event settings, the options). The
+ * menu's script gives it the focus as it opens, and with a free cursor the
+ * next update would give that to the row under the cursor: then neither keys
+ * nor clicks reach the slider, and nothing else can be picked either. So it
+ * keeps the focus until it closes. A click or a drag on it sets the value,
+ * by the same two functions as Right and Left; the wheel steps it; a click
+ * anywhere else is Cross, which takes the value, and a right click gives it
+ * up. What it holds: +0x1C4 value, +0x1C8 / +0x1CC lowest and highest, +0x1D8
+ * step, +0x1E0 bit 0x10 open, +0x1F8 what it opens, +0x1FC the track in it. */
+constexpr uint32_t kSlideUp = 0x00594DBC, kSlideDown = 0x00594D2C, kSlideTell = 0x005947FC;
+GuestFn s_slide_up, s_slide_down, s_slide_tell;
+std::atomic<uint32_t> s_slider{0};   /* held */
+uint64_t s_slider_click;             /* the click that opened it, or the last one that was not on it */
+bool s_sliding;
+bool slider_open(uint32_t w)
+{
+    if (!alive(w)) return false;
+    char cn[96]; class_name(w, cn, sizeof cn);
+    return strstr(cn, "mScaleBar") && (vm_read8(w + 0x1E0) & 0x10) && alive(vm_read32(w + 0x1F8)) && alive(vm_read32(w + 0x1FC));
+}
+void slider_hold(ppu_context* ctx, uint32_t w)
+{
+    uint32_t o = s_slider;
+    if (o == w) return;
+    if (w) { s_slider_click = s_click_at.load(); s_sliding = false; }
+    else if (s_click_at.load()) s_click_taken = s_click_at.load();   /* the click that closed it is not one on the row behind */
+    if (s_trace) fprintf(stderr, "[kbm] slider 0x%08X %s\n", w ? w : o, w ? "open" : "closed");
+    hold(ctx, &o, w); s_slider = o;
+}
+void slider_mouse(ppu_context* ctx, uint32_t w, float x, float y)
+{
+    const uint32_t pop = vm_read32(w + 0x1F8), track = vm_read32(w + 0x1FC);
+    const uint64_t click = s_click_at.load();
+    if (const int n = s_wheel_notches.exchange(0)) {   /* at once: as presses, quick notches would be lost; up is more */
+        const float step = rdf(w + 0x1D8), was = rdf(w + 0x1C4);
+        guest(ctx, n > 0 ? s_slide_up : s_slide_down, w, 0, step * (n > 0 ? n : -n));
+        if (rdf(w + 0x1C4) != was) guest(ctx, s_slide_tell, w, 0, rdf(w + 0x1C4));
+    }
+    if (click != s_slider_click) {
+        s_slider_click = click;
+        const float px = rdf(pop + 0x110), py = rdf(pop + 0x114);
+        s_sliding = s_click_last.load() == 1 && x >= px - 8 && y >= py - 8 && x <= px + rdf(pop + 0x118) + 8 && y <= py + rdf(pop + 0x11C) + 8;
+        if (s_sliding) s_click_taken = click;
+    } else if (!s_sliding) return;
+    if (!s_sliding) return;
+    const float lo = rdf(w + 0x1C8), hi = rdf(w + 0x1CC), step = rdf(w + 0x1D8), at = rdf(w + 0x1C4), len = rdf(track + 0x118);
+    if (len > 1 && hi > lo && step > 0) {
+        float t = (x - rdf(track + 0x110)) / len;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        float v = floorf((lo + t * (hi - lo)) / step + 0.5f) * step;
+        v = v < lo ? lo : v > hi ? hi : v;
+        if (v > at) guest(ctx, s_slide_up, w, 0, v - at);
+        else if (v < at) guest(ctx, s_slide_down, w, 0, at - v);
+    }
+    if (!(s_click.load() & 1)) { s_sliding = false; guest(ctx, s_slide_tell, w, 0, rdf(w + 0x1C4)); }   /* as when a key is let go */
+}
+
+/* A drop-down list that is open (mOptionMenu: Fixed Host, Race Type) has the
+ * same trouble, except that the focus is on its marked row. It is held in the
+ * same way (s_slider), with the focus kept on that row: the row under the
+ * cursor is marked, a click picks it, the wheel moves the mark, and a click
+ * off the list is Circle. What it holds: +0x1DC the box with the rows, +0x1F0
+ * the marked one, +0x1F8 how many, +0x210 open. */
+constexpr uint32_t kDropMove = 0x005D39F4;
+GuestFn s_drop_move;
+bool drop_open(uint32_t w)
+{
+    if (!alive(w)) return false;
+    char cn[96]; class_name(w, cn, sizeof cn);
+    return strstr(cn, "mOptionMenu") && vm_read8(w + 0x210) && alive(vm_read32(w + 0x1DC));
+}
+/* The open list a focused row belongs to, or 0. */
+uint32_t drop_of(uint32_t f)
+{
+    for (int i = 0; i < 5 && alive(f); i++, f = vm_read32(f + 0x48)) if (drop_open(f)) return f;
+    return 0;
+}
+bool popup_open(uint32_t w) { return slider_open(w) || drop_open(w); }
+uint32_t drop_row(uint32_t w, int n)
+{
+    uint32_t o = vm_read32(vm_read32(w + 0x1DC) + 0x178);
+    while (n-- > 0 && alive(o)) o = vm_read32(o + 0x50);
+    return alive(o) ? o : 0;
+}
+bool drop_to(ppu_context* ctx, uint32_t w, int n)
+{
+    const int at = (int)vm_read32(w + 0x1F0);
+    if (n == at) return true;
+    guest(ctx, s_drop_move, w, (uint32_t)(n - at));
+    if ((int)vm_read32(w + 0x1F0) == n) return true;
+    vm_write32(w + 0x1F0, (uint32_t)at);   /* a row that cannot be picked: the game went on to another */
+    return false;
+}
+void drop_mouse(ppu_context* ctx, uint32_t root, uint32_t pg, uint32_t w, float x, float y)
+{
+    static float was_x, was_y;
+    const int count = (int)vm_read32(w + 0x1F8);
+    const uint64_t click = s_click_at.load();
+    int on = -1;
+    for (int i = 0; i < count && i < 200 && on < 0; i++) {
+        const uint32_t o = drop_row(w, i);
+        if (!o) break;
+        const float ox = rdf(o + 0x110), oy = rdf(o + 0x114);
+        if (x >= ox && y >= oy && x < ox + rdf(o + 0x118) && y < oy + rdf(o + 0x11C)) on = i;
+    }
+    if (const int n = s_wheel_notches.exchange(0)) {
+        const int to = (int)vm_read32(w + 0x1F0) - n;
+        drop_to(ctx, w, to < 0 ? 0 : to >= count ? count - 1 : to);
+    } else if (on >= 0 && (x != was_x || y != was_y)) drop_to(ctx, w, on);   /* only as it moves: the arrow keys work too */
+    was_x = x; was_y = y;
+    if (click != s_slider_click) {
+        s_slider_click = click;
+        if (s_click_last.load() == 1 && (on < 0 || !drop_to(ctx, w, on))) {
+            s_click_taken = click;
+            if (on < 0) press(1u << 13, 80);   /* Circle */
+        }
+    }
+    const uint32_t row = drop_row(w, (int)vm_read32(w + 0x1F0));
+    if (row && vm_read32(root + 0x15C) != row) guest(ctx, s_page_focus, pg, row);
 }
 
 unsigned s_placed_seq;
@@ -1119,19 +1331,28 @@ void cursor_before(ppu_context* ctx, uint32_t root)
 {
     bar_show();
     const uint32_t pg = top_page(root);
+    if (s_slider && (!popup_open(s_slider) || vm_read32(s_slider + 0x3C) != pg)) slider_hold(ctx, 0);
     const bool menu = menu_up(ctx, root, pg);
     if (menu && s_items_on) { uint32_t b = 0; if (container_of(vm_read32(root + 0x15C), &b)) up_for(b, pg); }
     const unsigned seq = s_abs_seq.load();
     if (seq != s_placed_seq && s_focus_now && !g_pad_input_blocked) { s_mouse_mode = true; s_placed_seq = seq; }
     if (nav_held(root) || (!menu && s_drove_at.load() && now_ms() - s_drove_at.load() < 200)) s_mouse_mode = false;
     if (!menu || !s_mouse_mode) s_list_step = 0;
+    if (!s_list_step && s_list_row) hold(ctx, &s_list_row, 0);
     if (s_list_step == 1) {   /* Right on the category, then wait for the slide */
         const uint64_t t = now_ms() - s_list_at;
         if (!alive(s_list_box) || s_list_pg != pg || t > 1500) s_list_step = 0;
-        else if (t < 450 || list_off(s_list_box)) {
+        else if (t < 450 || (list_off(s_list_box) && !list_settled(root, s_list_box))) {
             if (t > 120 && !s_list_pressed) { s_list_pressed = true; press(1u << 5, 80); }   /* the focus has settled */
              s_cursor_free = false; s_on_nothing = false; return; }
-        else { s_list_step = 2; s_list_at = now_ms(); }
+        else {
+            /* Right may have gone back to the first row. */
+            if (s_items_on && list_off(s_list_box) && alive(s_list_row)) {
+                const int i = item_at(ctx, 1, s_list_box, s_list_row, ui_from_u(s_abs_u.load(), 1920), ui_from_u(s_abs_v.load(), 1080));
+                if (i >= 0) select_item(ctx, root, 1, s_list_box, i);
+            }
+            s_list_step = 2; s_list_at = now_ms();
+        }
     }
     if (s_list_step == 2 && now_ms() - s_list_at > 250) { if (!s_on_nothing) press(kCross, 100); s_list_step = 0; }
     s_cursor_free = menu && s_mouse_mode;
@@ -1149,7 +1370,7 @@ void cursor_before(ppu_context* ctx, uint32_t root)
         else if (now_ms() - gone_at > 600 && vm_read8(root + 0x2A7)) guest(ctx, s_show_cursor, root, 0);
         return;
     }
-    if (!s_mouse_mode) { bring_back(ctx, root); unstill(ctx); if (freed(pg)) relock_page(ctx, root, pg); hold(ctx, &s_hit, 0); s_on_nothing = false; return; }
+    if (!s_mouse_mode) { s_tab_at = 0; bring_back(ctx, root); unstill(ctx); if (freed(pg)) relock_page(ctx, root, pg); hold(ctx, &s_hit, 0); s_on_nothing = false; return; }
 
     free_page(ctx, root, pg);
     s_free_pg = pg;
@@ -1164,6 +1385,18 @@ void cursor_before(ppu_context* ctx, uint32_t root)
     if (now_ms() < s_esc_until.load()) s_press_at = now_ms();
     const float x = ui_from_u(s_abs_u.load(), 1920), y = ui_from_u(s_abs_v.load(), 1080);
     if (rdf(root + 0x29C) != x || rdf(root + 0x2A0) != y) place(ctx, root, x, y);
+    if (s_slider) {
+        bring_back(ctx, root); unstill(ctx);
+        hold(ctx, &s_hit, 0); swap_ref(ctx, root + 0x164, 0);
+        if (drop_open(s_slider)) drop_mouse(ctx, root, pg, s_slider, x, y);
+        else {
+            if (vm_read32(root + 0x15C) != s_slider) guest(ctx, s_page_focus, pg, s_slider);
+            slider_mouse(ctx, s_slider, x, y);
+        }
+        vm_write8(root + 0x2A4, 1); vm_write8(root + 0x2A5, 1); s_blind = true;   /* the update runs as the d-pad's */
+        s_on_nothing = false; s_wheel_list = s_wheel_grid = 0; s_wheel_pages = false;
+        return;
+    }
 
     /* What the last draw found under the cursor. The game starts each draw
      * from the last widget, so leaving one never counts; this empties it
@@ -1177,7 +1410,7 @@ void cursor_before(ppu_context* ctx, uint32_t root)
     if (alive(hit)) {
         uint32_t w = whole(ctx, hit), box = 0;
         const int kind = s_items_on && pickable(w, pg) ? container_of(w, &box) : 0;
-        if (kind && !(kind == 1 && list_off(box))) {
+        if (kind && !(kind == 1 && list_off(box) && !rows_fit(box))) {
             const int i = item_at(ctx, kind, box, w, x, y);
             if (i < 0) w = 0;                       /* between the items */
             else {
@@ -1238,18 +1471,25 @@ void cursor_before(ppu_context* ctx, uint32_t root)
             step_at = t; list_scroll(ctx, root, here, dir);
         }
     }
+    /* Not at once: the open menu takes Start only with its focus back. */
+    if (s_tab_at && t - s_tab_at > 130) { s_tab_at = 0; s_press_at = t; press(kStart, 120); }
     const uint64_t click = s_click_at.load();
     if (click != s_list_click && click) {
         s_list_click = click;
+        if (s_tab_on && s_click_pad && s_click_last.load() == 1 && !s_hit && on_tab(root, x, y)) {
+            if (s_trace) fprintf(stderr, "[kbm] MENU tab clicked: Start\n");
+            s_click_taken = click; s_press_at = t; s_tab_at = t;
+        }
         /* The arrows at the sides of a grid: the pages either side. */
         if (s_wheel_pages && s_click_last.load() == 1 && !s_hit && (x < 100 || x > 1820) && y > rdf(here + 0x114) && y < rdf(here + 0x114) + rdf(here + 0x11C)) grid_page(ctx, root, here, x > 960 ? 1 : -1);
         const uint32_t box = s_list_on && s_click_pad && s_click_last.load() == 1 && s_hit ? list_of(s_hit) : 0;
-        if (box && list_off(box) && s_side_pg == pg && usable(ctx, s_side)) {
+        const uint32_t side = box && list_off(box) ? side_of(pg) : 0;
+        if (side && usable(ctx, side)) {
             s_click_taken = click;
-            if (s_trace) fprintf(stderr, "[kbm] list row clicked behind its categories: Right on 0x%08X first\n", s_side);
+            if (s_trace) fprintf(stderr, "[kbm] list row clicked behind its categories: Right on 0x%08X first\n", side);
             relock_page(ctx, root, pg);
-            guest(ctx, s_page_focus, pg, s_side);
-            s_list_pressed = false; s_list_step = 1; s_list_box = box; s_list_pg = pg; s_list_at = now_ms();
+            guest(ctx, s_page_focus, pg, side);
+            s_list_pressed = false; s_list_step = 1; s_list_box = box; hold(ctx, &s_list_row, s_hit); s_list_pg = pg; s_list_at = now_ms();
             s_cursor_free = false;
         }
     }
@@ -1310,6 +1550,12 @@ void pane(ppu_context* ctx, GuestFn orig, bool b)
 {
     const uint32_t self = (uint32_t)ctx->gpr[3], root = (uint32_t)ctx->gpr[4];
     const uint32_t win = b && self ? vm_read32(self + 0x1D0) : self, in = self ? vm_read32(self + 0x1D4) : 0;
+    if (win) {   /* My Home's pane: no other page has one of this size there */
+        const float d[4] = { rdf(win + 0x110) - 108, rdf(win + 0x114) - 206, rdf(win + 0x118) - 1704, rdf(win + 0x11C) - 752 };
+        bool home = true;
+        for (float v : d) if (v < -3 || v > 3) home = false;
+        if (home) { s_home_pg = vm_read32(self + 0x3C); s_home_at = now_ms(); }
+    }
     if (!s_cursor_free || !root || !win || !in || s_pan <= 0 || vm_read32(self + 0x3C) != s_free_pg) {
         orig(ctx);
         while (g_trampoline_fn) { void (*t)(void*) = g_trampoline_fn; g_trampoline_fn = nullptr; t(ctx); }
@@ -1323,7 +1569,7 @@ void pane(ppu_context* ctx, GuestFn orig, bool b)
     const float w = o[2], h = o[3], minx = w - c[2], miny = h - c[3];
     const bool wide = minx < -1, tall = miny < -1;
     float dx = 0, dy = 0;
-    if ((wide || tall) && px >= x && px <= x + w && py >= y && py <= y + h && pointer_inside()) {
+    if ((wide || tall) && !s_slider && px >= x && px <= x + w && py >= y && py <= y + h && pointer_inside()) {
         if (wide) dx = edge_push(px, x, w);
         if (tall) dy = edge_push(py, y, h);
         const float all = s_wheel_px;
@@ -1378,13 +1624,19 @@ void cursor_after(ppu_context* ctx, uint32_t root)
     }
     const uint32_t pg = top_page(root), f = vm_read32(root + 0x15C);
     if (pg && pickable(f, pg)) {
-        remember(ctx, pg, f);
-        if (f != s_side && !list_of(f)) { hold(ctx, &s_side, f); s_side_pg = pg; }
+        const uint32_t drop = s_drop_move ? drop_of(f) : 0;
+        remember(ctx, pg, drop ? drop : f);   /* the rows go when it closes, and with no other left the mouse would be off */
+        if (!list_of(f)) side_set(ctx, pg, f);
+    }
+    if (pg && s_slide_up) {
+        const uint32_t w = slider_open(f) ? f : drop_of(f);
+        if (w && w != s_slider && vm_read32(w + 0x3C) == pg) slider_hold(ctx, w);
     }
     if (s_cursor_free) swap_ref(ctx, root + 0x164, 0);
     if (s_cursor_free) bar_follow(ctx);
     if (s_cursor_free && s_on_nothing) bar_hide(ctx);
     menu_seen(menu_up(ctx, root, pg));
+    s_at_home = s_tab_on && pg && pg == s_home_pg && now_ms() - s_home_at < 1000;
     if (s_trace || s_dump) {
         static uint32_t tp, tf, th;
         if (pg != tp || f != tf || s_hit != th) {
@@ -1436,9 +1688,14 @@ void cursor_install()
     ppu_register_function(kAppUpdate, app_update_hook);
     s_list_count = find_fn(kListCount); s_list_set = find_fn(kListSet); s_list_tell = find_fn(kListTell); s_list_ok = find_fn(kListOk);
     s_grid_set = find_fn(kGridSet); s_grid_tell = find_fn(kGridTell); s_grid_ok = find_fn(kGridOk);
-    s_items_on = env_on("GT6_KBM_ITEMS", true);
+    s_items_on = env_on("GT6_KBM_ITEMS", true); s_tab_on = env_on("GT6_KBM_TAB", true);
     if (s_items_on && !(s_list_count && s_list_set && s_list_tell && s_list_ok && s_grid_set && s_grid_tell && s_grid_ok)) {
         fprintf(stderr, "[kbm] menu lists: the game's functions are not in this build\n"); s_items_on = false;
+    }
+    if (env_on("GT6_KBM_SLIDER", true)) {
+        s_slide_up = find_fn(kSlideUp); s_slide_down = find_fn(kSlideDown); s_slide_tell = find_fn(kSlideTell);
+        s_drop_move = find_fn(kDropMove);
+        if (!s_slide_down || !s_slide_tell || !s_drop_move) s_slide_up = nullptr;
     }
     s_list_on = env_on("GT6_KBM_LIST", true); s_wheel_on = env_on("GT6_KBM_WHEEL", true);
     if (const char* e = getenv("GT6_KBM_PAN")) { const int v = atoi(e); if (v >= 0 && v <= 10000) s_pan = (float)v; }
@@ -1493,6 +1750,7 @@ void gt6_kbm_start()
     if (s_cursor_on) cursor_install();
     s_home = env_on("GT6_KBM_HOME", true);
     s_game_kb = env_on("GT6_KBM_GAME_KB", false);
+    s_arrow_stick = env_on("GT6_KBM_ARROW_STICK", false);
     s_hide_cursor = env_on("GT6_KBM_HIDE_CURSOR", s_cursor_on);
     { const char* e = getenv("GT6_KBM_ESC");
       s_esc_pauses = !(e && !strcmp(e, "quit")); s_esc_game = e && !strcmp(e, "game"); }

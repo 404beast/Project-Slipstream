@@ -1,0 +1,29 @@
+diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -115,6 +115,9 @@
+  * controller is connected on port 0, ORed with it; 0 (default): only when
+  * none is, as before. */
+ volatile int g_pad_keyboard_with_pad = 0;
++/* 1: the keyboard's direction keys are the D-pad only; 0 (default): they push
++ * the left stick as well, as before. A menu that reads both steps twice. */
++volatile int g_pad_keyboard_no_stick = 0;
+ /* Title-owned mapping bridge: plain guest-memory work on the polling thread. */
+ void (*g_pad_controls_poll_hook)(void) = NULL;
+ void (*g_pad_controls_screen_hook)(const char*) = NULL;
+@@ -743,10 +746,11 @@
+ 
+     hs->buttons   = btns;
+     hs->connected = 1;
+-    hs->analog_lx = (u8)((btns & CELL_PAD_CTRL_LEFT) ? 0 :
+-                         (btns & CELL_PAD_CTRL_RIGHT) ? 255 : 128);
+-    hs->analog_ly = (u8)((btns & CELL_PAD_CTRL_UP) ? 0 :
+-                         (btns & CELL_PAD_CTRL_DOWN) ? 255 : 128);
++    const u16 stick = g_pad_keyboard_no_stick ? 0 : btns;
++    hs->analog_lx = (u8)((stick & CELL_PAD_CTRL_LEFT) ? 0 :
++                         (stick & CELL_PAD_CTRL_RIGHT) ? 255 : 128);
++    hs->analog_ly = (u8)((stick & CELL_PAD_CTRL_UP) ? 0 :
++                         (stick & CELL_PAD_CTRL_DOWN) ? 255 : 128);
+     hs->analog_rx = hs->analog_ry = 128;
+     hs->trigger_l2 = (u8)((btns & CELL_PAD_CTRL_L2) ? 255 : 0);
+     hs->trigger_r2 = (u8)((btns & CELL_PAD_CTRL_R2) ? 255 : 0);

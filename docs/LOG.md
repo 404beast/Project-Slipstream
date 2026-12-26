@@ -2,6 +2,52 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-23 - Fixed: the settings could not be opened from the main menu
+
+- **Symptom.** With mouse and keyboard, My Home gave no way to the game's
+  menu with the Options: a click on START / MENU and Escape did nothing.
+- **Cause.** The tab is only a picture of a controller's button, on a page
+  that takes no input. Only Start (P) opened the menu. Escape is Circle in
+  menus, which does nothing on My Home.
+- **Fix.** A click on the tab is Start, also in the Garage and to close the
+  menu again. On My Home, Escape is Start; in the open menu it closes it. My
+  Home is known by the place and size of its pane. `GT6_KBM_TAB=0`: neither.
+- **Found on the way: rows in Options took no click.** Their list always
+  reaches past the screen, so the one-click car list code waited for it to
+  slide in, and gave up. Standing still with the focus counts as in now. Its
+  rows also start 80 units down (list `+0x1C8`, the heading), which the
+  search for the row now counts; hovering lights the row under the cursor.
+  The category to go back to is kept per page, as a dialog replaced it.
+- **Also found: Escape did not pause after a click on Continue**, and the menu
+  cursor stayed on screen. The pause list slides out, but its items are not
+  placed any more and keep their old position, so a menu still seemed to be
+  up. The list's own place counts now too. Checked with five presses.
+- **Failed attempts.** Start sent at once on the click: the open menu ignored
+  it, as it had no focus yet (now 130 ms later). Counting rows from the top of
+  the list: one too far.
+- **Checked, with posted input.** Tab and Escape, open and close; Options with
+  the Global and Sound rows, a value list; the car list; the race start and
+  pause menus; the five game-free tests.
+- **Files:** `src/gt6_kbm.cpp`.
+
+## 2026-12-23 - Fixed: arrow keys moved two places at a time in menus
+
+- **Symptom.** One press of an arrow key moved the selection two items.
+- **Cause.** The runtime turned an arrow key into the D-pad and a full push of
+  the left stick at once (`pad_poll_keyboard`, `cellPad.c`). The menus take a
+  step for each. WASD was right: in menus it is the D-pad only.
+- **Why the tests missed it.** Test runs post their keys to the window, and
+  those only pressed the D-pad. They now push the stick as real keys do.
+- **Fix.** In menus the arrows (and other keys bound to the D-pad) are the
+  D-pad alone. In a race they still steer as before.
+  `GT6_KBM_ARROW_STICK=1` brings the old behaviour back.
+- **Checked, with posted keys.** Same build, Garage: two rows a press with the
+  switch, one without. One step a press on My Home, the course grid, the race
+  start and pause menus; a held arrow repeats; the arrows steer in a race. Not
+  checked with a real keyboard.
+- **Files:** `src/gt6_kbm.cpp`, runtime `libs/input/cellPad.c`
+  (`patches/incremental/gt6-arrow-keys.patch`, main patch refreshed).
+
 ## 2026-12-23 - Players can build the game without installing Visual Studio
 
 - **Symptom.** "Build the game" installed about 10 GB with winget: Visual Studio
