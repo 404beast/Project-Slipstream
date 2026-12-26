@@ -17,21 +17,22 @@ def cut(first, last):
     return source[start:source.index(last, start)]
 
 
-keys = cut('#define RT_FP16_KEY 2u', 'static u32 current_rt_off(')
-finds = cut('static int off_rt_find(u32 off)\n', "/* The draw's border-addressed units")
+keys = cut('#define RT_FP16_KEY 2u', '/* RSX_CUBE_SCALE (2;')
+finds = cut('static u32 s_rt_ix[MAX_OFF_RTS];', "/* The draw's border-addressed units")
 harness = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <emmintrin.h>
 typedef unsigned u32; typedef unsigned char u8; typedef unsigned long long u64;
 enum { DXGI_FORMAT_R32G32B32A32_FLOAT = 2, DXGI_FORMAT_R16G16B16A16_FLOAT = 10, DXGI_FORMAT_R8G8B8A8_UNORM = 28 };
-#define MAX_OFF_RTS 8
+#define MAX_OFF_RTS 64
 typedef struct { void* res; u32 off, w, h, dxgi, pitch, aa; } OffRT;
 static struct { u64 frame_count; OffRT off_rt[MAX_OFF_RTS]; } s_d3d;
 ''' + keys + finds + r'''
 #define CHECK(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 static void put(int i, u32 off, u32 dxgi) {
-    OffRT r = {&s_d3d, off, 1280, 972, dxgi, 8192, 0}; s_d3d.off_rt[i] = r; }
+    OffRT r = {&s_d3d, off, 1280, 972, dxgi, 8192, 0}; s_d3d.off_rt[i] = r; s_rt_ix_ok = 0; }
 int main(int argc, char** argv)
 {
     const u32 F16 = 0x14B, RGBA = 0x148, T16 = 0xFA, T8 = 0xE5, A = 0x02200000, B = 0x03500000, C = 0x04000000;

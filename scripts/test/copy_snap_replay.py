@@ -30,7 +30,7 @@ def main():
     assert "job->snap[j].nbytes < nb) ok = 0" in fn, "a shorter existing copy must not be replaced"
     assert "if (ok) hit = 0;" in fn and "while (s_rt_busy && GetTickCount64() - w0" in fn
     swap = src[src.index("static void rt_submit(void)"):]
-    swap = swap[:swap.index("nxt->parity = job->parity ^ 1;")]
+    swap = swap[:swap.index("s_fr_rec = nxt;")]
     assert "rt_wait_idle();" in swap, "the walker must own the frame set before resetting it"
     assert "nxt->snap[k].nbytes = 0;" in swap and "nxt->snap_n = 0;" in swap
     print("[PASS] replay snapshots: append-only, filled before published, fallbacks, reset at swap")

@@ -2,6 +2,56 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Faster: races at 1080p, less waiting between threads
+
+City, kart hall and outdoor races at 1080p, with the test settings.
+"In turns" means two settings that swap every second within one race; separate
+races differ by more than most of these gains, so there the stage times count.
+
+- **The title is told earlier that the scene is copied** (`RSX_READBACK_MODE=3`,
+  now GT6's default). It was told when the batch was replayed; now when the
+  batch's textures are uploaded, the last step that reads memory the title may
+  change. SPU jobs that read the pixels too early wait for them, as in mode 2.
+  City, in turns: 23.1 -> 19.6 ms (43 -> 51 FPS). `=2`: as before.
+- **A batch no longer waits for the GPU to finish the one before**
+  (`RSX_REPLAY_OVERLAP`, on; `=0` off). Three upload sets, two halves of view
+  slots, two allocators. City, in turns: 18.9 -> 17.8 ms. Kart hall: 22.6 ->
+  22.0, within the noise. `=2` (hand over even earlier): no better, stays off.
+- **User commands reach the title at once** (`PS3_USLEEP_GCM_WAKE=1`, now GT6's
+  default; written for GT5). The RSX's "scene is copied" command waited for a
+  guest thread's next system call, in practice a 1 ms poll, while the main
+  thread stood still: 0.40 ms a frame on average, 0.98 or more in one frame of ten.
+  Now 0.03 on all three courses. `=0`: off.
+- **Less work before each batch.** Three costs, each with a switch, `=0` off:
+  views of reflection cubes were written twice for every draw
+  (`RSX_CUBE_RT_VIEWS`); render targets were looked up by walking 64 large
+  records several times a draw (`RSX_RT_INDEX`, `=2` checks it against the old
+  way: no difference in a whole race); pixels copied back for the SPUs were
+  turned one at a time (`RSX_LRB_SIMD`). Kart hall, separate races: pre-pass
+  1.35 -> 0.69 ms a batch, frame 22.3 -> 20.6 ms.
+- **Cheaper guest calls.** A thread's priority change is one Windows call, not
+  three (`PS3_PRIO_ONLY=0`: three), and the table of recently called functions
+  has 4096 entries instead of 1024 (`PPU_LOOKUP_CACHE=1024`). Not measured
+  apart: the main thread's work stayed within the noise (7.0 -> 7.1 ms city).
+- **Failed on the way.**
+  - The first version of the overlap gained nothing: each offscreen batch still
+    waited for itself at its end, 1.4 ms every time.
+  - A file check in the profile looked like 0.35 ms a frame. It came from the
+    test's own picture capture (`RSX_CAP_FILE`); players never had it.
+- **Tests.** New, game-free: `scripts/test/replay_overlap.py` (also breaks the
+  code in four ways and must notice each) and `scripts/test/rt_index.py`.
+  Extended: `readback_groups.py` (mode 3), `copy_snap_replay.py`. In the game:
+  races on three courses, pictures looked at, no errors, save unchanged. Not
+  tried with these changes: replays, photo mode, GT Auto, the end of a race.
+- **To test.** Build, run a race at 1080p, then watch a replay and take a photo.
+  Expect the same picture and a higher frame rate. If something flickers or is
+  a frame old, set `RSX_REPLAY_OVERLAP=0` first, then `RSX_READBACK_MODE=2`.
+- **Files.** Runtime: `libs/video/rsx_d3d12_backend.c`, the two
+  `rsx_*_interp_backend.inc`, `runtime/ppu/ppu_loader.cpp`,
+  `runtime/syscalls/sys_ppu_thread.c`; patches `gt6-replay-overlap`,
+  `gt6-prepass-costs`, `gt6-guest-call-costs`. Here: `src/main.cpp`,
+  `src/gt6_debug_export.cpp`, the tests above.
+
 ## 2026-12-23 - Fixed: the settings could not be opened from the main menu
 
 - **Symptom.** With mouse and keyboard, My Home gave no way to the game's

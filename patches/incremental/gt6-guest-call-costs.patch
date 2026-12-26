@@ -1,0 +1,79 @@
+diff --git a/runtime/ppu/ppu_loader.cpp b/runtime/ppu/ppu_loader.cpp
+index 0f10b4e6..01a6913d 100644
+--- a/runtime/ppu/ppu_loader.cpp
++++ b/runtime/ppu/ppu_loader.cpp
+@@ -2287,19 +2287,26 @@ extern "C" uint32_t ppu_prof_resolve_host(void* ra)
+ }
+ 
+ static ppu_fn ppu_lookup_table(uint32_t a);
+-/* PPU_LOOKUP_CACHE (on; =0 off): a 1024-entry direct-mapped cache per host
+- * thread in front of the function table, whose address and pointer arrays
+- * are two cache misses per indirect call. Hits only (a miss is not cached:
++/* PPU_LOOKUP_CACHE (on; =0 off; =<n> entries, a power of two up to 4096, the
++ * default): a direct-mapped cache per host thread in front of the function
++ * table, whose address and pointer arrays are two cache misses per indirect
++ * call. With 1024 entries more of GT6's main thread went on the table behind
++ * it than on the cache. Hits only (a miss is not cached:
+  * the table may still gain the entry). Registration happens at boot, before
+  * guest threads run; an entry is never replaced in the table once set except
+  * by a re-registration of the same address, which boot-time code does. */
+ static ppu_fn ppu_lookup(uint32_t a)
+ {
+-    static int on = -1;
+-    if (on < 0) { const char* e = getenv("PPU_LOOKUP_CACHE"); on = !(e && e[0] == '0'); }
+-    if (!on) return ppu_lookup_table(a);
+-    static thread_local struct { uint32_t a; ppu_fn fn; } c[1024];
+-    const uint32_t k = (a >> 2) & 1023u;
++    static uint32_t mask = 1u;   /* 0: off; 1: not read yet */
++    if (mask == 1u) {
++        const char* e = getenv("PPU_LOOKUP_CACHE");
++        uint32_t n = e ? (uint32_t)strtoul(e, nullptr, 10) : 4096u, p = 0;
++        if (n) { if (n < 16u) n = 4096u; for (p = 16u; p * 2u <= n && p < 4096u; p *= 2u) {} }
++        mask = p ? p - 1u : 0u;
++    }
++    if (!mask) return ppu_lookup_table(a);
++    static thread_local struct { uint32_t a; ppu_fn fn; } c[4096];
++    const uint32_t k = (a >> 2) & mask;
+     if (c[k].a == a && c[k].fn) return c[k].fn;
+     ppu_fn fn = ppu_lookup_table(a);
+     if (fn) { c[k].a = a; c[k].fn = fn; }
+diff --git a/runtime/syscalls/sys_ppu_thread.c b/runtime/syscalls/sys_ppu_thread.c
+index ec9f5e73..c42bf82e 100644
+--- a/runtime/syscalls/sys_ppu_thread.c
++++ b/runtime/syscalls/sys_ppu_thread.c
+@@ -519,22 +519,30 @@ static void host_apply_prio_ex(HANDLE h, int32_t prio, int may_skip)
+      * times a frame within one host band, and each change was three system
+      * calls (GT5 Phase 30). Only the guest's own priority calls reach here,
+      * so the cached level is the thread's real one. */
+-    { static int on = -1;
+-      if (on < 0) { const char* e = getenv("PS3_PRIO_CACHE"); on = !(e && e[0] == '0'); }
++    /* PS3_PRIO_ONLY (on; =0 off): a thread seen here before keeps its CPUs and
++     * its boost setting, so a new level is one system call, not three. GT6's
++     * main thread changes band many times a frame: 11% of its working samples
++     * in a race were these calls. */
++    int seen = 0;
++    { static int on = -1, only = -1;
++      if (on < 0) { const char* e = getenv("PS3_PRIO_ONLY"); only = !(e && e[0] == '0');
++                    e = getenv("PS3_PRIO_CACHE"); on = !(e && e[0] == '0'); }
+       if (on) {
+           static struct { HANDLE h; int lvl; } c[256]; static SRWLOCK lk = SRWLOCK_INIT;
+           int hit = 0, k = -1;
+           AcquireSRWLockExclusive(&lk);
+           for (int i = 0; i < 256; i++) {
+-              if (c[i].h == h) { if (c[i].lvl == lvl) hit = 1; else c[i].lvl = lvl; k = i; break; }
++              if (c[i].h == h) { seen = only; if (c[i].lvl == lvl) hit = 1; else c[i].lvl = lvl; k = i; break; }
+               if (!c[i].h && k < 0) k = i;
+           }
+           if (!hit && k >= 0 && c[k].h != h) { c[k].h = h; c[k].lvl = lvl; }
+           ReleaseSRWLockExclusive(&lk);
+           if (hit && may_skip) return;
+       } }
+-    SetThreadAffinityMask(h, host_sched_mask(n));
+-    SetThreadPriorityBoost(h, TRUE);            /* TRUE disables boosting */
++    if (!(seen && may_skip)) {
++        SetThreadAffinityMask(h, host_sched_mask(n));
++        SetThreadPriorityBoost(h, TRUE);        /* TRUE disables boosting */
++    }
+     /* The HIGHEST band ends at 220, not 200 (PS3_PPU_PRIO_BAND=<n> to move
+      * it). GT5 Prologue's audio thread is priority 214 and a group of its
+      * worker threads sits at 223 to 256; in one host band the audio thread

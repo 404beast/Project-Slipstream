@@ -997,10 +997,12 @@ static int locate_project_root(void)
  *   has most of the scene done when GT6 copies it back for its SPUs. Race at
  *   a city course: 22 -> 26 game FPS at 720p, 17 -> 20 at 1080p
  *   (docs/LOG.md, 2026-12-15). =0 turns it off.
- * - RSX_READBACK_MODE=2, GT6 only: the three pieces of the scene GT6 copies out
- *   for its SPUs go in one batch, and the title is told once it is replayed;
- *   an SPU job that reads the pixels before they are in waits for them. =1:
- *   one batch, waited for; =0: a batch and a wait each (docs/LOG.md, 2026-12-22).
+ * - RSX_READBACK_MODE=3, GT6 only: the three pieces of the scene GT6 copies out
+ *   for its SPUs go in one batch, and the title is told once the batch's
+ *   textures are uploaded; an SPU job that reads the pixels before they are in
+ *   waits for them. City course at 1080p: 43 -> 51 FPS against =2, which tells
+ *   it once the batch is replayed (docs/LOG.md, 2026-12-26). =1: one batch,
+ *   waited for; =0: a batch and a wait each.
  * - SPURS_LANE_PIN=2: render lanes on cores of their own (Phase 64).
  * - SPURS_LANE_STAGGER_MS=0, GT5 only: start all of a job list's lanes
  *   together (GT5 Phase 44); unless either stagger variable is set.
@@ -1066,7 +1068,8 @@ static void apply_env_defaults()
         {"GCM_PREPARE_FLIP_ID",  "1",                gt6},
         {"GCM_SEMA_ACQUIRE",     "1",                gt6},
         {"RSX_EARLY_FLUSH",      "75",               gt6},
-        {"RSX_READBACK_MODE",    "2",                gt6},
+        {"RSX_READBACK_MODE",    "3",                gt6},
+        {"PS3_USLEEP_GCM_WAKE",  "1",                gt6},   /* the RSX's user command: at once, not at the next 1 ms poll */
         {"SPURS_LANE_SHARE",     "5",                gt6},   /* the five picture jobs: one a lane */
         {"SPURS_LANE_PIN",       "2",                true},
         {"SPURS_LANE_STAGGER_MS", "0",               stagger},
