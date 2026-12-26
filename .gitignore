@@ -34,6 +34,10 @@ data/vsh_curves
 *.iso
 *.ISO
 
+# Online play: this PC's secret, and a server's names and rankings
+player_key.txt
+server_data/
+
 # Save data
 savedata/
 

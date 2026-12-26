@@ -1,0 +1,75 @@
+{
+  "target": "BCUS98296",
+  "patches": [
+    {
+      "addr": "0x002C5B14",
+      "orig": "0x99370084",
+      "new": "0x99370087",
+      "guard": "g_gt6_fix_room_switches",
+      "note": "Room settings: this bit was packed as fill_vacancy"
+    },
+    {
+      "addr": "0x002C5B18",
+      "orig": "0x997700D6",
+      "new": "0x99770096",
+      "guard": "g_gt6_fix_room_switches",
+      "note": "Room settings: this bit was packed as is_automated"
+    },
+    {
+      "addr": "0x002C5B1C",
+      "orig": "0x99570095",
+      "new": "0x99570099",
+      "guard": "g_gt6_fix_room_switches",
+      "note": "Room settings: this bit was packed as is_saved_course"
+    },
+    {
+      "addr": "0x002C5B20",
+      "orig": "0x99170097",
+      "new": "0x99170098",
+      "guard": "g_gt6_fix_room_switches",
+      "note": "Room settings: this bit was packed as is_only_rental_car"
+    },
+    {
+      "addr": "0x002C5B24",
+      "orig": "0x98F70098",
+      "new": "0x98F70097",
+      "guard": "g_gt6_fix_room_switches",
+      "note": "Room settings: this bit was packed as is_only_garage_car"
+    },
+    {
+      "addr": "0x002C5B28",
+      "orig": "0x98D70099",
+      "new": "0x98D70095",
+      "guard": "g_gt6_fix_room_switches",
+      "note": "Room settings: this bit was packed as is_autocratic"
+    },
+    {
+      "addr": "0x002C5B2C",
+      "orig": "0x98170096",
+      "new": "0x981700D6",
+      "guard": "g_gt6_fix_room_switches",
+      "note": "Room settings: this bit was packed as freerun_collision"
+    },
+    {
+      "addr": "0x002C5B30",
+      "orig": "0x98B70087",
+      "new": "0x98B70084",
+      "guard": "g_gt6_fix_room_switches",
+      "note": "Room settings: this bit was packed as voice_chat"
+    },
+    {
+      "addr": "0x002C5B4C",
+      "orig": "0x7BA4CFE2",
+      "new": "0x7BA407E0",
+      "guard": "g_gt6_fix_room_switches",
+      "note": "Room settings: the second byte's first switch, bit 0"
+    },
+    {
+      "addr": "0x002C5B64",
+      "orig": "0x7BA4D7E2",
+      "new": "0x7BA4FFE2",
+      "guard": "g_gt6_fix_room_switches",
+      "note": "Room settings: the second byte's second switch, bit 1"
+    }
+  ]
+}

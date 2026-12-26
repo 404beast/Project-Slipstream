@@ -79,8 +79,10 @@ The upstream GT5 docs in `docs/` describe upstream behaviour, not this fork's.
    lift SPU images, boot to `main()`, then graphics, audio and input.
 3. **Stabilise**, then **optimise for PC**: shader and pipeline caching, SPU
    hot paths, threading, frame pacing, byte-swap overhead.
-4. **Multiplayer, later:** new peer-to-peer netcode kept behind its own small
-   interface. It will not use or emulate the original online services.
+4. **Multiplayer, later:** peer-to-peer races through the game's own menus and
+   race networking, kept behind a small interface. It will never contact the
+   original servers; compatible replacements run by players or the community are
+   allowed.
 
 ## Building from source
 

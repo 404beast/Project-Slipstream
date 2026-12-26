@@ -1400,6 +1400,8 @@ int main(int argc, char* argv[])
     ppu_recomp_register();
     extern void gt6_controls_install();
     gt6_controls_install();
+    extern void gt6_online_boot();
+    gt6_online_boot();        /* after the host sockets and the game's functions are registered */
     ppu_install_thread_trampoline();
     if (!getenv("GT6_NO_GUEST_CALLER")) g_ps3_guest_caller = gt6_guest_caller;
     /* Whether the runtime invents a completion event for each SPURS job. This

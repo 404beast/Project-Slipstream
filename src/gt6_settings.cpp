@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <iterator>
 #include <optional>
 #include <cctype>
@@ -44,7 +45,7 @@ const char* const kEnvNames[] = {
     "PAD_RS_DPAD", "GT6_SPEED_PAD", "GT6_SPEED_KEY",
     "PAD_NO_SDL", "PAD_NO_KEYBOARD", "PS3_VERBOSE",
     "GT6_VBLANK_HZ", "SPURS_LANE_PIN", "SPURS_JL_SPU3", "RSX_SHADER_ASYNC", "RSX_SHADER_WARMUP", "RSX_SHADER_WARMUP_STARTUP", "RSX_PSO_ASYNC", "RSX_RACE_PREWARM", "PAD_SKIP_MOVIE", "RSX_SHADER_INTERP",
-    "AUDIO_OUTPUT_CHANNELS", "PS3_USER_NAME",
+    "AUDIO_OUTPUT_CHANNELS", "PS3_USER_NAME", "PS3_NET_ONLINE", "PSNR_SERVER", "PS3_NP_ONLINE_ID", "GT6_ONLINE_UNLOCK",
     "GT6_PATCH_LOOSER_CHASE_CAMERA", "GT6_CHASE_CAM_DAMPER", "GT6_CHASE_CAM_MAX_ANGLE", "GT6_PATCH_UNLOCK_FPS",
     "PS3_WHEEL", "PS3_WHEEL_RANGE", "PS3_WHEEL_FFB", "PS3_WHEEL_FFB_INVERT", "PS3_WHEEL_FFB_SPRING",
     "PS3_WHEEL_FFB_MIN", "PS3_WHEEL_FFB_MUTE",
@@ -223,6 +224,66 @@ bool gt6_player_name_ok(const std::string& v)
     return v.front() != ' ' && v.back() != ' ';
 }
 
+/* An online name: 3-16 letters, digits, - or _, starting with a letter. */
+bool online_name_ok(const std::string& v)
+{
+    if (v.size() < 3 || v.size() > 16 || !isalpha((unsigned char)v[0])) return false;
+    for (unsigned char c : v) if (!(isalnum(c) || c == '-' || c == '_')) return false;
+    return true;
+}
+
+/* host or host:port; which hosts are allowed at all is the runtime's net_guard. */
+bool online_server_ok(const std::string& v)
+{
+    if (v.empty() || v.size() > 200) return false;
+    for (unsigned char c : v)
+        if (!(isalnum(c) || c == '.' || c == '-' || c == '_' || c == ':' || c == '[' || c == ']')) return false;
+    return true;
+}
+
+/* This PC's secret for online names: 64 hex digits in player_key.txt beside
+ * the settings file, made the first time it plays online. In a file of its own
+ * so that sharing settings or logs never shares it. */
+std::string online_key()
+{
+    const fs::path path = from_utf8(g_path).parent_path() / "player_key.txt";
+    std::string key;
+    std::ifstream(path) >> key;
+    if (key.size() == 64 && key.find_first_not_of("0123456789abcdef") == std::string::npos) return key;
+    std::error_code ec;
+    if (fs::exists(path, ec)) {     /* never replace one: the names it holds would be lost */
+        warn("player_key.txt is not 64 hex digits; playing without a key");
+        return {};
+    }
+    std::random_device rd;          /* the system's generator, on every platform built for */
+    key.clear();
+    for (int i = 0; i < 8; i++) {
+        char part[9];
+        snprintf(part, sizeof part, "%08x", (unsigned)rd());
+        key += part;
+    }
+    std::ofstream f(path, std::ios::trunc);
+    f << key << "\n";
+    if (!f.flush()) { warn("could not write player_key.txt; playing without a key"); return {}; }
+    return key;
+}
+
+void apply_online(const Gt6Settings& s)
+{
+    if (getenv("PS3_NET_ONLINE") || !s.online) return;      /* a test run names its own server */
+    if (s.online_server.empty() || s.online_name.empty()) {
+        warn("online play needs both online.server and online.name; staying offline");
+        return;
+    }
+    set_default_env("PS3_NET_ONLINE", "1");
+    set_default_env("PSNR_SERVER", s.online_server.c_str());
+    set_default_env("PS3_NP_ONLINE_ID", s.online_name.c_str());
+    if (s.online_unlock) set_default_env("GT6_ONLINE_UNLOCK", "1");
+    if (s.online_voice) set_default_env("PS3_NP_VOICE", "1");
+    const std::string key = online_key();
+    if (!key.empty()) set_default_env("PS3_NP_PLAYER_KEY", key.c_str());
+}
+
 /* Keys this version knows, so a misspelt one is reported instead of ignored. */
 bool known_key(std::string_view section, std::string_view key)
 {
@@ -250,6 +311,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"game", "unlock_fps"}, {"game", "throttle_linearity"},
         {"game", "player_name"},
         {"audio", "output"},
+        {"online", "enabled"}, {"online", "server"}, {"online", "name"}, {"online", "unlock"}, {"online", "voice"},
         {"performance", "vblank_hz"}, {"performance", "lane_pinning"},
         {"performance", "fifth_spu_lane"},
         {"performance", "lane_cores"},   /* the old key (off by default then): read no more */
@@ -507,6 +569,19 @@ void parse_into(const toml::table& tbl, Gt6Settings& s)
     read_int_range(tbl["game"]["chase_cam_max_angle"], "game.chase_cam_max_angle", 0, 100, s.chase_cam_max_angle);
     read_bool(tbl["game"]["unlock_fps"], "game.unlock_fps", s.unlock_fps);
     read_bool(tbl["game"]["throttle_linearity"], "game.throttle_linearity", s.throttle_linearity);
+    read_bool(tbl["online"]["enabled"], "online.enabled", s.online);
+    if (auto n = tbl["online"]["server"]) {
+        const auto v = n.value<std::string>();
+        if (v && (v->empty() || online_server_ok(*v))) s.online_server = *v;
+        else warn("online.server must be an address such as play.example.org or 192.168.1.20:36100; ignored");
+    }
+    read_bool(tbl["online"]["unlock"], "online.unlock", s.online_unlock);
+    read_bool(tbl["online"]["voice"], "online.voice", s.online_voice);
+    if (auto n = tbl["online"]["name"]) {
+        const auto v = n.value<std::string>();
+        if (v && (v->empty() || online_name_ok(*v))) s.online_name = *v;
+        else warn("online.name must be 3 to 16 letters, digits, - or _, starting with a letter; ignored");
+    }
     if (auto n = tbl["game"]["player_name"]) {
         const auto v = n.value<std::string>();
         if (v && gt6_player_name_ok(*v)) s.player_name = *v;
@@ -611,6 +686,7 @@ void apply_env(const Gt6Settings& s)
     if (s.unlock_fps) set_default_env("GT6_PATCH_UNLOCK_FPS", "1");
     if (s.throttle_linearity) set_default_env("GT6_PATCH_ACCURATE_THROTTLE_LINEARITY", "1");
     if (!s.player_name.empty()) set_default_env("PS3_USER_NAME", s.player_name.c_str());
+    apply_online(s);
     if (s.verbose_log >= 0) set_default_env("PS3_VERBOSE", s.verbose_log ? "1" : "0");
     set_default_env("AUDIO_OUTPUT_CHANNELS", s.audio_channels == 6 ? "6" : s.audio_channels == 8 ? "8" : s.audio_channels == 0 ? "auto" : "2");
     set_default_env("GT6_VBLANK_HZ", s.vblank_hz100 == 6250 ? "62.5" : "59.94");
@@ -958,6 +1034,23 @@ bool gt6_settings_save(const Gt6Settings& s, const std::string& path)
          "# speakers, or \"auto\" to follow the Windows speaker setup. GT5 mixes 5.1;\n"
          "# 7.1 adds silent side speakers. Restart to apply. [AUDIO_OUTPUT_CHANNELS]\n"
          "output = \"" << (s.audio_channels == 6 ? "5.1" : s.audio_channels == 8 ? "7.1" : s.audio_channels == 0 ? "auto" : "stereo") << "\"\n"
+         "\n"
+         "[online]\n"
+         "# Play online through a Slipstream server run by a player (docs/ONLINE.md).\n"
+         "# Never the original servers: those are blocked. Needs both values below.\n"
+         "# Restart to apply. [PS3_NET_ONLINE]\n"
+         "enabled = " << (s.online ? "true" : "false") << "\n"
+         "# The server's address, with a port if not 36100. [PSNR_SERVER]\n"
+         "server = \"" << s.online_server << "\"\n"
+         "# Your name there: 3 to 16 letters, digits, - or _, starting with a letter.\n"
+         "# It is yours on that server once used: player_key.txt beside this file\n"
+         "# proves it, so keep that file and give it to nobody. [PS3_NP_ONLINE_ID]\n"
+         "name = \"" << s.online_name << "\"\n"
+         "# Open the Online menus from the start. false = as in the original game, after\n"
+         "# the National B class of career mode. [GT6_ONLINE_UNLOCK]\n"
+         "unlock = " << (s.online_unlock ? "true" : "false") << "\n"
+         "# Voice chat: true lets the others in a lounge hear your microphone. You hear them either way.\n"
+         "voice = " << (s.online_voice ? "true" : "false") << "\n"
          "\n"
          "[performance]\n"
          "# The game paces its frames to the vblank. 59.94 is the console's rate\n"

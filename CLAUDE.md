@@ -36,8 +36,9 @@ what you must never do. Read it fully at the start of every session.
   README title, icons or release artifacts. Say "a fan recompilation project
   for a PS3 racing game" or refer to titles descriptively in text only.
 - **Do not add anything that circumvents online services or DRM beyond what
-  upstream already does.** Multiplayer, when it comes, uses new netcode, not
-  Sony's servers.
+  upstream already does.** Multiplayer, when it comes, must never contact the
+  original servers; compatible replacements run by players or the community are
+  allowed.
 - **Never run destructive commands** (force-push, `git reset --hard`, deleting
   directories, rewriting history) without asking first.
 - **Ask before changing licenses**, removing upstream attribution, or renaming
@@ -122,7 +123,9 @@ what you must never do. Read it fully at the start of every session.
 
 ## Multiplayer notes (future)
 
-- The original online services are offline. New netcode is needed.
+- The original online services are offline. Reuse the game's own menus and
+  peer-to-peer race networking, with compatible replacement servers for login
+  and rooms (user decision 2026-12-26). Never contact the original servers.
 - Prefer syncing car state and inputs between peers over deterministic lockstep,
   which a float-heavy game like this is unlikely to survive.
 - Keep all networking behind a small interface so it can be added or removed

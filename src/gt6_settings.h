@@ -96,6 +96,13 @@ struct Gt6Settings {
     /* [audio] */
     int audio_channels = 2;     /* sound output: 2 stereo, 6 (5.1), 8 (7.1), 0 auto (AUDIO_OUTPUT_CHANNELS) */
 
+    /* [online] */
+    bool online = false;        /* sign in to online_server (PS3_NET_ONLINE) */
+    std::string online_server;  /* host or host:port of a Slipstream server (PSNR_SERVER) */
+    std::string online_name;    /* 3-16 letters, digits, - or _ (PS3_NP_ONLINE_ID) */
+    bool online_unlock = false; /* online tiles open before the National B class is done (GT6_ONLINE_UNLOCK) */
+    bool online_voice = false;  /* this PC's microphone in the lounge's voice chat (PS3_NP_VOICE) */
+
     /* [performance] */
     int vblank_hz100 = 5994;    /* the vblank clock, in 1/100 Hz: 5994 (console) or 6250 */
     int lane_cores   = 2;       /* SPU render lanes on cores of their own: 0 off, 1 hint, 2 strict */

@@ -1926,6 +1926,26 @@ void paint_hint(HDC dc)
     if (mdc) DeleteDC(mdc);
 }
 
+/* A notice in the same corner, over any screen: an invitation from another
+ * player (gt6_online.cpp). Gone after kNoticeMs or when the page opens. */
+const int kNoticeW = 520, kNoticeH = 62;
+const ULONGLONG kNoticeMs = 12000;
+SRWLOCK s_notice_lock = SRWLOCK_INIT;
+std::wstring s_notice1, s_notice2;
+volatile LONG s_notice_id;
+void paint_notice(HDC dc)
+{
+    static HFONT f1 = font(19, FW_SEMIBOLD), f2 = font(16, FW_NORMAL);
+    AcquireSRWLockShared(&s_notice_lock);
+    const std::wstring a = s_notice1, b = s_notice2;
+    ReleaseSRWLockShared(&s_notice_lock);
+    SetBkMode(dc, TRANSPARENT);
+    fill(dc, 0, 0, kNoticeW, kNoticeH, grey(28));
+    fill(dc, 0, 0, 4, kNoticeH, RGB(74, 137, 220));
+    text_in(dc, f1, 14, 6, kNoticeW - 14, 32, grey(236), a.c_str(), DT_END_ELLIPSIS);
+    text_in(dc, f2, 14, 34, kNoticeW - 14, 58, grey(170), b.c_str(), DT_END_ELLIPSIS);
+}
+
 bool hint_enabled()
 {
     static int on = -1;
@@ -2945,7 +2965,21 @@ DWORD WINAPI ui_thread(LPVOID)
         else if (s_open || s_quit || s_osk) s_release_wait = false;
 
         /* The title's Options screen: show the tag while nothing else is up. */
-        const bool want_hint = s_in_options && !s_open && !s_quit && hint_enabled() && !legacy_ui_flag() &&
+        static LONG notice_seen;
+        static ULONGLONG notice_until;
+        static bool notice_shown;
+        if (s_open || s_quit || s_osk) { notice_shown = false; notice_until = 0; notice_seen = s_notice_id; }
+        else if (notice_seen != s_notice_id && !legacy_ui_flag() && rsx_d3d12_overlay_available()) {
+            notice_seen = s_notice_id;
+            notice_until = GetTickCount64() + kNoticeMs;
+            push_image(kNoticeW, kNoticeH, paint_notice, true, 0);
+            notice_shown = true;
+            s_hint_shown = false;
+        } else if (notice_shown && GetTickCount64() >= notice_until) {
+            notice_shown = false;
+            rsx_d3d12_overlay_set(nullptr, 0, 0, 0, 0);
+        }
+        const bool want_hint = !notice_shown && s_in_options && !s_open && !s_quit && hint_enabled() && !legacy_ui_flag() &&
                                rsx_d3d12_overlay_available();
         static int hint_id;
         if (want_hint && s_hint_shown && gt6_glyphs_select_id() != hint_id) s_hint_shown = false;   /* new device or key */
@@ -2996,6 +3030,16 @@ DWORD WINAPI ui_thread(LPVOID)
 
 /* A race is loaded (gt6_kbm.cpp: Escape pauses, W A S D drive). */
 extern "C" int gt6_settings_ui_in_race(void) { return s_in_race; }
+
+/* Two lines in the corner for a few seconds (gt6_online.cpp), from any thread. */
+extern "C" void gt6_notice(const wchar_t* line1, const wchar_t* line2)
+{
+    AcquireSRWLockExclusive(&s_notice_lock);
+    s_notice1 = line1;
+    s_notice2 = line2;
+    ReleaseSRWLockExclusive(&s_notice_lock);
+    InterlockedIncrement(&s_notice_id);
+}
 
 /* For the stall dump (GT6_STALL_MEMSNAP=1, gt6_present.cpp). */
 extern "C" void gt6_memsnap_write(void) { memsnap_write(); }

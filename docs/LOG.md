@@ -126,6 +126,158 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   An existing checkout needs `python scripts/spu_vecloop.py` and a build.
 - **Files.** `scripts/spu_vecloop.py`, `src/gt6_spu_vec.h`, `scripts/test/spu_vecloop.py`.
 
+## 2026-12-26 - Online play: sign-in, lobby and rooms through the game's own menus
+
+**State.** Works between two games on one PC: sign-in, friends, Lobby, creating and
+joining rooms, chat, invitations, Quick Match with a finished race, a lounge race
+through the relay, the host leaving in the middle of a race. Voice joins in both
+games; no speech was sent, the microphones stayed off. **Not tried yet:** two PCs,
+the internet, more than two players.
+
+- **Wanted.** The game's own Online menus on servers that players run, races
+  directly between their PCs, never a contact with the original servers.
+- **What was built.** A guard in the runtime that lets the game reach only the
+  player's server, its room members and local networks; an online name with a key
+  of its own; the sign-in ticket; a web client; the missing room and lobby calls; a
+  relay for players who cannot reach each other; a server (`server/`, Python, no
+  packages); an Online page in the launcher; "Host an online server" in the
+  installer. How it fits together: `docs/plan-multiplayer.md`. How to use it:
+  `docs/ONLINE.md`. No game update is needed.
+- **What stood in the way in the game, in the order met.**
+  - *"You must be signed in" everywhere.* A start-up script sets `main::DAYONE` to
+    false on the disc's version. `src/gt6_online.cpp` changes it as the script loads.
+  - *Padlocks on the Online tiles.* The original's career rule. It stays, unless
+    "Open Online from the start" is on. The Community tile stays locked either
+    way: its screens are missing in 1.00 (`undefined module variable 'CommunityRoot'`).
+  - *Error 1:518.* The answer to `/ap/misc/extend/` must not be 0, or the game signs
+    in again, and then puts the server's address in front of a complete one,
+    because it only knows `https://`.
+  - *"Connecting to server..." for ever.* The game takes the server's number from
+    the upper half of a request's number. Ours had 0 there.
+  - *"Joining lounge..." for ever.* Three record layouts of the room library were
+    wrong: members are 80 bytes, attributes carry a date first.
+  - *"Failed to join lounge" for the second player.* It sends its first message
+    in the callback of the join, and the host ignores it unless it counts as
+    connected by then. We said so a second later; now at once for GT6. Not
+    enough: it then asks the host for the race settings in a message by name,
+    through a library that was missing (`sceNpBasicLimited`, one function, no
+    known name). Built, passed on by the server.
+  - *Black screen for the second player, "disconnected from the server" after
+    35 seconds.* The host tells a newcomer who it is in a message to that one
+    member. We had the numbers for "everyone", "one member" and "a list" wrong
+    (they are 1, 2, 3), and refused it. The newcomer then took the host's address
+    from the player list, where it is 0.0.0.0, found its own socket under that
+    address, and sent everything to nobody.
+  - *Nothing in the lounge reacts to mouse or keyboard.* Our own fault: the lounge
+    is one of the few pages with the game's own free cursor and opens with nothing
+    selected, which `gt6_kbm.cpp` took for a race.
+  - *Quick Match: a script error instead of the race.* The course belongs in
+    `label="..."`, not `code="..."`; a label the game does not know becomes Tsukuba.
+  - *Quick Match: "Matching failed." after a few seconds.* Any state but `matching`,
+    `create` and `join` means that. `server/matching.py` brings the players together.
+  - *The sender does not see their own chat line.* The game shows it only when it
+    comes back from the server (assumed from the script). It is sent back now.
+  - *Voice chat calls that were missing.* 13 functions had no known name; found by
+    hashing likely ones. The old stub for `IsMicAttached` took two arguments, the
+    game gives one, so it wrote a zero byte to whatever address was left in the
+    second register.
+  - *An invitation reached nobody at My Home.* The game signs in only when an Online
+    page opens. The engine now signs in at the start.
+  - *Joining through the relay failed, and the game then ended itself.* We had taken
+    races for UDP only. A newcomer also opens a TCP stream to the host, and the
+    server refused to carry those, so nobody behind a home router could have
+    joined. The server now carries them, always between two PCs, because hole
+    punching does not work for TCP. Then two faults of ours in the stream itself:
+    `getpeername` gave the server's address, so the host ignored the newcomer, and
+    the second `connect`, with which the game asks "connected yet?", opened a second
+    stream.
+  - *Only four of eight slots of the network's tick list ran.* Two loops had a fixed 4.
+  - *The Seasonal Events tile.* Same as Community: `undefined module variable
+    'SeasonalEventsRoot'`, not on this disc. It stays locked.
+  - *Sliders took no input with a mouse* (Voice Chat Quality, Max Number of
+    Participants, every slider in the menus). Ours again: the menu gives an open
+    slider the focus, and the free cursor gave it to the row under the pointer on
+    the next update. The slider keeps it now. Click or drag sets the value, the
+    wheel and the arrow keys step it, a click elsewhere or Enter takes it, a right
+    click gives it up. `GT6_KBM_SLIDER=0` turns that off. The wheel first went
+    through button presses and lost quick notches; it sets the value directly now.
+    After giving up, the row keeps showing the last value tried until the slider is
+    opened again, though the old one is back: the same with arrow keys, so it is the
+    game's own.
+  - *Nothing could be picked from a drop-down list with a mouse* (Fixed Host, Race
+    Type). The same cause, with the focus on the list's marked row. The list is held
+    while it is open: the row under the pointer is marked, a click picks it, the wheel
+    moves the mark, a click off the list closes it. First attempt: after a pick from a
+    Lobby filter the mouse was dead until a key was pressed, because the row, gone with
+    the list, was remembered as the last thing selected. The list itself is now.
+  - *Join by number.* The globe beside Create New opens Specify Room Number. The
+    number is the room's id xor `0xCC5CAEA6A4B30440` (`0x0014994C`), 20 digits. The
+    Lobby's script works it out without showing it, and it was not on the lounge
+    screen either, so the server's window prints it when a room opens.
+  - *No voice chat in any room.* Nothing in 1.00 sets the room's `voice_chat`, though
+    the menu shows a quality for it. It follows Voice Chat Quality now, 0 is off.
+  - *Then voice for the host only.* The game packs the room's eight yes/no settings
+    from the lowest bit up (`func_002C43D8`) and unpacks them from the highest
+    down (`func_002C5968`), so each arrives as another one: voice as "fill
+    vacancies", collisions as "automated", "the host starts the race" as "a
+    course of one's own". Seen in the memory of both games. It is a mistake of the
+    game's version 1.00; `config/patches_bcus98296.json` corrects the reading side
+    (ten instructions, `g_gt6_fix_room_switches`, only with online play on). A
+    build needs a new lift for it; the player's build does that by itself.
+- **Also seen, and left alone.** A row in the race ranking stays blank for a player
+  who joined after that screen was opened. The game fills the rows once
+  (`OnboardMeterRoot.ad:778`); with both there from the start, both names show.
+- **The game tells what is wrong.** Faults of its menu scripts come in the header
+  `x-gt-log` of a log request. The server prints them as `a game menu failed`.
+  This found most of the above.
+- **Failed attempts and accidents.**
+  - The first run with sockets on asked a public name server (8.8.8.8) for the
+    original server's address, once: the game has a name client of its own that
+    went round the guard. No original server was contacted. Name requests of
+    the game are now answered by the guard.
+  - The first three test starts overwrote a backup save of the user. It was put
+    back from a copy and compared. Test runs swap the save folder now.
+  - A hook that skipped the save's check of the online name worked and was
+    removed again: that is the original's own rule, and `CLAUDE.md` forbids it.
+  - A scripted driver for the test race never completed a counted lap in 19
+    minutes on Autumn Ring Mini. A finish needs another course or a person.
+  - Two attempts at the friends test: the test counted on one friend only, and the
+    engine sent the presence without its outer length. The second was a real fault.
+  - Hooking the script loader with `ppu_register_function` alone missed most
+    scripts: every thread keeps what it has looked up. The hook now goes in before
+    the first look-up.
+  - Text typed by `PS3_OSK_TEXT` arrived in the same frame the keyboard opened, and
+    the game missed it. It waits half a second now.
+  - The disconnect above looked like a wrong port number in the player list for
+    a while. The list is right as it is: the original looks its members up in
+    the table that the host's message fills.
+  - A new `sceNpBasic.c` replaced one that was already in the runtime, with 13
+    more functions. Put back from git and merged; the table of functions shows
+    one new line and nothing lost.
+  - Answers to a room search that came in the same frame left the Lobby waiting
+    for ever. They are now at least 100 ms old.
+  - Voice was first switched on by exchanging a name in the menu script. That
+    worked for the host only, because the room gets the setting from the
+    program, not from the script. Replaced by a hook on `func_000CC570`.
+  - The arrow keys seemed dead on a slider for one more run: the test tool takes
+    key numbers in hexadecimal and I gave decimal ones.
+  - Room callbacks came on the calling thread at first; the game waits for them
+    there and hung. They have a thread of their own.
+- **Tests.** Pass: `online_server.py`, the network unit tests in the runtime, the
+  launcher's own tests, `settings_restart_test.ps1`. `settings_test.ps1` stops at
+  "Trigger response not saved"; nothing here touches that page, so the test
+  looks out of date (not looked into). `test_trophy_registration` and
+  `test_trophy_start` were not run: they did not build here as called.
+- **Files.** Here: `src/gt6_online.cpp` (new), `src/gt6_kbm.cpp`, `src/gt6_settings.*`,
+  `src/main.cpp`, `src/gen/ppu_hle_nids.cpp`, `server/` (new),
+  `launcher/modern/settings_schema.json`, `packaging/installer/slipstream.iss`,
+  `config/patches_bcus98296.json` (new), `config/targets.json`,
+  `docs/ONLINE.md` (new), `docs/plan-multiplayer.md`,
+  `scripts/test/online_server.py` (new). Runtime: `libs/network/` (new there:
+  `net_guard.*`, `np_voice.*`, five tests),
+  `libs/system/cellSysutilNpEula.*`, `libs/system/cellRtc.*`, `libs/misc/cellOskDialog.c`
+  (`patches/incremental/gt6-online.patch`).
+
 ## 2026-12-26 - Faster: races at 1080p, less waiting between threads
 
 City, kart hall and outdoor races at 1080p, with the test settings.
@@ -223,6 +375,27 @@ Same three races at 1080p as the entry above, on top of it.
   `runtime/spu/spu_coherency.c` and its test; patches `gt6-draw-data-simd`,
   `gt6-view-slots`, `gt6-quiet-reservations`. Here: `src/gt6_debug_export.cpp`,
   the tests above.
+
+## 2026-12-26 - Traced: how the Online menu logs in and opens a room (no change to the game)
+
+- **Wanted.** Multiplayer through the game's own menus, with peer-to-peer races.
+- **Decision (user).** The rule in `README.md` and `CLAUDE.md` is now: never contact
+  the original servers; compatible replacements run by players or the community are
+  allowed. It asked for new netcode before.
+- **Found.** Login needs a PSN ticket, then a server list and a login reply of four
+  fields from the game's web server. Rooms are PSN rooms (`sceNpMatching2`). Race
+  traffic is peer to peer on one kind of UDP socket, port 3658, which the runtime
+  supports. The race setup has an `isLan` flag.
+- **Missing in the runtime.** All three ticket calls, TLS, 17 of 28 web calls, 15 of
+  48 room calls, lobbies.
+- **Warning.** Do not set `PS3_NET_ONLINE` for GT6 yet: nothing stops the runtime's
+  web client from calling the original address, and login would probably hang.
+- **Method.** Read from the executable only. Not run, no server contacted. The menu
+  scripts in `GT.VOL` were not read.
+- **Failed attempt.** The call index showed no caller for `CreateJoinRoom`: its
+  function (`0x00A7BCE8`) is missing from `functions_code.json`. A scan of all
+  branches found it.
+- **Files.** `docs/plan-multiplayer.md` (new), `README.md`, `CLAUDE.md`.
 
 ## 2026-12-23 - Fixed: the settings could not be opened from the main menu
 

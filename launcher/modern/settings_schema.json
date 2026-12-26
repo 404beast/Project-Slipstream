@@ -205,6 +205,55 @@
       ]
     },
     {
+      "id": "online",
+      "label": "Online",
+      "icon": "online",
+      "blurb": "Play with others through a server a player runs.",
+      "settings": [
+        {
+          "key": "online.enabled",
+          "label": "Play online",
+          "type": "toggle",
+          "default": false,
+          "help": "Sign in to the server below when the game starts. The original servers are never contacted."
+        },
+        {
+          "key": "online.server",
+          "label": "Server address",
+          "type": "text",
+          "default": "",
+          "placeholder": "play.example.org",
+          "maxlength": 200,
+          "pattern": "^[A-Za-z0-9._:\\[\\]-]{0,200}$",
+          "help": "Ask whoever runs the server. 127.0.0.1 is a server on this PC."
+        },
+        {
+          "key": "online.name",
+          "label": "Online name",
+          "type": "text",
+          "default": "",
+          "placeholder": "Your name there",
+          "maxlength": 16,
+          "pattern": "^([A-Za-z][A-Za-z0-9_-]{2,15})?$",
+          "help": "3 to 16 letters, digits, - or _, starting with a letter. Other players see it. Choose it once: the game ties your save to the first name it goes online with."
+        },
+        {
+          "key": "online.unlock",
+          "label": "Open Online from the start",
+          "type": "toggle",
+          "default": false,
+          "help": "Off: as in the original game, the Online menus open after the National B class of career mode."
+        },
+        {
+          "key": "online.voice",
+          "label": "Use my microphone",
+          "type": "toggle",
+          "default": false,
+          "help": "Voice chat in lounges that allow it. Off: the microphone is never opened; you still hear the others."
+        }
+      ]
+    },
+    {
       "id": "performance",
       "label": "Performance",
       "icon": "performance",
