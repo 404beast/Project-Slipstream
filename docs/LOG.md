@@ -35,6 +35,36 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   `scripts/release/check_installer.py`, `packaging/installer/`, `README.md`,
   `docs/DEV_SETUP.md`, `.gitignore`.
 
+## 2026-12-23 - Sharper car reflections: the cube's faces drawn at 512 instead of 256
+
+- **Wanted.** Finer reflections on paint and glass at 1080p and above. GT6 draws
+  what a car reflects into six 256x256 faces every frame.
+- **Change.** `RSX_CUBE_SCALE` (2, default; 1 = as before). Each face has a target
+  of its own at twice the size (address plus `RT_FACE_KEY`). When the game leaves a
+  face, `rt_face_flush` shrinks it into the 256 picture that the game's own pass
+  makes the blurrier levels from, so those stay as they were. The cube gets the
+  512 faces as one more level on top (`RtCube.k`).
+- **Which materials.** Where the GPU picks the level (paint, glass) the new level
+  is used. Programs that name a level themselves (TXL: bumpy and rough parts) are
+  shown the cube without it, or their reflections would come out less blurred
+  than meant (`rsx_fp_lod_mask`).
+- **Result: small.** Garage, 1440p, same camera: 1.0 to 1.5% more fine detail on
+  windscreen, bonnet and doors, brightness within 0.4%, the floor (no
+  reflection cube) identical.
+- **Cost: none measured.** 1080p race, on and off in turns of two seconds: the 15
+  "on" turns took 0.28 ms a frame more than their neighbours, standard error
+  0.48. Two separate races (on, then off) cannot be compared: within each the
+  count of frames moves more than the two differ.
+- **Side effect, fixed.** Each large face has a depth buffer of its own, so a race
+  used 10 of 12 slots, which are never freed (5 before). Now 32 (`ZB_MAX`).
+- **Failed attempt.** Two of the six directions were black (roof, windscreen). A
+  face's surface starts on a 4 KB line that lies whole rows before the face; for
+  the last two faces that is not the nearest one, so their 512 level was never
+  copied.
+- **Not tested.** Replays, photo mode, night races, chase camera close to the car.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`,
+  `libs/video/rsx_fp_decompiler.c`, `.h`; `patches/incremental/gt6-cube-scale.patch`.
+
 ## 2026-12-23 - 21:9 works in GT6
 
 - **Symptom.** `aspect = "21:9"` did nothing in GT6 (greyed out in the launcher).

@@ -1,0 +1,384 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 07c78652..8f4d5125 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -508,6 +508,7 @@ static u64 s_rt_seq;
+ #define SRV_HEAP_ALLOC   (SRV_HEAP_SIZE + TEXSLOT_SRV_N)
+ static void srv_slot_forget(u32 heap_slot);   /* RSX_SRV_CACHE */
+ static u32 rt_key_off(u32 key);
++static u32 rt_key_scale(u32 key);              /* RSX_CUBE_SCALE */
+ 
+ /* Per-frame VP texture slot: a guest texture uploaded for this frame's VP
+  * draws (re-uploaded every frame -- gcm/cube's plasma animates in guest
+@@ -13062,10 +13063,10 @@ static u32 vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
+         /* Ultrawide native: WPOS over a widened target, back to guest pixels
+          * (the fragment shader multiplies x by this; 0 leaves it alone). */
+         float wpos_fy = 0.0f;   /* y's, in rsx_alphatest.w (set below) */
+-        if (dr && rs_on()) {
++        if (dr && (rs_on() || rt_key_scale(dr->rt_off) == 2u)) {
+             const u32 gw_ = dr->rt_off ? dr->rt_w : s_gw, gh_ = dr->rt_off ? dr->rt_h : s_gh;
+-            const u32 hw_ = dr->rt_off ? uw_host_w(gw_, gh_) : s_d3d.width;
+-            const u32 hh_ = dr->rt_off ? uw_host_h(gw_, gh_) : s_d3d.height;
++            const u32 hw_ = dr->rt_off ? uw_host_w(gw_, gh_) * rt_key_scale(dr->rt_off) : s_d3d.width;
++            const u32 hh_ = dr->rt_off ? uw_host_h(gw_, gh_) * rt_key_scale(dr->rt_off) : s_d3d.height;
+             if (gw_ && hw_ != gw_) fog[3] = (float)gw_ / (float)hw_;
+             if (gh_ && hh_ != gh_) wpos_fy = (float)gh_ / (float)hh_;
+         }
+@@ -13538,6 +13539,30 @@ static u32 rt_fmt_key(u32 off, u32 fmt)
+     return (f16 && s_fmt_seen[k].split) ? off | RT_FP16_KEY : off;
+ }
+ 
++/* RSX_CUBE_SCALE (2; =1 off): GT6 draws the six faces of the cube its cars
++ * reflect 256 pixels wide, each through a surface of its own, and makes the
++ * smaller levels from them in one pass over all six (rt_sheet_draw). A face
++ * gets a target of its own at twice that size, under the address plus
++ * RT_FACE_KEY. rt_face_flush shrinks it into the target the title's own pass
++ * reads, so every level the title makes stays as it was, and the cube takes
++ * the full-size faces as one more level on top (RtCube.k). */
++#define RT_FACE_KEY 4u
++static int rt_face_scale(void)
++{
++    static int k = -1;
++    if (k < 0) { const char* e = getenv("RSX_CUBE_SCALE"); k = e && atoi(e) < 2 ? 1 : 2; }
++    return k;
++}
++static u32 rt_key_scale(u32 key) { return key >= 64u && (key & RT_FACE_KEY) ? 2u : 1u; }
++/* A face with a border: 258 wide, and as high as all its levels and their
++ * borders (529), plus up to five rows as it starts at the 4 KB line before. */
++static u32 rt_face_key(u32 key, const rsx_state* st, u32 w, u32 h)
++{
++    if (rt_face_scale() < 2 || key < 64u || w != 258u || h < 529u || h > 534u || st->color_target >= 0x13 ||
++        (st->surface_format & 0x1Fu) != 8u) return key;
++    return key | RT_FACE_KEY;
++}
++
+ static u32 current_rt_off(u32* out_w, u32* out_h, u32 out_mrt[3])
+ {
+     extern int cellGcmOffsetIsDisplay(u32 offset);
+@@ -13611,7 +13636,7 @@ static u32 current_rt_off(u32* out_w, u32* out_h, u32 out_mrt[3])
+     if (disp) return disp_key(raw);
+     if (out_mrt)
+         for (int m = 0; m < 3; m++) out_mrt[m] = rt_fmt_key(out_mrt[m], st->surface_format);
+-    return rt_fmt_key(raw, st->surface_format);
++    return rt_face_key(rt_fmt_key(raw, st->surface_format), st, w, h);
+ }
+ 
+ /* RSX surface colour format (SET_SURFACE_FORMAT bits [4:0]) -> DXGI. Float
+@@ -14101,6 +14126,8 @@ static int off_rt_get(u32 off, u32 w, u32 h, u32 rsx_fmt, u32 pitch)
+         const int sc = rs_guest_scaled(gw, gh) && s_d3d.off_rt[sl].w == uw_host_w(gw, gh) &&
+                        s_d3d.off_rt[sl].h == uw_host_h(gw, gh);
+         s_d3d.off_rt[sl].gw = sc ? gw : 0; s_d3d.off_rt[sl].gh = sc ? gh : 0;
++        if (rt_key_scale(off) == 2u) {
++            s_d3d.off_rt[sl].gw = s_d3d.off_rt[sl].w / 2u; s_d3d.off_rt[sl].gh = s_d3d.off_rt[sl].h / 2u; }
+     }
+     return sl;
+ }
+@@ -14248,7 +14275,7 @@ static int off_rt_get_impl(u32 off, u32 w, u32 h, u32 rsx_fmt, u32 pitch)
+     if (!w) w = s_gw;
+     if (!h) h = s_gh;
+     const u32 gw0 = w, gh0 = h;
+-    w = uw_host_w(gw0, gh0); h = uw_host_h(gw0, gh0);
++    w = uw_host_w(gw0, gh0) * rt_key_scale(off); h = uw_host_h(gw0, gh0) * rt_key_scale(off);
+     DXGI_FORMAT want_fmt = rsx_surface_dxgi(rsx_fmt);
+     /* A target that grows keeps what it held (RSX_RT_GROW_KEEP, below). */
+     ID3D12Resource* keep = NULL; u32 keep_w = 0, keep_h = 0;
+@@ -14410,7 +14437,7 @@ static int off_rt_get_impl(u32 off, u32 w, u32 h, u32 rsx_fmt, u32 pitch)
+                     const u32 lea = cellGcmResolveLocated(1, off & ~RT_FP16_KEY);
+                     if (lea >= 0xC0000000u && (u64)lea + (u64)w * h * bpp <= 0x100000000ull) src = lea; } }
+         const double _pop0 = hitch_on() ? perf_now() : 0;
+-        if (vm_base && src != 0xFFFFFFFFu && uw_guest_w(w, h) == w && uw_guest_h(w, h) == h) {
++        if (vm_base && src != 0xFFFFFFFFu && uw_guest_w(w, h) == w && uw_guest_h(w, h) == h && rt_key_scale(off) == 1u) {
+             D3D12_HEAP_PROPERTIES hu = {0}; hu.Type = D3D12_HEAP_TYPE_UPLOAD;
+             D3D12_RESOURCE_DESC bd = {0};
+             bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+@@ -15124,7 +15151,9 @@ static void off_rt_self_capture_box(int slot, const D3D12_BOX* box)
+  * face is drawn through starts up to five rows before it. Laid out without the
+  * border five of the six faces were not found and everything reflecting them
+  * was black. RSX_CUBE_RT_BORDER=0: as before. */
+-typedef struct { u32 raw, w, mips, dxgi, bord; ID3D12Resource* res; u64 frame, seq; u8 fmask;
++typedef struct { u32 raw, w, mips, dxgi, bord, k; ID3D12Resource* res; u64 frame, seq; u8 fmask;
++                 /* k = 2: w is still the title's size, the resource twice that with one level more
++                  * on top, from the full-size faces (RSX_CUBE_SCALE). */
+                  u64 fseq[6]; /* drawn_seq of each face's target when it was last copied */ } RtCube;
+ #define RTCUBE_MAX 8
+ static RtCube s_rtcube[RTCUBE_MAX];
+@@ -15165,10 +15194,12 @@ static int rtcube_get(u32 raw, u32 w, u32 h, u32 mips, int border, int slot)
+     if (w != h || !w || !r0->pitch) return -1;
+     if (!mips) mips = 1;
+     while (mips > 1 && rtcube_rows(h, mips, bord) > r0->h) mips--;   /* only levels the face holds */
++    const u32 k = bord && r0->gather_seq && r0->h >= 6u * rtcube_rows(h, mips, bord) &&
++                  rt_face_scale() > 1 && off_rt_find(raw | RT_FACE_KEY) >= 0 ? 2u : 1u;
+     int free_i = -1;
+     for (int i = 0; i < RTCUBE_MAX; i++) {
+         RtCube* c = &s_rtcube[i];
+-        if (c->res && c->raw == raw && c->w == w && c->mips == mips && c->dxgi == r0->dxgi && c->bord == bord) return i;
++        if (c->res && c->raw == raw && c->w == w && c->mips == mips && c->dxgi == r0->dxgi && c->bord == bord && c->k == k) return i;
+         if (!c->res && free_i < 0) free_i = i;
+     }
+     if (free_i < 0) return -1;
+@@ -15176,26 +15207,30 @@ static int rtcube_get(u32 raw, u32 w, u32 h, u32 mips, int border, int slot)
+     D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+     D3D12_RESOURCE_DESC td = {0};
+     td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+-    td.Width = w; td.Height = h; td.DepthOrArraySize = 6; td.MipLevels = (UINT16)mips;
++    td.Width = w * k; td.Height = h * k; td.DepthOrArraySize = 6; td.MipLevels = (UINT16)(mips + k - 1u);
+     td.Format = (DXGI_FORMAT)r0->dxgi; td.SampleDesc.Count = 1;
+     td.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+     if (FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(
+             s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &td,
+             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL,
+             &IID_ID3D12Resource, (void**)&c->res))) { c->res = NULL; return -1; }
+-    c->raw = raw; c->w = w; c->mips = mips; c->dxgi = r0->dxgi; c->bord = bord; c->frame = ~0ull;
++    c->raw = raw; c->w = w; c->mips = mips; c->dxgi = r0->dxgi; c->bord = bord; c->k = k; c->frame = ~0ull;
+     c->seq = 0; memset(c->fseq, 0, sizeof c->fseq);
+-    fprintf(stderr, "[RTCUBE] cube from targets at 0x%X: %ux%u, %u levels, border %u, face stride %u%c",
+-            raw, w, h, mips, bord, r0->pitch * rtcube_rows(h, mips, bord), 10);
++    fprintf(stderr, "[RTCUBE] cube from targets at 0x%X: %ux%u, %u levels, border %u, face stride %u%s%c",
++            raw, w, h, mips, bord, r0->pitch * rtcube_rows(h, mips, bord), k == 2u ? ", faces drawn at twice the size" : "", 10);
+     return free_i;
+ }
+-static void rtcube_srv(u32 heap_slot, int i)
++/* own_lod: the program names the level itself. It means the title's levels, so
++ * it sees the cube without the level on top; a level the GPU picks by the
++ * cube's size is right with it. */
++static void rtcube_srv(u32 heap_slot, int i, int own_lod)
+ {
+     D3D12_SHADER_RESOURCE_VIEW_DESC sv = {0};
+     sv.Format = (DXGI_FORMAT)s_rtcube[i].dxgi;
+     sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+     sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+-    sv.TextureCube.MipLevels = s_rtcube[i].mips;
++    sv.TextureCube.MostDetailedMip = own_lod ? s_rtcube[i].k - 1u : 0u;
++    sv.TextureCube.MipLevels = s_rtcube[i].mips + (own_lod ? 0u : s_rtcube[i].k - 1u);
+     D3D12_CPU_DESCRIPTOR_HANDLE h;
+     s_d3d.srv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.srv_heap, &h);
+     h.ptr += (u64)heap_slot * s_d3d.srv_inc;
+@@ -15225,6 +15260,8 @@ static void rtcube_refresh(int i, int cur_rt, const int* cur_m)
+     const u32 rows = rtcube_rows(c->w, c->mips, c->bord);
+     const int sheet = s_d3d.off_rt[slot0].gather_seq && s_d3d.off_rt[slot0].h >= 6u * rows;
+     if (sheet && (c->seq == s_d3d.off_rt[slot0].drawn_seq || slot0 == cur_rt)) return;
++    const u32 top = c->k - 1u;
++    if (top && (!sheet || (cur_rt >= 0 && rt_key_scale(s_d3d.off_rt[cur_rt].off) == 2u))) return;
+     if (sheet) c->seq = s_d3d.off_rt[slot0].drawn_seq;
+     const u32 stride = s_d3d.off_rt[slot0].pitch * rtcube_rows(c->w, c->mips, c->bord);
+     int fsl[6]; u32 fy[6], todo = 0;
+@@ -15268,7 +15305,7 @@ static void rtcube_refresh(int i, int cur_rt, const int* cur_m)
+             if (y + d + 2u * c->bord > r->h) break;
+             D3D12_TEXTURE_COPY_LOCATION dst = {0}, src = {0};
+             dst.pResource = c->res; dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+-            dst.SubresourceIndex = l + f * c->mips;
++            dst.SubresourceIndex = l + top + f * (c->mips + top);
+             src.pResource = r->res; src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+             src.SubresourceIndex = 0;
+             D3D12_BOX box = { c->bord, y + c->bord, 0, c->bord + d, y + c->bord + d, 1 };
+@@ -15276,12 +15313,46 @@ static void rtcube_refresh(int i, int cur_rt, const int* cur_m)
+             s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dst, 0, 0, 0, &src, &box);
+             y += d + 2u * c->bord;
+         }
++        if (top) {
++            /* Its target starts on a 4 KB line that lies whole rows before it:
++             * not always the nearest one (faces 4 and 5). */
++            const u32 at = c->raw + f * stride, p = s_d3d.off_rt[slot0].pitch;
++            u32 base = at & ~0xFFFu;
++            for (int q = 0; q < 5 && (at - base) % p; q++) base -= 0x1000u;
++            const int fs = (at - base) % p ? -1 : off_rt_find(base | RT_FACE_KEY);
++            const u32 x0 = 2u * c->bord, y0 = 2u * ((at - base) / p + c->bord), n = 2u * c->w;
++            if (fs < 0 || s_d3d.off_rt[fs].dxgi != c->dxgi || s_d3d.off_rt[fs].w < x0 + n || s_d3d.off_rt[fs].h < y0 + n) continue;
++            off_rt_transition(fs, D3D12_RESOURCE_STATE_COPY_SOURCE);
++            D3D12_TEXTURE_COPY_LOCATION dst = {0}, src = {0};
++            dst.pResource = c->res; dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++            dst.SubresourceIndex = f * (c->mips + top);
++            src.pResource = s_d3d.off_rt[fs].res; src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++            D3D12_BOX box = { x0, y0, 0, x0 + n, y0 + n, 1 };
++            DRED_MARK_COPY(s_d3d.cmd_list);
++            s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dst, 0, 0, 0, &src, &box);
++        }
+     }
+     b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+     b.Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+     s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+ }
+ 
++/* The units a fragment program reads at a level of its own (TXL). */
++static u32 fp_lod_units(u32 fp)
++{
++    extern uint8_t* vm_base;
++    extern u32 cellGcmResolveLocated(int local, u32 offset);
++    static struct { u32 fp, mask; } m[256];
++    const u32 k = (fp >> 4) & 255u;
++    if (!fp || !vm_base) return 0xFFFFu;
++    if (m[k].fp != fp) {
++        const u32 ea = cellGcmResolveLocated((fp & 0x3u) == 1, fp & ~0x3u);
++        m[k].mask = ea == 0xFFFFFFFFu ? 0xFFFFu : rsx_fp_lod_mask(vm_base + ea, FP_UCODE_MAX);
++        m[k].fp = fp;
++    }
++    return m[k].mask;
++}
++
+ static void screen_copy_ensure(void)
+ {
+     if (s_screen_copy || !s_d3d.device) return;
+@@ -18035,7 +18106,7 @@ static SwBuf s_sw[SW_MAX];
+ static ID3D12DescriptorHeap* s_sw_rtv;
+ static u64 s_sw_tick;
+ static int s_sw_drew;
+-enum { SW_DOWN, SW_ADD, SW_SUB, SW_OVER, SW_KINDS };
++enum { SW_DOWN, SW_ADD, SW_SUB, SW_OVER, SW_FACE, SW_KINDS };
+ static struct { u32 fmt, n; int kind; ID3D12PipelineState* pso; } s_sw_pso[16];
+ static int s_sw_npso;
+ static int sw_log(void)
+@@ -18066,6 +18137,12 @@ static ID3D12PipelineState* sw_pso(int kind, u32 fmt, u32 n)
+         "float4 ps(V v) : SV_Target { float2 o = 0.25 * float2(ddx(v.uv.x), ddy(v.uv.y));"
+         " return 0.25 * (t.SampleLevel(s, v.uv - o, 0) + t.SampleLevel(s, v.uv + o, 0)"
+         " + t.SampleLevel(s, v.uv + float2(o.x, -o.y), 0) + t.SampleLevel(s, v.uv + float2(-o.x, o.y), 0)); }\n"
++        "#elif defined(FACE)\n"     /* 2x2 pixels to one. The colour is rgb / a: averaged and packed as the title's own levels are */
++        "Texture2D t : register(t0);\n"
++        "float3 c(int2 p) { float4 x = t.Load(int3(p, 0)); return x.rgb / max(x.a, 1.0 / 255); }\n"
++        "float4 ps(V v) : SV_Target { uint w, h; t.GetDimensions(w, h); int2 p = int2(v.uv * float2(w, h) * 0.5) * 2;"
++        " float3 a = 0.25 * (c(p) + c(p + int2(1, 0)) + c(p + int2(0, 1)) + c(p + int2(1, 1)));"
++        " return float4(a, 1) / max(1, max(a.r, max(a.g, a.b))); }\n"
+         "#else\n"
+         "Texture2DArray t : register(t0);\n"
+         "float4 ps(V v) : SV_Target {"
+@@ -18075,7 +18152,7 @@ static ID3D12PipelineState* sw_pso(int kind, u32 fmt, u32 n)
+         " return float4(max(SIGN d, 0), 0);\n#endif\n }\n"
+         "#endif\n";
+     const D3D_SHADER_MACRO m[SW_KINDS][2] = { {{"DOWN","1"},{NULL,NULL}}, {{"SIGN","+"},{NULL,NULL}},
+-                                              {{"SIGN","-"},{NULL,NULL}}, {{"OVER","1"},{NULL,NULL}} };
++                                              {{"SIGN","-"},{NULL,NULL}}, {{"OVER","1"},{NULL,NULL}}, {{"FACE","1"},{NULL,NULL}} };
+     ID3DBlob *vs = NULL, *ps = NULL, *err = NULL; ID3D12PipelineState* pso = NULL;
+     HRESULT hr = D3DCompile(src, sizeof(src) - 1, "scene-wide", m[kind], NULL, "vs", "vs_5_0", 0, 0, &vs, &err);
+     if (err) { err->lpVtbl->Release(err); err = NULL; }
+@@ -18178,8 +18255,8 @@ static int sw_get(int slot)
+     b->off = r->off; b->valid = 0; b->answered = 0; b->use = ++s_sw_tick;
+     return e;
+ }
+-/* A full-target triangle, cut to `sc`, sampling SRV heap slot `srv`. */
+-static int sw_draw(int kind, D3D12_CPU_DESCRIPTOR_HANDLE rtv, u32 fmt, u32 n, u32 w, u32 h, const D3D12_RECT* sc, u32 srv)
++/* A triangle over the w x h pixels from row y0 of a target, cut to `sc`, sampling SRV heap slot `srv`. */
++static int sw_draw_at(int kind, D3D12_CPU_DESCRIPTOR_HANDLE rtv, u32 fmt, u32 n, u32 y0, u32 w, u32 h, const D3D12_RECT* sc, u32 srv)
+ {
+     ID3D12PipelineState* pso = sw_pso(kind, fmt, n);
+     if (!pso) return 0;
+@@ -18189,7 +18266,7 @@ static int sw_draw(int kind, D3D12_CPU_DESCRIPTOR_HANDLE rtv, u32 fmt, u32 n, u3
+     D3D12_GPU_DESCRIPTOR_HANDLE gh;
+     s_d3d.srv_heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(s_d3d.srv_heap, &gh);
+     gh.ptr += (UINT64)srv * s_d3d.srv_inc;
+-    D3D12_VIEWPORT vp = { 0, 0, (float)w, (float)h, 0, 1 };
++    D3D12_VIEWPORT vp = { 0, (float)y0, (float)w, (float)h, 0, 1 };
+     cl->lpVtbl->OMSetRenderTargets(cl, 1, &rtv, FALSE, NULL);
+     cl->lpVtbl->SetPipelineState(cl, pso);
+     cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gh);
+@@ -18199,6 +18276,10 @@ static int sw_draw(int kind, D3D12_CPU_DESCRIPTOR_HANDLE rtv, u32 fmt, u32 n, u3
+     cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
+     return 1;
+ }
++static int sw_draw(int kind, D3D12_CPU_DESCRIPTOR_HANDLE rtv, u32 fmt, u32 n, u32 w, u32 h, const D3D12_RECT* sc, u32 srv)
++{
++    return sw_draw_at(kind, rtv, fmt, n, 0, w, h, sc, srv);
++}
+ static void sw_copy_slice(int e, int from, const D3D12_BOX* box)
+ {
+     sw_state(e, from, D3D12_RESOURCE_STATE_COPY_SOURCE);
+@@ -20496,6 +20577,35 @@ static void rt_sheet_gather(int slot, int cur_rt)
+       if (n && said < 4 && ++said)
+           fprintf(stderr, "[RT] sheet 0x%X %ux%u takes in %d targets inside it%c", a->off, a->w, a->h, n, 10); }
+ }
++/* Shrink every face drawn since the last time (RSX_CUBE_SCALE) into the target
++ * it lies in, level 0 and its border only: the title draws the rest there. A
++ * face whose sheet is not made yet waits. Returns 1 when it drew. */
++static int s_face_dirty;
++static int rt_face_flush(void)
++{
++    int did = 0; s_face_dirty = 0;
++    for (int i = 0; i < MAX_OFF_RTS; i++) {
++        OffRT* f = &s_d3d.off_rt[i];
++        if (!f->res || rt_key_scale(f->off) != 2u || f->drawn_seq <= f->gather_seq) continue;
++        const u32 off = f->off & ~RT_FACE_KEY;
++        int s = -1; u32 y = 0;
++        for (int j = 0; j < MAX_OFF_RTS && s < 0; j++) {
++            const OffRT* a = &s_d3d.off_rt[j];
++            if (!a->res || a->ms || a->gw || !a->pitch || a->pitch != f->pitch || a->dxgi != f->dxgi || a->off > off ||
++                a->w != 258u || a->h < 6u * 529u || (off - a->off) % a->pitch) continue;
++            y = (off - a->off) / a->pitch;
++            if (y + f->gh <= a->h + 5u) s = j;
++        }
++        if (s < 0) { s_face_dirty = 1; continue; }
++        off_rt_transition(i, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++        off_rt_transition(s, D3D12_RESOURCE_STATE_RENDER_TARGET);
++        const u32 rows = f->gh < 263u ? f->gh : 263u;   /* 258, and the up to five before it */
++        const D3D12_RECT sc = { 0, (LONG)y, 258, (LONG)(y + rows) };
++        if (!sw_draw_at(SW_FACE, off_rt_rtv(s), s_d3d.off_rt[s].dxgi, 1, y, f->gw, f->gh, &sc, RT_SRV_SLOT(i))) continue;
++        f->gather_seq = f->drawn_seq; did = 1;
++    }
++    return did;
++}
+ /* The target extent a draw needs, from its surface clip, viewport and scissor. */
+ static void rt_draw_extent(const D3D12DrawRecord* dr, u32* pw, u32* ph)
+ {
+@@ -21684,7 +21794,7 @@ static void render_frame_body_inner(void)
+                                         dr->tex[_u].mips, dr->tex[_u].cube & 2, rt);
+                     if (ci >= 0) {
+                         dr->tex_rtcube = (u8)((rtcube_multi() ? dr->tex_rtcube : 0) | (1u << ci));
+-                        rtcube_srv(wslot, ci);
++                        rtcube_srv(wslot, ci, s_rtcube[ci].k == 2u && (fp_lod_units(dr->fp_addr) & (1u << _u)));
+                         continue;
+                     }
+                 }
+@@ -22061,7 +22171,10 @@ static void render_frame_body_inner(void)
+                 /* Render-to-texture: retarget when this op's surfaces differ. */
+                 int want  = dr->rt_off  ? off_rt_find(dr->rt_off)  : -1;
+                 if (want >= 0 && rt_sheet_draw(dr)) rt_sheet_gather(want, cur_rt);
+-                if (want >= 0) s_d3d.off_rt[want].drawn_seq = ++s_rt_seq;
++                /* Leaving a face of the reflection cube: into the title's own copy. */
++                if (s_face_dirty && want != cur_rt && rt_face_flush()) D3D_SD_RESET();
++                if (want >= 0) { s_d3d.off_rt[want].drawn_seq = ++s_rt_seq;
++                                 if (rt_key_scale(dr->rt_off) == 2u) s_face_dirty = 1; }
+                 /* Remember where geometry actually went: off_rt_find() matches
+                  * on offset alone and slots share offsets at different sizes,
+                  * so the composite cannot just look the source up by address. */
+diff --git a/libs/video/rsx_fp_decompiler.c b/libs/video/rsx_fp_decompiler.c
+index 042cb015..42743a9c 100644
+--- a/libs/video/rsx_fp_decompiler.c
++++ b/libs/video/rsx_fp_decompiler.c
+@@ -140,7 +140,7 @@ static int fp_instruction_has_constant(u32 w1, u32 w2, u32 w3)
+             FP_REG_TYPE_CONST;
+ }
+ 
+-u32 rsx_fp_texture_mask(const u8* ucode, u32 max_bytes)
++static u32 fp_unit_mask(const u8* ucode, u32 max_bytes, int lod_only)
+ {
+     if (!ucode) return 0xFFFFu;
+     u32 mask = 0;
+@@ -150,7 +150,7 @@ u32 rsx_fp_texture_mask(const u8* ucode, u32 max_bytes)
+         u32 w2 = rsx_fp_read_word(ucode + off + 8);
+         u32 w3 = rsx_fp_read_word(ucode + off + 12);
+         u32 op = (w0 & FP_OPCODE_MASK) >> FP_OPCODE_SHIFT;
+-        if (op == OP_TEX || op == OP_TXP || op == OP_TXD || op == OP_TXL || op == OP_TXB)
++        if (op == OP_TXL || (!lod_only && (op == OP_TEX || op == OP_TXP || op == OP_TXD || op == OP_TXB)))
+             mask |= 1u << ((w0 & FP_TEX_UNIT_MASK) >> FP_TEX_UNIT_SHIFT);
+         off += 16;
+         if (fp_instruction_has_constant(w1, w2, w3)) {
+@@ -162,6 +162,9 @@ u32 rsx_fp_texture_mask(const u8* ucode, u32 max_bytes)
+     return 0xFFFFu;
+ }
+ 
++u32 rsx_fp_texture_mask(const u8* ucode, u32 max_bytes) { return fp_unit_mask(ucode, max_bytes, 0); }
++u32 rsx_fp_lod_mask(const u8* ucode, u32 max_bytes) { return fp_unit_mask(ucode, max_bytes, 1); }
++
+ int rsx_fp_apply_sampler_map(char* hlsl, u32 capacity, u64 bank)
+ {
+     if (!hlsl || strlen(hlsl) >= capacity) return -1;
+diff --git a/libs/video/rsx_fp_decompiler.h b/libs/video/rsx_fp_decompiler.h
+index 2cd8a685..e3298213 100644
+--- a/libs/video/rsx_fp_decompiler.h
++++ b/libs/video/rsx_fp_decompiler.h
+@@ -170,6 +170,8 @@ u32 rsx_fp_program_size(const u8* ucode, u32 max_bytes);
+ /* Units referenced by texture instructions, skipping inline constant payloads.
+  * Malformed/unterminated code returns all units to keep state conservatively. */
+ u32 rsx_fp_texture_mask(const u8* ucode, u32 max_bytes);
++/* The units read at a level the program names itself (TXL). */
++u32 rsx_fp_lod_mask(const u8* ucode, u32 max_bytes);
+ /* Four bits per unit select a static sampler register (0..15). */
+ int rsx_fp_apply_sampler_map(char* hlsl, u32 capacity, u64 bank);
+ 
