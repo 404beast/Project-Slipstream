@@ -19,6 +19,9 @@ players or the community are allowed (user decision 2026-12-26).
 | Friends, messages, invitations | runtime `sceNpBasic.c` | Everybody the server knows is a friend; an invitation is a message by name |
 | Voice | runtime `cellSysutilAvc2.c`, `np_voice.c` | The lounge's voice chat, over the race socket |
 | Race traffic | runtime `sysNet.c` | The game's own peer-to-peer packets, with hole punching and a relay as the fallback |
+| Service on Cloudflare | `server/cloud/` | The same rooms and web services for everybody, over one WebSocket a player |
+| Its line | runtime `np_cloud.c` | That WebSocket, and a web server inside the game that answers what it can by itself |
+| Ways between players | runtime `np_path.c`, `np_stun.c`, `np_stream.c` | With that service: addresses, hole punching, the relay (TURN), streams over the race socket |
 | Hook | `src/gt6_online.cpp` | Web address, Online menus on, optional unlock, the invitation notice |
 | Server | `server/slipstream_server.py`, `services.py`, `matching.py`, `events.py` | Rooms and relay (36100), sign-in and web services (36180), Quick Match and its races |
 
@@ -41,6 +44,14 @@ players or the community are allowed (user decision 2026-12-26).
 | The host leaves in the middle of a race | the other player is back in the Lobby (seen) |
 | Three or more players in the games | not tried (the server's test has more) |
 | Seasonal Events, Community | not on this disc: `SeasonalEventsRoot` and `CommunityRoot` are missing in 1.00 |
+| Service on Cloudflare, in its stand-in on this PC: lobby in the list, joining, practice, a race, leaving it | works (seen) |
+| The same with no direct way: joined and drove practice laps through a relay | works (seen) |
+| The same, Quick Match: matched, connected, up to the screens before the race | works (seen); that race was not driven |
+| The service in Cloudflare's own runtime (`wrangler dev`) on this PC: both tests, and a real pause | works (test clients, not the game) |
+| The service put online at Cloudflare: lobby in the list, joining, practice, a race with both cars, leaving it; a lobby silent for 40 s (test clients) | works (seen), both games on one PC |
+| An online name other than the one in the save | GT6 refuses its Online pages (`LoginUtil::makeSureLogin`): "You cannot go any further without signing in" |
+| After everybody has left a race early | the lounge goes on saying that the event is under way, and the host's Start Race did nothing within half a minute; with both kinds of server |
+| Race list of a host who was on track before the other came | the other's line has no name; with both kinds of server |
 | Over the internet, through real routers | not tried |
 
 ## Login (seen)
@@ -183,9 +194,56 @@ What a relayed stream must look like to the game (seen):
   "already connected". The game repeats it until it hears that; a second 0 opened a
   second stream.
 
+## The service on Cloudflare
+
+`PSNR_SERVER=https://...` turns it on; with any other address everything above is as it was.
+
+**One object for everybody.** A Worker (`worker.js`) turns away what cannot be a player and
+hands the WebSocket to one Durable Object, which holds all rooms. Everything that has to
+outlive a pause hangs on the connections themselves (name, room, seat, address), so the
+object can sleep whenever nobody speaks, and wakes without having lost a room. Names,
+profiles, mail and rankings are in its SQLite. No timers.
+
+**Messages** are rows of chunks, `channel u8 | length u32 | data`: the rooms protocol
+(`psnr/README.md`) on channel 0, the game's web requests on 1, notes from the service on 2.
+What it adds to the protocol is listed in `psnr.h` from `PSNR_ENDPOINT` on.
+
+**What keeps the count low** (`np_cloud.c`):
+
+- No heartbeat. The WebSocket's own pings are not counted.
+- Room requests within 20 ms go as one message; presence and the like wait up to 5 s for
+  another message to go with, and a newer one replaces an older one.
+- Entering a room waits, 3 s at most, until this PC knows its address, so the others are
+  told once.
+- Sign-in, server list, time, `/ap/misc/extend/` and other requests whose answer is always
+  the same are answered inside the game.
+- Answers are kept: mail and items until the service says there is more, friends 5 minutes,
+  a profile page 1 minute, races 6 hours. The game sends many updates that change nothing;
+  those stay here.
+- Quick Match asks every 5 seconds. The service says once how things stand, and the game's
+  side counts the seconds down.
+
+**Ways between players** (`np_path.c`). The game gets made-up addresses, 198.18.0.0/15 plus the
+player's number, so it never sees a real one, and a way can change under it.
+
+1. A STUN server says how the internet sees the game's race socket. The service tells the
+   room (`ENDPOINT`, `ROUTE`). Two players behind one router get each other's inner address.
+2. Both ping each other from that socket, which opens both routers. A ping carries a token that
+   only the room was given. Race packets start once a ping was answered.
+3. Nothing after 3 seconds: the one with the lower number asks for a relay key, gets a relay
+   address and has the service tell it to the other (`REACH_ME_AT`). Only one of the two needs it.
+4. The game's TCP stream to the host goes over the same way, in numbered pieces that are sent
+   again until they are answered (`np_stream.c`).
+
 ## Test it
 
 - Without the game: `python scripts/test/online_server.py`. It runs the server, two
   or three small clients, and the game's room code (`test_np_online.c`).
+- The service on Cloudflare: `node --no-warnings scripts/test/online_cloud.mjs` (the service alone,
+  once kept running and once rebuilt before every message) and
+  `node --no-warnings scripts/test/online_cloud_client.mjs` (the game's side: every way two players
+  can reach each other, with lost packets, too). Node.js 22.13 or newer; the second needs clang.
+  Both take `--cloudflare FOLDER` to run in Cloudflare's own runtime
+  ([how](../server/cloud/README.md#try-it-on-this-pc)).
 - With the game: two copies on one PC, see [ONLINE.md](ONLINE.md). The second needs
   its own work folder (`GT6_ROOT`), save, name, port and `PS3_OPEN_PSID`.

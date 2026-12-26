@@ -317,6 +317,69 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
 - **Files.** `src/gt6_kbm.cpp`; runtime `libs/input/cellPad.c`
   (`patches/incremental/gt6-pad-over-mouse.patch`).
 
+## 2026-12-26 - New: public lobbies through a service on Cloudflare, races still direct
+
+- **Why.** A player's own server needs three open ports, so strangers could not simply meet.
+  Wanted: a server browser with every public lobby, nothing to set up in a router, races
+  straight between the PCs, and as few Cloudflare requests as possible.
+- **What.** `server/cloud`: one Worker and one Durable Object with the rooms and web services
+  of the Python server, one WebSocket a player. In the runtime: that line and a web server
+  inside the game (`np_cloud.c`), direct ways with STUN and hole punching and a TURN relay as
+  the fallback (`np_path.c`, `np_stun.c`), streams over the race socket (`np_stream.c`). GT6's
+  own Lobby is the server browser. The server address decides: `https://` is the service,
+  anything else the Python server as before.
+- **New settings.** `online.friends`, `online.blocked`, `online.hide_address` (launcher and
+  `gt6_settings.toml`). Chat and message floods are limited by the service.
+- **Requests.** Lobby, practice, one race and leaving it, two players: 65 messages and two
+  sign-ins, which Cloudflare would count as 5 to 6 requests to the object (and 2 to the
+  Worker). No message while driving. How: no heartbeat, 20 ms batches, presence put
+  off, 17 of 18 web requests answered inside the game.
+- **Tests.** `scripts/test/online_cloud.mjs`, `online_cloud_client.mjs` (direct, relayed, hidden
+  address, lost packets), `online_server.py`, the runtime's network tests: passed. Two games
+  on one PC against the stand-in (`server/cloud/local`): lobby, race and leaving; practice laps
+  through the relay (`PS3_NET_RELAY=2`); Quick Match up to the screens before the race.
+  Then in Cloudflare's own runtime (wrangler 4.177.0, workerd 2026-12-17, on this PC, nothing
+  published): both service tests with the same message counts, and a real pause of 15 s after
+  which the lobby and its players were still there.
+  Then put online (free plan, no relay): the game's network code in two test clients (direct
+  after 1.4 s, 2 messages each; a wrong key for a taken name refused; a lobby still there after
+  40 s of silence), Cloudflare's STUN from one home connection, and two games on one PC:
+  lobby, joining, practice, a race with both cars.
+  **Not tested:** Cloudflare's TURN, two PCs in different homes, more than two
+  players, Hide my internet address in the game (only in the test client).
+- **Found with the service online: a save belongs to one online name.** The second game was
+  refused the Lobby, "You cannot go any further without signing in", though its line was up
+  and the login answered as in the first. Its save had been online as another name. The menu
+  asks `LoginUtil::makeSureLogin`, which said no without a request; the old name was in
+  the game's memory, and with a save never used online the same name got in. GT6's own
+  rule, not changed; said in `docs/ONLINE.md`. Restarting the game did not help.
+- **The account's part of the address changed afterwards.** The old address was dead at the
+  first look, the new one answered about two and a half minutes later (TLS handshake failure until
+  then), without publishing again and with the names kept. Sign-in, a lobby for two and 40 s
+  of silence passed there; a name taken under the old address is refused, as its key differs.
+- **No Online page in the launcher.** The Rust launcher has `settings_schema.json` built in, and
+  its exe was older than the page, which had only been looked at in the Python launcher. Built
+  again, no source changed; its 18 tests pass, and the page saves its values.
+- **Wrong turns.** Relay limits kept in memory only were lost whenever the object slept: now in
+  its database. Holding back every request until this PC's address was known also held back
+  the request for a relay key: only creating and joining a room wait now. A helper that read
+  the friends and blocked lists in a loop hid the names from the launcher's test.
+- **Found by Cloudflare's runtime.** After a pause two players who had joined in the same
+  millisecond could change places in the lobby's order, which decides who becomes the next host:
+  the order comes from the time of joining, and the runtime gives the connections back in another
+  order than the stand-in did. Join times in a room now always differ (`hub.js`, `sit`), and
+  the stand-in gives them back reversed.
+- **Seen on the way, not new** (the Python server does the same). After both players leave a
+  race early the lounge goes on saying the event is under way and the host cannot start
+  another within half a minute; and a host already on track sees no name for a player who
+  comes later. Not looked into.
+- **How to test.** `node --no-warnings server/cloud/local/local.mjs --trace`, server address
+  `http://127.0.0.1:8787`, then My Home > Lobby > Create New. Two copies on one PC:
+  `docs/ONLINE.md`.
+- **Files.** `server/cloud/` (new), `src/gt6_online.cpp`, `src/gt6_settings.*`,
+  `launcher/modern/settings_schema.json`, `scripts/test/online_*`, `docs/ONLINE.md`,
+  `docs/plan-multiplayer.md`; runtime `libs/network/` (`gt6-online-cloud.patch`).
+
 ## 2026-12-26 - New: contact shadows
 
 - **Why.** GT6 has no ambient occlusion: the ground under a car, kerbs and the foot of walls

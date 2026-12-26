@@ -232,9 +232,34 @@ bool online_name_ok(const std::string& v)
     return true;
 }
 
-/* host or host:port; which hosts are allowed at all is the runtime's net_guard. */
-bool online_server_ok(const std::string& v)
+/* Names with commas between them, as the service takes them: without spaces. */
+bool online_names_ok(std::string& v)
 {
+    std::string out;
+    size_t n = 0;
+    for (size_t at = 0; at <= v.size(); ) {
+        size_t end = v.find(',', at);
+        if (end == std::string::npos) end = v.size();
+        std::string name = v.substr(at, end - at);
+        at = end + 1;
+        while (!name.empty() && name.front() == ' ') name.erase(0, 1);
+        while (!name.empty() && name.back() == ' ') name.pop_back();
+        if (name.empty()) continue;
+        if (!online_name_ok(name) || ++n > 100) return false;
+        out += (out.empty() ? "" : ",") + name;
+    }
+    v = out;
+    return true;
+}
+
+/* host or host:port, or https://host for the service on Cloudflare (http:// only
+ * on this PC); which hosts are allowed at all is the runtime's net_guard. */
+bool online_server_ok(const std::string& address)
+{
+    std::string v = address;
+    if (v.rfind("https://", 0) == 0) v.erase(0, 8);
+    else if (v.rfind("http://127.0.0.1:", 0) == 0) v.erase(0, 7);
+    if (v.size() != address.size() && !v.empty() && v.back() == '/') v.pop_back();
     if (v.empty() || v.size() > 200) return false;
     for (unsigned char c : v)
         if (!(isalnum(c) || c == '.' || c == '-' || c == '_' || c == ':' || c == '[' || c == ']')) return false;
@@ -280,6 +305,9 @@ void apply_online(const Gt6Settings& s)
     set_default_env("PS3_NP_ONLINE_ID", s.online_name.c_str());
     if (s.online_unlock) set_default_env("GT6_ONLINE_UNLOCK", "1");
     if (s.online_voice) set_default_env("PS3_NP_VOICE", "1");
+    if (!s.online_friends.empty()) set_default_env("PS3_NP_FRIENDS", s.online_friends.c_str());
+    if (!s.online_blocked.empty()) set_default_env("PS3_NP_BLOCKED", s.online_blocked.c_str());
+    if (s.online_hide) set_default_env("PS3_NET_HIDE", "1");
     const std::string key = online_key();
     if (!key.empty()) set_default_env("PS3_NP_PLAYER_KEY", key.c_str());
 }
@@ -312,6 +340,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"game", "player_name"},
         {"audio", "output"},
         {"online", "enabled"}, {"online", "server"}, {"online", "name"}, {"online", "unlock"}, {"online", "voice"},
+        {"online", "friends"}, {"online", "blocked"}, {"online", "hide_address"},
         {"performance", "vblank_hz"}, {"performance", "lane_pinning"},
         {"performance", "fifth_spu_lane"},
         {"performance", "lane_cores"},   /* the old key (off by default then): read no more */
@@ -574,10 +603,19 @@ void parse_into(const toml::table& tbl, Gt6Settings& s)
     if (auto n = tbl["online"]["server"]) {
         const auto v = n.value<std::string>();
         if (v && (v->empty() || online_server_ok(*v))) s.online_server = *v;
-        else warn("online.server must be an address such as play.example.org or 192.168.1.20:36100; ignored");
+        else warn("online.server must be an address such as https://play.example.org, play.example.org or 192.168.1.20:36100; ignored");
     }
     read_bool(tbl["online"]["unlock"], "online.unlock", s.online_unlock);
     read_bool(tbl["online"]["voice"], "online.voice", s.online_voice);
+    read_bool(tbl["online"]["hide_address"], "online.hide_address", s.online_hide);
+    auto read_names = [](auto n, const char* key, std::string& to) {
+        if (!n) return;
+        auto v = n.template value<std::string>();
+        if (v && online_names_ok(*v)) to = *v;
+        else warn(std::string(key) + " must be online names with commas between them; ignored");
+    };
+    read_names(tbl["online"]["friends"], "online.friends", s.online_friends);
+    read_names(tbl["online"]["blocked"], "online.blocked", s.online_blocked);
     if (auto n = tbl["online"]["name"]) {
         const auto v = n.value<std::string>();
         if (v && (v->empty() || online_name_ok(*v))) s.online_name = *v;
@@ -1043,11 +1081,12 @@ bool gt6_settings_save(const Gt6Settings& s, const std::string& path)
          "output = \"" << (s.audio_channels == 6 ? "5.1" : s.audio_channels == 8 ? "7.1" : s.audio_channels == 0 ? "auto" : "stereo") << "\"\n"
          "\n"
          "[online]\n"
-         "# Play online through a Slipstream server run by a player (docs/ONLINE.md).\n"
+         "# Play online through a Slipstream server (docs/ONLINE.md): https://... for the\n"
+         "# service with public lobbies, or one that a player runs.\n"
          "# Never the original servers: those are blocked. Needs both values below.\n"
          "# Restart to apply. [PS3_NET_ONLINE]\n"
          "enabled = " << (s.online ? "true" : "false") << "\n"
-         "# The server's address, with a port if not 36100. [PSNR_SERVER]\n"
+         "# The server's address, https://... or host:port (port 36100 if left out). [PSNR_SERVER]\n"
          "server = \"" << s.online_server << "\"\n"
          "# Your name there: 3 to 16 letters, digits, - or _, starting with a letter.\n"
          "# It is yours on that server once used: player_key.txt beside this file\n"
@@ -1058,6 +1097,15 @@ bool gt6_settings_save(const Gt6Settings& s, const std::string& path)
          "unlock = " << (s.online_unlock ? "true" : "false") << "\n"
          "# Voice chat: true lets the others in a lounge hear your microphone. You hear them either way.\n"
          "voice = " << (s.online_voice ? "true" : "false") << "\n"
+         "# Friends and players you never want to meet: online names with commas between\n"
+         "# them. You are friends when they list you, too. https:// servers only.\n"
+         "# [PS3_NP_FRIENDS, PS3_NP_BLOCKED]\n"
+         "friends = \"" << s.online_friends << "\"\n"
+         "blocked = \"" << s.online_blocked << "\"\n"
+         "# Races go from PC to PC, so players in your lobby could find out your internet\n"
+         "# address. true sends everything through a relay, with some delay. https://\n"
+         "# servers only. [PS3_NET_HIDE]\n"
+         "hide_address = " << (s.online_hide ? "true" : "false") << "\n"
          "\n"
          "[performance]\n"
          "# The game paces its frames to the vblank. 59.94 is the console's rate\n"

@@ -1,16 +1,26 @@
 # Online play
 
-The game's own Online menus, talking to a server that a player runs. Races go
-directly between the players' PCs. The server only signs players in, keeps the
-list of rooms and lobbies, and passes race traffic on for two players whose
-routers will not let them reach each other.
+The game's own Online menus, with the game's own Lobby as the server browser. Races
+go directly between the players' PCs. A server only signs players in and keeps
+the list of rooms and lobbies. There are two kinds, and the server address says
+which one a game uses:
+
+| | The service on Cloudflare | A player's own server |
+|---|---|---|
+| Server address | `https://...` | `play.example.org`, `192.168.1.20` |
+| For | public lobbies that anybody can join | a private group, a local network |
+| To set up in a router | nothing, for anybody | the host opens three ports |
+| Who runs it | one person with a free Cloudflare account ([how](../server/cloud/README.md)) | whoever hosts, on their own PC ([below](#run-a-server)) |
+| Encrypted | yes, except from player to player | no |
+| Friends | those who list each other | everybody |
 
 The original servers are never contacted: with online play on, every address
 of theirs is refused inside the engine (`net_guard.c` in the runtime), and with
 it off the game has no network at all.
 
-**State: works between two games on one PC.** Nobody has tried it between two PCs or
-over the internet yet, or with more than two players. Details:
+**State: works between two games on one PC**, with both kinds of server; for the one on
+Cloudflare with the service really online. Nobody has tried it between two PCs in
+different homes yet, or with more than two players. Details:
 [plan-multiplayer.md](plan-multiplayer.md).
 
 ## Play on somebody's server
@@ -20,17 +30,25 @@ In the launcher, **Settings > Online**:
 | Setting | Value |
 |---|---|
 | Play online | on |
-| Server address | what the host gave you, such as `play.example.org` or `192.168.1.20` |
+| Server address | what you were given, such as `https://slipstream.example.workers.dev` or `192.168.1.20` |
 | Online name | 3 to 16 letters, digits, `-` or `_`, starting with a letter |
 
-or the same in `gt6_settings.toml`:
+No Online page there? Then the launcher is older than the online work: the settings list is
+built into its exe. Build it again (`cargo build --release` in `launcher/rust`, with the
+launcher closed).
+
+Or the same in `gt6_settings.toml`:
 
 ```toml
 [online]
 enabled = true
-server = "192.168.1.20"
+server = "https://slipstream.example.workers.dev"
 name = "YourName"
 ```
+
+Then My Home > Lobby shows every open lobby on that server, and **Create New** opens
+one that everybody sees. A lobby with a password can be seen, but not entered
+without it.
 
 **No game update is needed.** Sign-in, the Lobby and its rooms are all on the
 disc. Two things differ from what you may remember:
@@ -62,7 +80,47 @@ under `[online]`); it is off by default, and then the microphone is never opened
 Windows must also allow it: Settings > Privacy > Microphone > desktop apps.
 
 UDP port 3658 is the one races use. Most home routers need nothing done.
-Where the players cannot reach each other the server's relay takes over.
+Where the players cannot reach each other the server's relay takes over, if it
+has one.
+
+### Playing with strangers
+
+These work with an `https://` server:
+
+- **Friends** (`friends = "anna, Ben_22"`): their online names. You are friends once they
+  list you, too. Friends see where you are and can invite you.
+- **Blocked players** (`blocked = "..."`): you and they never see each other's lobbies,
+  messages or addresses.
+- **Hide my internet address** (`hide_address = true`). Players in one room are connected
+  directly, so they could find out each other's address, as in most games of this kind.
+  With this on, all your traffic goes through the service's relay: some delay, and it
+  works only if the service has a relay.
+- Chat is limited to one line a second, after the first ten. Whoever floods the
+  service is disconnected.
+
+### How few requests it takes
+
+For whoever runs the service on Cloudflare: its free plan allows 100,000 requests a day.
+Signing in is one, and after that 20 messages from a player count as one. What the
+service sends to players is free. Measured with two copies of the game on one PC,
+against the stand-in:
+
+| What two players did | Messages, both together |
+|---|---|
+| Signed in, up to My Home | 2 |
+| One opened a lobby, the other found it in the list and joined, both drove practice laps | 41 |
+| Started a race, drove, left it | 22 |
+| of which while driving, in 50 seconds | 0 |
+| **All of it** | **65, which with the two sign-ins count as 5 to 6 requests** |
+| Asking for the relay, when there is no direct way | 2 more |
+| From My Home into a Quick Match race | 23 |
+
+The race itself, voice and the relay's traffic never pass the service. The game made
+18 web requests per player in the first test; 17 were answered on the player's own PC.
+
+Worked out from that, not measured: a player who signs in once and drives ten races takes
+about 8 requests, so the free plan carries some 12,000 such players a day. Lobbies with more
+than two players have not been counted.
 
 ## Run a server
 
@@ -117,6 +175,9 @@ pattern.
 - Players in a room learn each other's IP addresses. That is how a direct
   connection works.
 - The first PC to use a name owns it on that server.
+- **Choose your online name before you go online for the first time.** GT6 writes the first
+  name into its save and then refuses the Lobby to any other: "You cannot go any
+  further without signing in". Going back to the first name helps.
 - Everybody the server knows is on everybody's friends list.
 - Voice goes from player to player, unencrypted, and is never stored.
 
@@ -136,13 +197,15 @@ $env:PS3_NET_ONLINE='1'; $env:PSNR_SERVER='127.0.0.1'; $env:PS3_NP_ONLINE_ID='Pl
 | Variable | Meaning |
 |---|---|
 | `PS3_NET_ONLINE=1` | sockets and sign-in on |
-| `PSNR_SERVER=host[:36100]` | the room server |
+| `PSNR_SERVER=host[:36100]` | the room server; `https://host` is the service on Cloudflare, `http://127.0.0.1:8787` its stand-in on this PC ([README](../server/cloud/README.md#try-it-on-this-pc)) |
 | `PS3_WEB_SERVER=host[:36180]` | the web side, if it is not on the same host |
 | `PS3_NP_ONLINE_ID` | the online name |
 | `PS3_NP_PLAYER_KEY` | 64 hex digits instead of `player_key.txt` |
 | `PS3_NET_P2P_PORT` | the race port (3658) |
 | `PS3_NET_TRACE=1` | log socket calls and room messages (`=2`: with the bytes of race packets) |
-| `PS3_NET_RELAY=1` | everything between players through the server, as if they could not reach each other |
+| `PS3_NET_RELAY=1` | everything between players through the server, as if they could not reach each other. `=2`, with an `https://` server only: every player's first address answers nothing, so the relay has to be asked for |
+| `PS3_NP_FRIENDS`, `PS3_NP_BLOCKED` | names with commas between them (`https://` servers) |
+| `PS3_NET_HIDE=1` | the others never learn this PC's address (`https://` servers) |
 | `PS3_OPEN_PSID` | 32 hex digits: the console id, which two copies must not share |
 | `GT6_ONLINE_UNLOCK=1` | the Online tiles without the career rule |
 | `PS3_NP_VOICE=1` | the microphone may be used |

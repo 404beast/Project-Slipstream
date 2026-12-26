@@ -37,6 +37,9 @@ data/vsh_curves
 # Online play: this PC's secret, and a server's names and rankings
 player_key.txt
 server_data/
+.wrangler/
+.dev.vars
+node_modules/
 
 # Save data
 savedata/

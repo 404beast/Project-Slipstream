@@ -1,0 +1,3294 @@
+diff --git a/libs/network/net_guard.c b/libs/network/net_guard.c
+index d337472b..dc46cd35 100644
+--- a/libs/network/net_guard.c
++++ b/libs/network/net_guard.c
+@@ -36,9 +36,31 @@ int net_guard_local(const uint8_t ip[4])
+            !(ip[0] | ip[1] | ip[2] | ip[3]);
+ }
+ 
++static int starts(const char* s, const char* with)
++{
++    while (*with && low(*s) == *with) { s++; with++; }
++    return !*with;
++}
++int net_guard_is_tls(const char* s) { return s && starts(s, "https://"); }
++int net_guard_is_url(const char* s) { return s && (net_guard_is_tls(s) || starts(s, "http://")); }
++
++static uint16_t s_web_port;
++void net_guard_set_web_port(uint16_t port) { s_web_port = port; }
++
+ int net_guard_split(const char* s, char* host, size_t cap, uint16_t* port, uint16_t def_port)
+ {
++    char bare[300];
+     if (!s || !*s) return -1;
++    if (net_guard_is_url(s)) {
++        s = strstr(s, "//") + 2;
++        size_t n = strlen(s);
++        if (n && s[n - 1] == '/') n--;
++        if (!n || n >= sizeof(bare)) return -1;
++        memcpy(bare, s, n);
++        bare[n] = 0;
++        s = bare;
++        if (strpbrk(s, "/?#@")) return -1;
++    }
+     const char *end = s + strlen(s), *colon = NULL;
+     if (*s == '[') {
+         const char* close = strchr(s, ']');
+@@ -68,6 +90,12 @@ int net_guard_web_server(char* host, size_t cap, uint16_t* port)
+     const char *web = getenv("PS3_WEB_SERVER"), *rooms = getenv("PSNR_SERVER");
+     int r;
+     if (!getenv("PS3_NET_ONLINE")) return -1;
++    if (net_guard_is_url(rooms)) {
++        if (!s_web_port || cap < 10) return -1;
++        memcpy(host, "127.0.0.1", 10);
++        *port = s_web_port;
++        return 0;
++    }
+     if (web && *web) r = net_guard_split(web, host, cap, port, NET_GUARD_WEB_PORT);
+     else {
+         r = net_guard_split(rooms, host, cap, port, NET_GUARD_WEB_PORT);
+diff --git a/libs/network/net_guard.h b/libs/network/net_guard.h
+index efa984e1..57450d52 100644
+--- a/libs/network/net_guard.h
++++ b/libs/network/net_guard.h
+@@ -9,6 +9,9 @@
+  *   PSNR_SERVER=host[:port]      the player's server (rooms; see np_psnr.h)
+  *   PS3_WEB_SERVER=host[:port]   its web side; default: PSNR_SERVER's host,
+  *                                port NET_GUARD_WEB_PORT
++ *
++ * PSNR_SERVER=https://host[:port] is the service on Cloudflare (np_cloud.h).
++ * The title's web server is then a part of this process, on this PC.
+  */
+ #ifndef PS3RECOMP_NET_GUARD_H
+ #define PS3RECOMP_NET_GUARD_H
+@@ -29,13 +32,20 @@ int net_guard_blocked(const char* host);
+  * local broadcast and multicast). */
+ int net_guard_local(const uint8_t ip[4]);
+ 
+-/* Split "host[:port]" (or "[v6]:port"). 0 on success, -1 if it is not one. */
++/* Split "host[:port]" (or "[v6]:port"), with or without http(s):// in front
++ * and a / behind. 0 on success, -1 if it is not one. */
+ int net_guard_split(const char* s, char* host, size_t cap, uint16_t* port, uint16_t def_port);
+ 
+ /* Where a title's web request goes: the replacement server. 0 on success,
+  * -1 when none is set, online play is off, or it names a blocked host. */
+ int net_guard_web_server(char* host, size_t cap, uint16_t* port);
+ 
++/* Whether a PSNR_SERVER is a web address, and an encrypted one. */
++int  net_guard_is_url(const char* s);
++int  net_guard_is_tls(const char* s);
++/* np_cloud: where in this process the title's web server listens. */
++void net_guard_set_web_port(uint16_t port);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/libs/network/np_cloud.c b/libs/network/np_cloud.c
+new file mode 100644
+index 00000000..26ef2d31
+--- /dev/null
++++ b/libs/network/np_cloud.c
+@@ -0,0 +1,902 @@
++/*
++ * ps3recomp - the line to the online service on Cloudflare. See np_cloud.h.
++ *
++ * A WebSocket message is a row of chunks: channel u8 | length u32 | data
++ * (server/cloud/src/wire.js). Two threads serve the connection, one for each
++ * direction, and one short-lived thread each of the title's web requests.
++ */
++#include "np_cloud.h"
++#include "net_guard.h"
++#include "np_stun.h"       /* np_random */
++
++#include <ctype.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++int np_cloud_enabled(void)
++{
++    const char* s = getenv("PSNR_SERVER");
++    return getenv("PS3_NET_ONLINE") && net_guard_is_url(s);
++}
++
++#ifdef _WIN32
++#  define WIN32_LEAN_AND_MEAN
++#  include <winsock2.h>
++#  include <ws2tcpip.h>
++#  include <windows.h>
++#  include <winhttp.h>
++#  pragma comment(lib, "winhttp.lib")
++#  pragma comment(lib, "ws2_32.lib")
++
++enum { ROOMS = 0, WEB = 1, NOTE = 2 };
++enum { NOTE_STALE = 1, NOTE_MATCH = 2 };
++#define TOGETHER_MS 20
++#define PUT_OFF_MS  5000
++#define HOLD_MS     3000
++#define WEB_WAIT_MS 12000
++#define MAX_IN      (8u << 20)
++
++static SRWLOCK s_lock = SRWLOCK_INIT;           /* everything below */
++static CONDITION_VARIABLE s_out_cv = CONDITION_VARIABLE_INIT, s_web_cv = CONDITION_VARIABLE_INIT;
++#define LOCK()   AcquireSRWLockExclusive(&s_lock)
++#define UNLOCK() ReleaseSRWLockExclusive(&s_lock)
++
++typedef struct { uint8_t* d; size_t n, cap; } bytes;
++static int room_for(bytes* b, size_t more)
++{
++    if (b->n + more > b->cap) {
++        const size_t cap = (b->n + more) * 2 + 1024;
++        uint8_t* d = (uint8_t*)realloc(b->d, cap);
++        if (!d) return 0;
++        b->d = d;
++        b->cap = cap;
++    }
++    return 1;
++}
++static void put(bytes* b, const void* d, size_t n) { if (n && room_for(b, n)) { memcpy(b->d + b->n, d, n); b->n += n; } }
++static void put_s(bytes* b, const char* s) { put(b, s, strlen(s)); }
++static void drop(bytes* b) { free(b->d); memset(b, 0, sizeof(*b)); }
++static void put_chunk(bytes* b, uint8_t channel, const void* d, size_t n)
++{
++    uint8_t h[5] = { channel };
++    psnr_put32(h + 1, (uint32_t)n);
++    put(b, h, 5);
++    put(b, d, n);
++}
++
++/* ---- the connection ---- */
++
++/* One frame or web request waiting to go. */
++typedef struct item { struct item* next; uint8_t channel, type; uint64_t due, since; uint32_t n; uint8_t d[1]; } item;
++
++static struct {
++    HINTERNET session, host, ws;
++    HANDLE    reader, writer;
++    int       open;             /* the line stands */
++    int       closing;
++    item     *first, *last;
++    bytes     in;               /* room frames that came */
++    int       hold;
++} C;
++static np_cloud_counts s_count;
++
++void np_cloud_count(np_cloud_counts* out) { LOCK(); *out = s_count; UNLOCK(); }
++void np_cloud_hold(int on) { LOCK(); C.hold = on; UNLOCK(); WakeAllConditionVariable(&s_out_cv); }
++void np_cloud_hurry(void)
++{
++    LOCK();
++    for (item* i = C.first; i; i = i->next) i->due = 0;
++    UNLOCK();
++    WakeAllConditionVariable(&s_out_cv);
++}
++
++static void push_item(uint8_t channel, uint8_t type, const void* d, size_t n, uint64_t due)
++{
++    item* i = (item*)malloc(sizeof(item) + n);
++    if (!i) return;
++    i->next = NULL;
++    i->channel = channel;
++    i->type = type;
++    i->since = GetTickCount64();
++    i->due = due;
++    i->n = (uint32_t)n;
++    memcpy(i->d, d, n);
++    if (C.last) C.last->next = i; else C.first = i;
++    C.last = i;
++}
++
++/* psnr's side of the line. */
++static int line_send(const uint8_t* f, size_t n)
++{
++    const uint8_t type = f[0];
++    /* Nobody waits for these; a newer one says all an older one did. */
++    const int later = type == PSNR_SET_PRESENCE || type == PSNR_SET_USER_INFO || type == PSNR_ENDPOINT;
++    LOCK();
++    if (!C.open) { UNLOCK(); return -1; }
++    if (later)
++        for (item **p = &C.first, *prev = NULL; *p; prev = *p, p = &(*p)->next)
++            if ((*p)->channel == ROOMS && (*p)->type == type) {
++                item* old = *p;
++                uint8_t ok[7] = { PSNR_OK, 0, 4 };      /* who sent it hears that it is done */
++                memcpy(ok + 3, old->d + 3, 4);
++                put(&C.in, ok, 7);
++                *p = old->next;
++                if (C.last == old) C.last = prev;
++                free(old);
++                break;
++            }
++    push_item(ROOMS, type, f, n, GetTickCount64() + (later ? PUT_OFF_MS : TOGETHER_MS));
++    UNLOCK();
++    WakeAllConditionVariable(&s_out_cv);
++    return 0;
++}
++
++static int line_recv(uint8_t* out, size_t cap)
++{
++    LOCK();
++    size_t n = C.in.n < cap ? C.in.n : cap;
++    if (n) {
++        memcpy(out, C.in.d, n);
++        memmove(C.in.d, C.in.d + n, C.in.n - n);
++        C.in.n -= n;
++    }
++    const int gone = !C.open;
++    UNLOCK();
++    return n ? (int)n : gone ? -1 : 0;
++}
++
++static void on_web(const uint8_t* d, uint32_t n);
++static void on_note(const uint8_t* d, uint32_t n);
++
++static void hang_up(void)
++{
++    LOCK();
++    C.open = 0;
++    UNLOCK();
++    WakeAllConditionVariable(&s_out_cv);
++    WakeAllConditionVariable(&s_web_cv);
++}
++
++static DWORD WINAPI reader(void* arg)
++{
++    const HINTERNET ws = (HINTERNET)arg;
++    bytes m = {0};
++    for (;;) {
++        DWORD got = 0;
++        WINHTTP_WEB_SOCKET_BUFFER_TYPE t;
++        if (!room_for(&m, 16384) || m.n > MAX_IN) break;
++        if (WinHttpWebSocketReceive(ws, m.d + m.n, 16384, &got, &t) != NO_ERROR || t == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) break;
++        m.n += got;
++        if (t == WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE || t == WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE) continue;
++        for (size_t at = 0; at + 5 <= m.n; ) {
++            const uint32_t n = psnr_get32(m.d + at + 1);
++            const uint8_t* d = m.d + at + 5;
++            if (n > m.n - at - 5) break;
++            LOCK();
++            if (m.d[at] == ROOMS) put(&C.in, d, n);
++            else if (m.d[at] == WEB) on_web(d, n);
++            else if (m.d[at] == NOTE) on_note(d, n);
++            UNLOCK();
++            at += 5 + (size_t)n;
++        }
++        m.n = 0;
++    }
++    drop(&m);
++    hang_up();
++    return 0;
++}
++
++/* Entering a room waits for our address to be known, and only that waits. */
++static int is_held(const item* i, uint64_t now)
++{
++    return C.hold && i->channel == ROOMS && (i->type == PSNR_CREATE_ROOM || i->type == PSNR_JOIN_ROOM) && now - i->since < HOLD_MS;
++}
++
++static DWORD WINAPI writer(void* arg)
++{
++    const HINTERNET ws = (HINTERNET)arg;
++    LOCK();
++    while (C.open) {
++        const uint64_t now = GetTickCount64();
++        uint64_t due = ~0ull;
++        int held = 0;
++        for (item* i = C.first; i; i = i->next) {
++            if (is_held(i, now)) held = 1;
++            else if (i->due < due) due = i->due;
++        }
++        if (due > now) {
++            const uint64_t wait = due == ~0ull ? held ? 50 : 10000 : held && due - now > 50 ? 50 : due - now;
++            SleepConditionVariableSRW(&s_out_cv, &s_lock, (DWORD)(wait > 10000 ? 10000 : wait), 0);
++            continue;
++        }
++        /* Something is due: all that waits goes with it. */
++        bytes m = {0}, rooms = {0};
++        item *kept = NULL, *kept_last = NULL;
++        while (C.first) {
++            item* i = C.first;
++            C.first = i->next;
++            if (is_held(i, now)) {
++                i->next = NULL;
++                if (kept_last) kept_last->next = i; else kept = i;
++                kept_last = i;
++                continue;
++            }
++            if (i->channel == ROOMS) put(&rooms, i->d, i->n);
++            else {
++                if (rooms.n) { put_chunk(&m, ROOMS, rooms.d, rooms.n); rooms.n = 0; }
++                put_chunk(&m, i->channel, i->d, i->n);
++            }
++            free(i);
++        }
++        C.first = kept;
++        C.last = kept_last;
++        if (rooms.n) put_chunk(&m, ROOMS, rooms.d, rooms.n);
++        s_count.messages++;
++        UNLOCK();
++        const DWORD e = WinHttpWebSocketSend(ws, WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE, m.d, (DWORD)m.n);
++        drop(&m);
++        drop(&rooms);
++        LOCK();
++        if (e != NO_ERROR) C.open = 0;
++    }
++    UNLOCK();
++    hang_up();
++    return 0;
++}
++
++static void line_close(void)
++{
++    LOCK();
++    const HINTERNET ws = C.ws;
++    C.closing = 1;
++    UNLOCK();
++    hang_up();
++    if (ws) {
++        /* Say goodbye, so that the others see it now and not when the line is missed. */
++        WinHttpWebSocketShutdown(ws, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, NULL, 0);
++        if (C.reader) WaitForSingleObject(C.reader, 300);
++        WinHttpCloseHandle(ws);
++    }
++    if (C.reader) { WaitForSingleObject(C.reader, INFINITE); CloseHandle(C.reader); }
++    if (C.writer) { WaitForSingleObject(C.writer, INFINITE); CloseHandle(C.writer); }
++    if (C.host) WinHttpCloseHandle(C.host);
++    if (C.session) WinHttpCloseHandle(C.session);
++    LOCK();
++    while (C.first) { item* i = C.first; C.first = i->next; free(i); }
++    drop(&C.in);
++    memset(&C, 0, sizeof(C));
++    UNLOCK();
++}
++
++const psnr_line np_cloud_line = { line_send, line_recv, line_close };
++
++static void add_header(HINTERNET q, const char* name, const char* value)
++{
++    wchar_t w[4096];
++    char a[4096];
++    if (!value || !*value || snprintf(a, sizeof(a), "%s: %s", name, value) >= (int)sizeof(a)) return;
++    for (char* p = a; *p; p++) if ((unsigned char)*p < 32 || (unsigned char)*p > 126) *p = ' ';
++    MultiByteToWideChar(CP_UTF8, 0, a, -1, w, 4096);
++    WinHttpAddRequestHeaders(q, w, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD);
++}
++
++int np_cloud_connect(const char* name, const uint8_t key[32])
++{
++    char host[256], hex[65];
++    wchar_t whost[256];
++    uint16_t port;
++    const int tls = net_guard_is_tls(getenv("PSNR_SERVER"));
++    if (net_guard_split(getenv("PSNR_SERVER"), host, sizeof(host), &port, tls ? 443 : 80) != 0 || net_guard_blocked(host)) return -1;
++    /* Without encryption the key could be read on the way: only on this PC. */
++    if (!tls && strcmp(host, "127.0.0.1") && strcmp(host, "localhost")) {
++        printf("[np] %s: only https:// addresses can be used\n", host);
++        return -1;
++    }
++    for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", key[i]);
++    MultiByteToWideChar(CP_UTF8, 0, host, -1, whost, 256);
++    line_close();
++
++    HINTERNET s = WinHttpOpen(L"Slipstream/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0), h = NULL, q = NULL, ws = NULL;
++    DWORD status = 0, n = sizeof(status);
++    if (s) {
++        WinHttpSetTimeouts(s, 5000, 5000, 5000, 5000);
++        h = WinHttpConnect(s, whost, port, 0);
++    }
++    if (h) q = WinHttpOpenRequest(h, L"GET", L"/play", NULL, NULL, NULL, tls ? WINHTTP_FLAG_SECURE : 0);
++    if (q) {
++        add_header(q, "X-Slipstream-Version", "1");
++        add_header(q, "X-Slipstream-Name", name);
++        add_header(q, "X-Slipstream-Key", hex);
++        add_header(q, "X-Slipstream-Friends", getenv("PS3_NP_FRIENDS"));
++        add_header(q, "X-Slipstream-Blocked", getenv("PS3_NP_BLOCKED"));
++        DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
++        WinHttpSetOption(q, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof(never));     /* the key goes to this host only */
++        if (WinHttpSetOption(q, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, NULL, 0) &&
++            WinHttpSendRequest(q, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(q, NULL) &&
++            WinHttpQueryHeaders(q, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, NULL, &status, &n, NULL) && status == 101)
++            ws = WinHttpWebSocketCompleteUpgrade(q, 0);
++        WinHttpCloseHandle(q);
++    }
++    if (!ws) {
++        if (h) WinHttpCloseHandle(h);
++        if (s) WinHttpCloseHandle(s);
++        return status && status != 101 ? (int)status : -1;
++    }
++    /* From here on the line is quiet for hours: no time limit, and a sign of
++     * life of the WebSocket's own, which nobody counts. */
++    DWORD forever = 0, alive = 30000;
++    WinHttpSetOption(ws, WINHTTP_OPTION_RECEIVE_TIMEOUT, &forever, sizeof(forever));
++    WinHttpSetOption(ws, WINHTTP_OPTION_WEB_SOCKET_KEEPALIVE_INTERVAL, &alive, sizeof(alive));
++    LOCK();
++    C.session = s;
++    C.host = h;
++    C.ws = ws;
++    C.open = 1;
++    s_count.connects++;
++    UNLOCK();
++    C.reader = CreateThread(NULL, 0, reader, ws, 0, NULL);
++    C.writer = CreateThread(NULL, 0, writer, ws, 0, NULL);
++    return 0;
++}
++
++/* ---- the title's web requests ---- */
++
++/* One that went out and waits for its answer. */
++#define ASKED_MAX 16
++static struct { uint32_t id; int done, status; bytes body; } s_asked[ASKED_MAX];
++static uint32_t s_ask_id;
++
++static void on_web(const uint8_t* d, uint32_t n)        /* locked */
++{
++    if (n < 6) return;
++    for (int i = 0; i < ASKED_MAX; i++)
++        if (s_asked[i].id && s_asked[i].id == psnr_get32(d)) {
++            s_asked[i].status = psnr_get16(d + 4);
++            put(&s_asked[i].body, d + 6, n - 6);
++            s_asked[i].done = 1;
++        }
++    WakeAllConditionVariable(&s_web_cv);
++}
++
++/* Ask the service. The HTTP status; body is the caller's to free. */
++static int ask(const char* path, const uint8_t* data, size_t n, bytes* body)
++{
++    int slot = -1, status = 503;
++    const size_t pn = strlen(path);
++    uint8_t h[6];
++    bytes q = {0};
++    LOCK();
++    for (int i = 0; i < ASKED_MAX && slot < 0; i++) if (!s_asked[i].id) slot = i;
++    if (slot >= 0 && C.open) {
++        if (!++s_ask_id) s_ask_id = 1;
++        memset(&s_asked[slot], 0, sizeof(s_asked[slot]));
++        s_asked[slot].id = s_ask_id;
++        psnr_put32(h, s_ask_id);
++        psnr_put16(h + 4, (uint16_t)pn);
++        put(&q, h, 6);
++        put(&q, path, pn);
++        put(&q, data, n);
++        push_item(WEB, 0, q.d, q.n, GetTickCount64() + TOGETHER_MS);
++        s_count.web_out++;
++        WakeAllConditionVariable(&s_out_cv);
++        const uint64_t end = GetTickCount64() + WEB_WAIT_MS;
++        while (!s_asked[slot].done && C.open && GetTickCount64() < end) SleepConditionVariableSRW(&s_web_cv, &s_lock, 1000, 0);
++        if (s_asked[slot].done) { status = s_asked[slot].status; *body = s_asked[slot].body; } else drop(&s_asked[slot].body);
++        s_asked[slot].id = 0;
++    }
++    UNLOCK();
++    drop(&q);
++    return status;
++}
++
++/* What is kept of the answers. group: the first word of the command, or the
++ * kind of page. */
++#define KEPT_MAX 64
++static struct { char* key; char group[16]; int status; bytes body; uint64_t until, used; } s_kept[KEPT_MAX];
++
++static void forget_one(int i) { free(s_kept[i].key); drop(&s_kept[i].body); memset(&s_kept[i], 0, sizeof(s_kept[i])); }
++static void forget(const char* group)       /* locked */
++{
++    for (int i = 0; i < KEPT_MAX; i++) if (s_kept[i].key && !strcmp(s_kept[i].group, group)) forget_one(i);
++}
++static int recall(const char* key, bytes* body)
++{
++    int status = 0;
++    LOCK();
++    for (int i = 0; i < KEPT_MAX; i++)
++        if (s_kept[i].key && !strcmp(s_kept[i].key, key)) {
++            if (GetTickCount64() >= s_kept[i].until) { forget_one(i); break; }
++            s_kept[i].used = GetTickCount64();
++            put(body, s_kept[i].body.d, s_kept[i].body.n);
++            status = s_kept[i].status;
++            break;
++        }
++    UNLOCK();
++    return status;
++}
++static void remember(const char* key, const char* group, int status, const bytes* body, uint32_t seconds)
++{
++    int at = 0;
++    if (body->n > 1u << 20) return;
++    LOCK();
++    for (int i = 0; i < KEPT_MAX; i++) {
++        if (s_kept[i].key && !strcmp(s_kept[i].key, key)) { at = i; break; }
++        if (!s_kept[i].key || (s_kept[at].key && s_kept[i].used < s_kept[at].used)) at = i;
++    }
++    forget_one(at);
++    s_kept[at].key = _strdup(key);
++    snprintf(s_kept[at].group, sizeof(s_kept[at].group), "%s", group);
++    s_kept[at].status = status;
++    s_kept[at].used = GetTickCount64();
++    s_kept[at].until = s_kept[at].used + seconds * 1000ull;
++    put(&s_kept[at].body, body->d, body->n);
++    UNLOCK();
++}
++
++/* Quick Match, as the service last told it. */
++static struct {
++    char     event[24];
++    int      in;                /* entered, and not yet sent to a room */
++    int      told;
++    uint32_t left, again;       /* seconds; again 0xFFFF: no need to ask */
++    uint64_t at;
++    bytes    body;
++    char     joinable[1024];    /* the last setJoinable */
++} M;
++
++static void on_note(const uint8_t* d, uint32_t n)       /* locked */
++{
++    if (n >= 1 && d[0] == NOTE_STALE) {
++        char group[16] = {0};
++        for (uint32_t i = 1; i < n && i < sizeof(group) && d[i] != '.'; i++) group[i - 1] = (char)d[i];
++        forget(group);
++    } else if (n >= 7 && d[0] == NOTE_MATCH) {
++        const uint32_t en = psnr_get16(d + 1);
++        if (en >= sizeof(M.event) || 7 + en > n) return;
++        memcpy(M.event, d + 3, en);
++        M.event[en] = 0;
++        M.left = psnr_get16(d + 3 + en);
++        M.again = psnr_get16(d + 5 + en);
++        M.at = GetTickCount64();
++        M.told = 1;
++        M.body.n = 0;
++        put(&M.body, d + 7 + en, n - 7 - en);
++    }
++}
++
++typedef struct {
++    char     method[8], path[2048], cookie[256], report[600];
++    bytes    body;
++    char     command[64];
++    /* the answer */
++    int      status;
++    bytes    out;
++    int      sign;              /* give the session cookie */
++} request;
++
++static uint16_t s_port;
++static char     s_session[33];      /* the cookie of this run: other programs on this PC, and web pages, do not know it */
++static char     s_name[17];
++static uint8_t  s_key[32];
++static uint32_t s_number;
++static int      s_signed_in, s_entered;     /* on the service; the title's web side */
++
++void np_cloud_signed_in(const char* name, const uint8_t key[32], uint32_t number)
++{
++    LOCK();
++    snprintf(s_name, sizeof(s_name), "%s", name);
++    memcpy(s_key, key, 32);
++    s_number = number;
++    s_signed_in = 1;
++    memset(M.event, 0, sizeof(M.event));        /* the service forgot it with the old line */
++    M.in = M.told = 0;
++    M.joinable[0] = 0;
++    for (int i = 0; i < KEPT_MAX; i++) if (s_kept[i].key) forget_one(i);
++    UNLOCK();
++}
++
++#define XML_HEAD "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++static void say(request* q, const char* inner)
++{
++    put_s(&q->out, XML_HEAD "<grim>");
++    put_s(&q->out, inner);
++    put_s(&q->out, "</grim>");
++    q->status = 200;
++}
++static void say_result(request* q, const char* value)
++{
++    char b[160];
++    snprintf(b, sizeof(b), "<result>%s</result>", value);
++    say(q, b);
++}
++
++/* The value of a parameter of the title's command, as written. */
++static void param(const request* q, const char* key, char* out, size_t cap)
++{
++    char want[80];
++    out[0] = 0;
++    if (!q->body.n) return;
++    snprintf(want, sizeof(want), "<param key=\"%s\">", key);
++    const char* p = strstr((const char*)q->body.d, want);
++    if (!p) return;
++    p += strlen(want);
++    const size_t n = strcspn(p, "<");
++    snprintf(out, cap, "%.*s", (int)(n < cap ? n : cap - 1), p);
++}
++
++static int one_of(const char* word, const char* list)
++{
++    const size_t n = strlen(word);
++    for (const char* p = list; n && (p = strstr(p, word)) != NULL; p += n)
++        if ((p == list || p[-1] == ' ') && (p[n] == ' ' || !p[n])) return 1;
++    return 0;
++}
++
++static void server_list(request* q)
++{
++    /* As server_list in server/slipstream_server.py. */
++    static const char* const names[] = { "grim_http", "gt5", "gt5p" };
++    char b[1200];
++    put_s(&q->out, XML_HEAD "<servers>");
++    for (int i = 0; i < 3; i++) {
++        snprintf(b, sizeof(b), "<server><name>%s</name><host>127.0.0.1</host><port>%u</port><ipaddress>127.0.0.1</ipaddress>"
++            "<url>http://127.0.0.1:%u</url><option key=\"maintenance\" value=\"0\"/><option key=\"online.eula.enable\" value=\"0\"/>"
++            "<option key=\"online.log.enable\" value=\"0\"/><option key=\"online.serverlist2.enable\" value=\"0\"/>"
++            "<option key=\"online.extendsession.interval\" value=\"600\"/><option key=\"online.museum.enable\" value=\"0\"/>"
++            "<option key=\"online.gtnews.enable\" value=\"0\"/><option key=\"online.gttv.enable\" value=\"0\"/>"
++            "<option key=\"online.timetrial.enable\" value=\"0\"/></server>", names[i], s_port, s_port);
++        put_s(&q->out, b);
++    }
++    put_s(&q->out, "</servers>");
++    q->status = 200;
++}
++
++static void login(request* q)
++{
++    const uint8_t* t = NULL;
++    for (size_t i = 0; i + 88 <= q->body.n && !t; i++) if (!memcmp(q->body.d + i, "SLPT", 4)) t = q->body.d + i;
++    char b[256];
++    q->status = 403;
++    if (!t) return;
++    /* The game may ask before the line stands. */
++    for (int i = 0; i < 100; i++) {
++        LOCK();
++        const int ready = s_signed_in && C.open;
++        UNLOCK();
++        if (ready) break;
++        Sleep(100);
++    }
++    LOCK();
++    const int mine = s_signed_in && C.open && !memcmp(t + 56, s_key, 32) && !strncmp((const char*)t + 8, s_name, 16);
++    snprintf(b, sizeof(b), "<result>0</result><user_id>%s</user_id><nickname>%s</nickname><user_no>%u</user_no>", s_name, s_name, s_number);
++    if (mine) s_entered = 1;
++    UNLOCK();
++    if (!mine) return;
++    q->sign = 1;
++    say(q, b);
++}
++
++/* joinGame: how things stand, with the seconds left as they are by now. 1 if answered. */
++static int match_stands(request* q, const char* event)
++{
++    static const char tag[] = "<remaining_time>";
++    int done = 0;
++    LOCK();
++    if (M.told && !strcmp(M.event, event)) {
++        const uint64_t gone = (GetTickCount64() - M.at) / 1000;
++        if (M.again == 0xFFFF || gone < M.again) {
++            put(&M.body, "", 1);
++            M.body.n--;
++            const char *b = (const char*)M.body.d, *p = strstr(b, tag);
++            if (p) {
++                char left[16];
++                p += sizeof(tag) - 1;
++                snprintf(left, sizeof(left), "%u", M.again == 0xFFFF ? M.left : gone < M.left ? M.left - (uint32_t)gone : 0);
++                put(&q->out, b, (size_t)(p - b));
++                put_s(&q->out, left);
++                put_s(&q->out, p + strcspn(p, "<"));
++                q->status = 200;
++                done = 1;
++                /* Sent to a room: the service has crossed this player off, and says it once. */
++                if (strstr(b, "<state>join</state>")) M.in = M.told = 0;
++            }
++        }
++    }
++    UNLOCK();
++    return done;
++}
++
++/* 1 if this side answered. */
++static int answer_command(request* q)
++{
++    const char* c = q->command;
++    char v[128], event[24], room[24];
++    if (!strcmp(c, "servertime.get")) {
++        SYSTEMTIME t;
++        GetSystemTime(&t);
++        snprintf(v, sizeof(v), "%04u-%02u-%02uT%02u:%02u:%02uZ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
++        say_result(q, v);
++        return 1;
++    }
++    if (!strcmp(c, "language.set")) {           /* becomes part of the paths of translated files */
++        char lang[17];
++        int n = 0;
++        param(q, "language", v, sizeof(v));
++        for (const char* p = v; *p && n < 16; p++) if (isalpha((unsigned char)*p) || *p == '_' || *p == '-') lang[n++] = *p;
++        lang[n] = 0;
++        say_result(q, n ? lang : "us");
++        return 1;
++    }
++    if (one_of(c, "profile.updatefriendlist mail.read.to matching.startGame matching.heartbeat lock.lock lock.unlock band.set log.send "
++                  "eula.agreement actionlog.putActionLog activity.put")) { say_result(q, "0"); return 1; }
++    if (one_of(c, "profile.getspecialstatus activity.get")) { say(q, ""); return 1; }
++    /* The service keeps none of these; an error, so that the game does not say it worked. */
++    if (one_of(c, "photo.upload course.upload race.upload thumbnail.upload car.thumbnail.upload entitlement.checkEntitlement")) { q->status = 403; return 1; }
++    param(q, "event_id", event, sizeof(event));
++    param(q, "room_id", room, sizeof(room));
++    if (!strcmp(c, "matching.joinGame")) return match_stands(q, event);
++    if (!strcmp(c, "matching.enterGame")) { LOCK(); M.in = 1; M.told = 0; UNLOCK(); return 0; }
++    if (!strcmp(c, "matching.leaveGame")) {
++        LOCK();
++        const int in = M.in;
++        M.in = M.told = 0;
++        UNLOCK();
++        if (!in) say_result(q, "0");            /* in a room already: the service knows that from the room */
++        return !in;
++    }
++    if (!strcmp(c, "matching.createGame")) { LOCK(); M.in = M.told = 0; M.joinable[0] = 0; UNLOCK(); return 0; }
++    if (!strcmp(c, "matching.setJoinable")) {
++        char key[sizeof(M.joinable)];
++        param(q, "joinable", v, sizeof(v));
++        snprintf(key, sizeof(key), "%s %s %s", event, room, v);
++        LOCK();
++        const int again = !strcmp(key, M.joinable);
++        memcpy(M.joinable, key, sizeof(key));
++        UNLOCK();
++        if (again) say_result(q, "0");
++        return again;
++    }
++    return 0;
++}
++
++/* Seconds an answer stays good, by what was asked. 0: it is not kept. */
++static uint32_t good_for(const char* c)
++{
++    if (one_of(c, "mail.getlist itembox.getlist itembox.getidlist itembox.getyourlist")) return 12 * 3600;     /* the service says when there is more */
++    if (one_of(c, "profile.getuserstatistics profile.getuserstatisticsall")) return 3600;
++    if (one_of(c, "profile.getListFriend profile.getsimplefriendlist")) return 300;
++    if (!strncmp(c, "ranking.get", 11) || !strncmp(c, "ranking.calc", 12)) return 60;
++    if (!strcmp(c, "profile.getpresence")) return 30;
++    if (!strncmp(c, "bbs2.get", 8)) return 20;
++    if (!strcmp(c, "matching.getLobbyStatus")) return 15;
++    /* Said again word for word, these change nothing. */
++    if (one_of(c, "profile.update profile.update2 profile.setpresence room.updatePrivateRoom")) return 3600;
++    return 0;
++}
++
++static void answer(request* q)
++{
++    char* p = q->path;
++    char group[16] = {0};
++    char *ask_at = strchr(p, '?');
++    if (ask_at) *ask_at = 0;
++    for (char *r = p, *w = p; ; r++) { if (*r == '/' && r[1] == '/') continue; *w++ = *r; if (!*r) break; }     /* "//" is "/" */
++    const size_t n = strlen(p);
++    const int xml = n > 4 && !strcmp(p + n - 4, ".xml");
++    if (strstr(p, "/init/") && strstr(p, "serverlist") && xml) { server_list(q); return; }
++    if (n >= 15 && !strcmp(p + n - 15, "/regionlist.xml")) { say(q, "<region key=\"us\" value=\"America\"/>"); return; }
++    if (!strncmp(p, "/log/", 5)) { q->status = 200; return; }
++    if (!strncmp(p, "/ap/ticket/login/", 17)) { login(q); return; }
++
++    char want[64];
++    LOCK();
++    snprintf(want, sizeof(want), "slipstream=%s", s_session);
++    const int in = s_entered && strstr(q->cookie, want) != NULL;
++    UNLOCK();
++    if (!strncmp(p, "/ap/ticket/logout/", 18)) { if (in) { LOCK(); s_entered = 0; UNLOCK(); } say_result(q, "0"); return; }
++    /* Asked before every Online screen. 0 would mean "sign in again". */
++    if (!strcmp(p, "/ap/misc/extend/") && in) {
++        LOCK();
++        const int open = C.open;
++        UNLOCK();
++        if (open) say_result(q, "1"); else q->status = 503;
++        return;
++    }
++    char key[4096];
++    uint32_t seconds;
++    if (!strncmp(p, "/ap/", 4)) {
++        if (!in && strcmp(p, "/ap/locale/")) { q->status = 403; return; }
++        if (q->body.n) {
++            put(&q->body, "", 1);
++            q->body.n--;
++            const char* c = strstr((const char*)q->body.d, "<command>");
++            if (c) { c += 9; snprintf(q->command, sizeof(q->command), "%.*s", (int)strcspn(c, "<"), c); }
++        }
++        if (answer_command(q)) return;
++        if (!in) { q->status = 403; return; }
++        seconds = good_for(q->command);
++        snprintf(group, sizeof(group), "%.*s", (int)strcspn(q->command, "."), q->command);
++        if (q->body.n >= sizeof(key)) seconds = 0;
++        if (seconds) snprintf(key, sizeof(key), "%s", (const char*)q->body.d);
++    } else {
++        /* Lists of what players made or the original service sent out: none. */
++        static const char* const none[] = { "/news/", "/greeting/", "/photo/", "/course/", "/race/", "/replay/", "/used_car/", "/patch/" };
++        for (size_t i = 0; i < sizeof(none) / sizeof(none[0]); i++) if (xml && !strncmp(p, none[i], strlen(none[i]))) { say(q, ""); return; }
++        const int event = !strncmp(p, "/event/", 7), lounge = !strncmp(p, "/private_room/", 14);
++        if (!xml || (!event && !lounge && strncmp(p, "/user/", 6))) { q->status = 404; return; }
++        if (!event && !in) { q->status = 403; return; }
++        seconds = event ? 6 * 3600 : 60;
++        strcpy(group, event ? "event" : lounge ? "room" : "profile");
++        snprintf(key, sizeof(key), "%s", p);
++    }
++    if (seconds && (q->status = recall(key, &q->out)) != 0) return;
++    q->status = ask(p, q->body.d, q->body.n, &q->out);
++    /* Something was written: what is kept of its kind may be old now. */
++    if (q->command[0] && (!seconds || one_of(q->command, "profile.update profile.update2 profile.setpresence room.updatePrivateRoom"))) {
++        LOCK();
++        forget(group);
++        UNLOCK();
++    }
++    if (seconds && (q->status == 200 || q->status == 404)) remember(key, group, q->status, &q->out, q->status == 200 ? seconds : 30);
++}
++
++/* ---- the web server itself: one request a connection, this PC only ---- */
++
++static int read_more(SOCKET s, bytes* b)
++{
++    if (!room_for(b, 16384)) return 0;
++    const int n = recv(s, (char*)b->d + b->n, 16384, 0);
++    if (n <= 0) return 0;
++    b->n += (size_t)n;
++    return 1;
++}
++
++static const char* header(const char* head, const char* name, char* out, size_t cap)
++{
++    const size_t n = strlen(name);
++    out[0] = 0;
++    for (const char* l = strstr(head, "\r\n"); l; l = strstr(l + 2, "\r\n"))
++        if (!_strnicmp(l + 2, name, n) && l[2 + n] == ':') {
++            const char* v = l + 3 + n;
++            while (*v == ' ') v++;
++            snprintf(out, cap, "%.*s", (int)strcspn(v, "\r"), v);
++            break;
++        }
++    return out;
++}
++
++/* Bytes after the head in b, whole. 0 if it is broken or too long. */
++static int read_body(SOCKET s, const char* head, bytes* b, bytes* out)
++{
++    char v[64];
++    if (strstr(header(head, "Transfer-Encoding", v, sizeof(v)), "chunked")) {
++        for (size_t at = 0; ; ) {
++            size_t e = at;
++            while (!(e + 2 <= b->n && b->d[e] == '\r' && b->d[e + 1] == '\n')) { if (e + 2 <= b->n) e++; else if (!read_more(s, b)) return 0; }
++            char size[16];
++            snprintf(size, sizeof(size), "%.*s", (int)(e - at < 15 ? e - at : 15), (const char*)b->d + at);
++            const size_t n = strtoul(size, NULL, 16);
++            if (n > MAX_IN || out->n + n > MAX_IN) return 0;
++            at = e + 2;
++            while (b->n < at + n + 2) if (!read_more(s, b)) return 0;
++            put(out, b->d + at, n);
++            at += n + 2;
++            if (!n) return 1;
++        }
++    }
++    const size_t n = strtoul(header(head, "Content-Length", v, sizeof(v)), NULL, 10);
++    if (n > MAX_IN) return 0;
++    while (b->n < n) if (!read_more(s, b)) return 0;
++    put(out, b->d, n);
++    return 1;
++}
++
++static DWORD WINAPI serve(void* arg)
++{
++    const SOCKET s = (SOCKET)(uintptr_t)arg;
++    DWORD limit = 15000;
++    bytes b = {0};
++    char *head = NULL, v[64];
++    size_t hn = 0;
++    request* q = (request*)calloc(1, sizeof(request));
++    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&limit, sizeof(limit));
++    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&limit, sizeof(limit));
++    while (q && !hn && b.n < (64u << 10) && read_more(s, &b))
++        for (size_t i = 0; i + 4 <= b.n; i++) if (!memcmp(b.d + i, "\r\n\r\n", 4)) { hn = i + 4; break; }
++    if (hn && (head = (char*)malloc(hn + 1)) != NULL) {
++        memcpy(head, b.d, hn);
++        head[hn] = 0;
++        memmove(b.d, b.d + hn, b.n - hn);
++        b.n -= hn;
++        if (strstr(header(head, "Expect", v, sizeof(v)), "100")) send(s, "HTTP/1.1 100 Continue\r\n\r\n", 25, 0);
++        q->status = 400;
++        /* A web page open in a browser on this PC could ask, too: those name themselves. */
++        if (sscanf(head, "%7s %2047s", q->method, q->path) == 2 && !*header(head, "Origin", v, sizeof(v)) && read_body(s, head, &b, &q->body)) {
++            header(head, "Cookie", q->cookie, sizeof(q->cookie));
++            header(head, "X-GT-Log", q->report, sizeof(q->report));
++            if (!strncmp(q->report, "ADHOC", 5)) printf("[np] a game menu failed: %s\n", q->report);
++            LOCK();
++            s_count.web++;
++            UNLOCK();
++            answer(q);
++            if (getenv("PS3_NET_TRACE")) {
++                np_cloud_counts c;
++                np_cloud_count(&c);
++                printf("[np] web %d %s %s %s (messages %u, web %u of %u)\n", q->status, q->method, q->path, q->command, c.messages, c.web_out, c.web);
++            }
++        }
++        char h[256], sign[80] = "";
++        if (q->sign) snprintf(sign, sizeof(sign), "Set-Cookie: slipstream=%s; Path=/\r\n", s_session);
++        const int n = snprintf(h, sizeof(h), "HTTP/1.1 %d %s\r\nContent-Type: text/xml\r\nContent-Length: %u\r\n%sConnection: close\r\n\r\n",
++                               q->status, q->status == 200 ? "OK" : "Error", (unsigned)q->out.n, sign);
++        send(s, h, n, 0);
++        for (size_t at = 0; at < q->out.n && strcmp(q->method, "HEAD"); ) {
++            const int k = send(s, (const char*)q->out.d + at, (int)(q->out.n - at > 65536 ? 65536 : q->out.n - at), 0);
++            if (k <= 0) break;
++            at += (size_t)k;
++        }
++        shutdown(s, SD_SEND);
++        free(head);
++    }
++    closesocket(s);
++    drop(&b);
++    if (q) { drop(&q->body); drop(&q->out); free(q); }
++    return 0;
++}
++
++static DWORD WINAPI listener(void* arg)
++{
++    const SOCKET l = (SOCKET)(uintptr_t)arg;
++    for (;;) {
++        const SOCKET s = accept(l, NULL, NULL);
++        if (s == INVALID_SOCKET) { Sleep(50); continue; }
++        HANDLE t = CreateThread(NULL, 0, serve, (void*)(uintptr_t)s, 0, NULL);
++        if (t) CloseHandle(t); else closesocket(s);
++    }
++}
++
++int np_cloud_start(void)
++{
++    static SRWLOCK once = SRWLOCK_INIT;
++    int ok = 1;
++    if (!np_cloud_enabled()) return -1;
++    AcquireSRWLockExclusive(&once);
++    if (!s_port) {
++        WSADATA w;
++        struct sockaddr_in a = {0};
++        int n = sizeof(a), alone = 1;
++        uint8_t r[16];
++        WSAStartup(MAKEWORD(2, 2), &w);
++        np_random(r, sizeof(r));
++        for (int i = 0; i < 16; i++) sprintf(s_session + i * 2, "%02x", r[i]);
++        const SOCKET l = socket(AF_INET, SOCK_STREAM, 0);
++        a.sin_family = AF_INET;
++        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++        setsockopt(l, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&alone, sizeof(alone));
++        HANDLE t = NULL;
++        if (l != INVALID_SOCKET && bind(l, (struct sockaddr*)&a, sizeof(a)) == 0 && listen(l, 16) == 0 &&
++            getsockname(l, (struct sockaddr*)&a, &n) == 0) {
++            s_port = ntohs(a.sin_port);
++            t = CreateThread(NULL, 0, listener, (void*)(uintptr_t)l, 0, NULL);
++        }
++        if (t) CloseHandle(t); else { s_port = 0; if (l != INVALID_SOCKET) closesocket(l); }
++        net_guard_set_web_port(s_port);
++        ok = s_port != 0;
++    }
++    ReleaseSRWLockExclusive(&once);
++    return ok ? 0 : -1;
++}
++
++#else   /* only the Windows port has this line so far */
++static int no_send(const uint8_t* f, size_t n) { (void)f; (void)n; return -1; }
++static int no_recv(uint8_t* o, size_t n) { (void)o; (void)n; return -1; }
++static void no_close(void) {}
++const psnr_line np_cloud_line = { no_send, no_recv, no_close };
++int  np_cloud_start(void) { return -1; }
++int  np_cloud_connect(const char* name, const uint8_t key[32]) { (void)name; (void)key; return -1; }
++void np_cloud_signed_in(const char* name, const uint8_t key[32], uint32_t number) { (void)name; (void)key; (void)number; }
++void np_cloud_hold(int on) { (void)on; }
++void np_cloud_hurry(void) {}
++void np_cloud_count(np_cloud_counts* out) { memset(out, 0, sizeof(*out)); }
++#endif
+diff --git a/libs/network/np_cloud.h b/libs/network/np_cloud.h
+new file mode 100644
+index 00000000..96250f5b
+--- /dev/null
++++ b/libs/network/np_cloud.h
+@@ -0,0 +1,51 @@
++/*
++ * ps3recomp - the player's line to the online service on Cloudflare
++ * (server/cloud in the port), used when PSNR_SERVER is an http(s) address.
++ *
++ * Cloudflare counts what comes in: every connection and every message. So
++ * there is one WebSocket for everything, and this side answers whatever it
++ * can by itself:
++ *   - room requests (psnr.h) go out together when several come within 20 ms;
++ *     what can wait goes along with the next that can't, or after 5 s;
++ *   - the WebSocket keeps itself alive, so there are no heartbeats;
++ *   - the title's web requests come to a small web server in this process.
++ *     Sign-in, the server list and the time are answered here; what others
++ *     wrote is asked over the WebSocket, and kept until it is old or the
++ *     service says there is something new;
++ *   - Quick Match asks every five seconds; the service says once how things
++ *     stand, and this side answers from that.
++ */
++#ifndef PS3RECOMP_NP_CLOUD_H
++#define PS3RECOMP_NP_CLOUD_H
++
++#include <stdint.h>
++#include "psnr/psnr.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++int  np_cloud_enabled(void);
++/* The title's web server (net_guard_web_server names it). Once; 0 if it runs. */
++int  np_cloud_start(void);
++/* Open the line as this player. 0, or the HTTP status that refused, or -1. */
++int  np_cloud_connect(const char* name, const uint8_t key[32]);
++extern const psnr_line np_cloud_line;
++/* Signed in: the title's web side may sign in too, as this player. */
++void np_cloud_signed_in(const char* name, const uint8_t key[32], uint32_t number);
++
++/* Opening and entering a room waits (3 s at most) while this PC's address for
++ * the others is not known yet, so that they are told once. */
++void np_cloud_hold(int on);
++/* What was put off goes out now. */
++void np_cloud_hurry(void);
++
++/* For the tests and the log: connections, messages out, web requests of the
++ * title, those of them that went out. */
++typedef struct { uint32_t connects, messages, web, web_out; } np_cloud_counts;
++void np_cloud_count(np_cloud_counts* out);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/libs/network/np_path.c b/libs/network/np_path.c
+new file mode 100644
+index 00000000..b48f353f
+--- /dev/null
++++ b/libs/network/np_path.c
+@@ -0,0 +1,513 @@
++/*
++ * ps3recomp - the ways between players. See np_path.h.
++ *
++ * Two players ping each other from the title's own socket. A ping carries the
++ * sender's number and token, which the service gave only to those in the room,
++ * so a ping from an unexpected address (some routers change the port for every
++ * destination) is still known to be theirs. Race packets flow once a ping was
++ * answered: nobody can point this PC's traffic at a stranger by lying about
++ * their address.
++ */
++#include "np_path.h"
++#include "np_cloud.h"
++#include "np_stream.h"
++#include "np_stun.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++
++#ifdef _WIN32
++#  define WIN32_LEAN_AND_MEAN
++#  include <winsock2.h>
++#  include <ws2tcpip.h>
++#  include <windows.h>
++static SRWLOCK s_lock = SRWLOCK_INIT;
++#  define LOCK()   AcquireSRWLockExclusive(&s_lock)
++#  define UNLOCK() ReleaseSRWLockExclusive(&s_lock)
++#  define shut     closesocket
++#else
++#  include <arpa/inet.h>
++#  include <netdb.h>
++#  include <netinet/in.h>
++#  include <pthread.h>
++#  include <sys/socket.h>
++#  include <unistd.h>
++static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
++#  define LOCK()   pthread_mutex_lock(&s_lock)
++#  define UNLOCK() pthread_mutex_unlock(&s_lock)
++#  define shut     close
++#endif
++
++#define PING_MAGIC   "NPSP"
++#define PING_LEN     13          /* magic | 1 ping, 2 its answer | user u32 | token u32 */
++#define PORT         3658        /* what the title is told; a console's */
++
++#define STUN_MS      500         /* until it answers */
++#define STUN_AGAIN   20000       /* after: routers forget what is idle */
++#define STUN_WAIT    3000        /* then the others get what we know without it */
++#define QUICK_MS     200         /* pings while there is no way yet */
++#define QUICK_FOR    6000
++#define SLOW_MS      1000
++#define STEADY_MS    10000       /* and once there is one */
++#define LOST_MS      20000       /* nothing heard: the way is gone */
++#define RELAY_AFTER  3000        /* no way: the one with the lower number gets a relay */
++#define RELAY_BOTH   10000       /* still none: the other does, too */
++#define FORGET_MS    90000       /* never heard of again */
++#define RELAY_IDLE   60000       /* nobody needs it: give it back */
++#define MAX_PEERS    64
++
++static struct peer {
++    uint32_t user, token;
++    np_addr  at;                 /* where the service says they are */
++    np_addr  to;                 /* where we send */
++    np_addr  wall;               /* PS3_NET_RELAY=2 */
++    int      turn;               /* through our relay */
++    int      ok;                 /* a ping was answered on this way */
++    uint64_t since;              /* looking for a way since */
++    uint64_t heard, next_ping, named;
++    np_addr  told;               /* our relay's address, as they know it */
++} s_peers[MAX_PEERS];
++
++static np_psnr_p2p_send_fn s_send;
++static np_psnr_stream_sink_fn s_sink;
++static void (*s_voice)(uint32_t, const uint8_t*, uint32_t);
++
++static struct {
++    int      on, relay, hide, walled;
++    uint32_t user, token;
++    uint8_t  ip[4], near_ip[4];
++    np_addr  stun, seen, published;
++    uint8_t  stun_id[12];
++    int      asked, is_seen, is_published;
++    uint64_t next_stun, stun_from;
++    int      key_asked;
++    uint64_t next_key, key_until, needed;
++} S;
++
++static uint64_t now_ms(void)
++{
++#ifdef _WIN32
++    return GetTickCount64();
++#else
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
++#endif
++}
++
++/* "host[:port]" to an address. Asks the system, so not under the lock. */
++static int resolve(const char* name, uint16_t def, np_addr* out)
++{
++    char host[256];
++    struct addrinfo hints, *res = NULL;
++    const char* colon = strrchr(name, ':');
++    snprintf(host, sizeof(host), "%.*s", (int)(colon ? colon - name : (long)strlen(name)), name);
++    memset(&hints, 0, sizeof(hints));
++    hints.ai_family = AF_INET;
++    if (!host[0] || getaddrinfo(host, NULL, &hints, &res) != 0 || !res) return 0;
++    memcpy(out->ip, &((struct sockaddr_in*)res->ai_addr)->sin_addr, 4);
++    out->port = colon ? (uint16_t)atoi(colon + 1) : def;
++    freeaddrinfo(res);
++    return out->port != 0;
++}
++
++/* This PC's address on its own network: the one it would talk to the world from. */
++static void own_address(const np_addr* world, uint8_t ip[4])
++{
++    struct sockaddr_in a;
++    socklen_t n = sizeof(a);
++    memset(ip, 0, 4);
++    memset(&a, 0, sizeof(a));
++    a.sin_family = AF_INET;
++    a.sin_port = htons(world->port);
++    memcpy(&a.sin_addr, world->ip, 4);
++#ifdef _WIN32
++    SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);
++    if (s == INVALID_SOCKET) return;
++#else
++    int s = socket(AF_INET, SOCK_DGRAM, 0);
++    if (s < 0) return;
++#endif
++    if (connect(s, (struct sockaddr*)&a, sizeof(a)) == 0 && getsockname(s, (struct sockaddr*)&a, &n) == 0)
++        memcpy(ip, &a.sin_addr, 4);
++    shut(s);
++}
++
++/* ---- addresses for the title ---- */
++
++void np_path_address(uint32_t user, uint8_t ip[4], uint16_t* port)
++{
++    ip[0] = 198;
++    ip[1] = (uint8_t)(18 | (user >> 16 & 1));
++    ip[2] = (uint8_t)(user >> 8);
++    ip[3] = (uint8_t)user;
++    *port = PORT;
++}
++uint32_t np_path_user(const uint8_t ip[4])
++{
++    return ip[0] == 198 && (ip[1] & 0xFE) == 18 ? (uint32_t)(ip[1] & 1) << 16 | (uint32_t)ip[2] << 8 | ip[3] : 0;
++}
++
++/* ---- players; callers hold the lock ---- */
++
++static struct peer* find(uint32_t user)
++{
++    for (int i = 0; i < MAX_PEERS; i++) if (s_peers[i].user == user) return &s_peers[i];
++    return NULL;
++}
++
++static struct peer* find_at(const np_addr* a, int turn)
++{
++    for (int i = 0; i < MAX_PEERS; i++)
++        if (s_peers[i].user && s_peers[i].turn == turn && np_addr_same(&s_peers[i].to, a)) return &s_peers[i];
++    return NULL;
++}
++
++static void look_again(struct peer* p)
++{
++    p->ok = 0;
++    p->since = now_ms();
++    p->next_ping = 0;
++}
++
++static int send_to(const struct peer* p, const void* buf, uint32_t len)
++{
++    if (!s_send || !p->to.port) return 0;
++    if (p->turn) return np_turn_send(s_send, &p->to, buf, len);
++    if (S.hide || (S.walled && np_addr_same(&p->to, &p->wall))) return 0;
++    s_send(buf, len, p->to.ip, p->to.port);
++    return 1;
++}
++
++static void ping(const struct peer* p, uint8_t kind)
++{
++    uint8_t m[PING_LEN];
++    memcpy(m, PING_MAGIC, 4);
++    m[4] = kind;
++    psnr_put32(m + 5, S.user);
++    psnr_put32(m + 9, S.token);
++    send_to(p, m, PING_LEN);
++}
++
++/* ---- what the service says ---- */
++
++void np_path_route(const psnr_msg* m)
++{
++    /* room u64 | user u32 | flags u8 | ip [4] | port u16 | token u32 */
++    if (m->len < 23 || !(m->data[12] & PSNR_ROUTE_AT)) return;
++    const uint32_t user = psnr_get32(m->data + 8);
++    np_addr at;
++    memcpy(at.ip, m->data + 13, 4);
++    at.port = psnr_get16(m->data + 17);
++    if (!user || user == S.user) return;
++    LOCK();
++    struct peer* p = find(user);
++    if (!p && (p = find(0)) != NULL) {
++        memset(p, 0, sizeof(*p));
++        p->user = user;
++        look_again(p);
++    }
++    if (p) {
++        p->named = now_ms();
++        p->token = psnr_get32(m->data + 19);
++        if (at.port && !np_addr_same(&at, &p->at)) {
++            if (!p->wall.port) p->wall = at;
++            p->at = at;
++            /* A way that works stays: this may only be the news of an address
++             * their pings already came from. */
++            if (!p->ok) { p->to = at; look_again(p); }
++            if (p->turn) np_turn_allow(&at);
++        }
++    }
++    UNLOCK();
++}
++
++void np_path_left(uint32_t user)
++{
++    LOCK();
++    for (int i = 0; i < MAX_PEERS; i++)
++        if (s_peers[i].user && (!user || s_peers[i].user == user)) memset(&s_peers[i], 0, sizeof(s_peers[i]));
++    UNLOCK();
++    np_stream_end(user);
++}
++
++/* ---- packets ---- */
++
++void np_path_send(uint32_t user, const void* buf, uint32_t len)
++{
++    if (user && user == S.user) {        /* the title talks to itself */
++        static const uint8_t me[4] = { 127, 0, 0, 1 };
++        if (s_send) s_send(buf, len, me, np_psnr_p2p_port());
++        return;
++    }
++    LOCK();
++    const struct peer* p = user ? find(user) : NULL;
++    if (p && p->ok) send_to(p, buf, len);
++    UNLOCK();
++}
++
++static int stream_send(uint32_t user, const void* buf, uint32_t len) { np_path_send(user, buf, len); return 1; }
++static void stream_opened(uint32_t user, int64_t fd)
++{
++    uint8_t ip[4];
++    uint16_t port;
++    np_path_address(user, ip, &port);
++    printf("[np] a stream from player %u\n", user);
++    if (s_sink) { s_sink(fd, ip, port); return; }
++#ifdef _WIN32
++    closesocket((SOCKET)fd);
++#else
++    close((int)fd);
++#endif
++}
++
++int np_path_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* from_port)
++{
++    const uint8_t* p = (const uint8_t*)buf;
++    np_addr from;
++    int turn = 0;
++    uint32_t user = 0;
++    memcpy(from.ip, from_ip, 4);
++    from.port = *from_port;
++
++    LOCK();
++    if (np_turn_is(&from)) {
++        const uint8_t* d;
++        uint32_t n;
++        const int r = np_turn_input(p, *len, &d, &n, &from);
++        if (r == 1) { UNLOCK(); return 1; }
++        if (r == 2) { memmove(buf, d, n); *len = n; turn = 1; }
++    }
++    /* STUN and TURN may well be one address. */
++    np_addr seen;
++    if (!turn && S.asked && np_addr_same(&from, &S.stun) && np_stun_answer(p, *len, S.stun_id, &seen)) {
++        S.is_seen = 1;
++        S.seen = seen;
++        UNLOCK();
++        return 1;
++    }
++    if (*len == PING_LEN && !memcmp(p, PING_MAGIC, 4)) {
++        const uint8_t kind = p[4];
++        struct peer* q = find(psnr_get32(p + 5));
++        const int wall = q && !turn && S.walled && np_addr_same(&from, &q->wall);
++        if (q && q->user && q->token && q->token == psnr_get32(p + 9) && (turn || !S.hide) && !wall) {
++            const uint64_t now = now_ms();
++            const int same = q->turn == turn && np_addr_same(&q->to, &from);
++            if (!same && !q->ok) {              /* this is the way, then */
++                q->to = from;
++                q->turn = turn;
++                q->next_ping = 0;
++                if (turn) np_turn_allow(&from);
++            }
++            if (same || !q->ok) {
++                q->heard = now;
++                if (kind == 1) ping(q, 2);
++                else if (kind == 2 && !q->ok) {
++                    q->ok = 1;
++                    printf("[np] player %u: %s\n", q->user, turn ? "through our relay" : "reached");
++                }
++            } else if (kind == 1 && !turn) {    /* they look for a way while ours works: show them this one */
++                struct peer other = *q;
++                other.to = from;
++                other.turn = 0;
++                ping(&other, 2);
++            }
++        }
++        UNLOCK();
++        return 1;
++    }
++    struct peer* q = find_at(&from, turn);
++    if (q) { q->heard = now_ms(); user = q->user; }
++    UNLOCK();
++    if (!user) {
++        static const uint8_t me[4] = { 127, 0, 0, 1 };
++        if (turn || memcmp(from.ip, me, 4) || from.port != np_psnr_p2p_port()) return 1;    /* nobody we know */
++        user = S.user;
++    }
++    if (np_stream_is(buf, *len)) { np_stream_input(user, buf, *len); return 1; }
++    if (*len >= 12 && !memcmp(buf, NP_VOICE_MAGIC, 4)) { if (s_voice) s_voice(user, p, *len); return 1; }
++    np_path_address(user, from_ip, from_port);
++    return 0;
++}
++
++/* ---- our own address, and the relay ---- */
++
++/* callers hold the lock */
++static void publish(const np_addr* at, int hidden)
++{
++    uint8_t b[13] = {0};
++    if (S.is_published && np_addr_same(&S.published, at)) return;
++    memcpy(b, at->ip, 4);
++    psnr_put16(b + 4, at->port);
++    if (!hidden) {
++        memcpy(b + 6, S.near_ip, 4);
++        psnr_put16(b + 10, np_psnr_p2p_port());
++    }
++    b[12] = hidden ? PSNR_ENDPOINT_HIDDEN : 0;
++    if (!np_psnr_request(PSNR_ENDPOINT, b, sizeof(b), NULL, NULL)) return;
++    if (S.is_published) np_cloud_hurry();       /* the others have the old one */
++    S.is_published = 1;
++    S.published = *at;
++    np_cloud_hold(0);
++}
++
++static void on_key(void* unused, const psnr_msg* m)
++{
++    char host[300], user[256], secret[256];
++    char* const part[3] = { host, user, secret };
++    const size_t cap[3] = { sizeof(host), sizeof(user), sizeof(secret) };
++    uint32_t at = 0;
++    np_addr a;
++    int ok = m->type == PSNR_RELAY_KEY_IS;
++    (void)unused;
++    for (int i = 0; i < 3 && ok; i++) {
++        const uint32_t n = at + 2 <= m->len ? psnr_get16(m->data + at) : 0xFFFF;
++        ok = n < cap[i] && at + 2 + n <= m->len;
++        if (!ok) break;
++        memcpy(part[i], m->data + at + 2, n);
++        part[i][n] = 0;
++        at += 2 + n;
++    }
++    ok = ok && at + 4 <= m->len && resolve(host, 3478, &a);
++    LOCK();
++    S.key_asked = 0;
++    if (ok && S.on) {
++        np_turn_start(&a, user, secret);
++        S.key_until = now_ms() + (uint64_t)psnr_get32(m->data + at) * 1000u;
++        for (int i = 0; i < MAX_PEERS; i++) if (s_peers[i].user && (s_peers[i].turn || S.hide)) np_turn_allow(&s_peers[i].at);
++    } else {
++        S.next_key = now_ms() + 60000;
++        printf("[np] no relay to be had%s\n", S.hide ? ": with a hidden address, nobody can be reached" : "");
++    }
++    UNLOCK();
++}
++
++/* callers hold the lock */
++static void relay_tick(uint64_t now, int need)
++{
++    np_addr mine;
++    if (need) S.needed = now;
++    if (np_turn_state() == NP_TURN_FAILED || (np_turn_state() != NP_TURN_OFF && now + 60000 > S.key_until)) {
++        S.next_key = np_turn_state() == NP_TURN_FAILED ? now + 30000 : 0;
++        np_turn_stop(s_send);
++    }
++    if (np_turn_state() != NP_TURN_OFF && !need && now - S.needed > RELAY_IDLE) {
++        np_turn_stop(s_send);
++        for (int i = 0; i < MAX_PEERS; i++) memset(&s_peers[i].told, 0, sizeof(np_addr));
++    }
++    if (need && np_turn_state() == NP_TURN_OFF && !S.key_asked && now >= S.next_key) {
++        S.key_asked = np_psnr_request(PSNR_RELAY_KEY, "", 0, on_key, NULL) != 0;
++        S.next_key = now + 30000;
++    }
++    np_turn_tick(now, s_send);
++    if (!np_turn_address(&mine)) return;
++    if (S.hide) { publish(&mine, 1); return; }
++    for (int i = 0; i < MAX_PEERS; i++) {
++        struct peer* p = &s_peers[i];
++        if (!p->user || !p->turn || np_addr_same(&p->told, &mine)) continue;
++        uint8_t b[10];
++        psnr_put32(b, p->user);
++        memcpy(b + 4, mine.ip, 4);
++        psnr_put16(b + 8, mine.port);
++        if (np_psnr_request(PSNR_REACH_ME_AT, b, sizeof(b), NULL, NULL)) p->told = mine;
++    }
++}
++
++void np_path_tick(void)
++{
++    const uint64_t now = now_ms();
++    int need = 0;
++    if (!S.on || !s_send) return;
++    LOCK();
++    if (!S.stun_from) S.stun_from = now;
++    if (S.stun.port && now >= S.next_stun) {
++        uint8_t m[NP_STUN_ASK_LEN];
++        np_stun_ask(m, S.stun_id);
++        S.asked = 1;
++        s_send(m, sizeof(m), S.stun.ip, S.stun.port);
++        S.next_stun = now + (S.is_seen ? STUN_AGAIN : now - S.stun_from < 10000 ? STUN_MS : 5000);
++    }
++    if (!S.hide) {
++        if (S.is_seen) publish(&S.seen, 0);
++        else if (now - S.stun_from > STUN_WAIT) {       /* right for a PC without a router in between */
++            np_addr guess;
++            memcpy(guess.ip, S.ip, 4);
++            guess.port = np_psnr_p2p_port();
++            publish(&guess, 0);
++        }
++    }
++    for (int i = 0; i < MAX_PEERS; i++) {
++        struct peer* p = &s_peers[i];
++        if (!p->user) continue;
++        if (now - p->named > FORGET_MS && now - p->heard > FORGET_MS) { memset(p, 0, sizeof(*p)); continue; }
++        if (p->ok && now - p->heard > LOST_MS) {
++            printf("[np] player %u: nothing heard for %d s; looking again\n", p->user, LOST_MS / 1000);
++            look_again(p);
++        }
++        if (S.hide && !p->turn) { p->turn = 1; p->to = p->at; np_turn_allow(&p->at); }
++        if (!p->ok && !p->turn && S.relay && now - p->since > (S.user < p->user ? RELAY_AFTER : RELAY_BOTH)) {
++            printf("[np] player %u: no direct way; asking for a relay\n", p->user);
++            p->turn = 1;
++            p->to = p->at;
++            np_turn_allow(&p->at);
++        }
++        need |= p->turn;
++        if (p->turn) np_turn_allow(&p->to);             /* still wanted */
++        if (now >= p->next_ping) {
++            ping(p, 1);
++            p->next_ping = now + (p->ok ? STEADY_MS : now - p->since < QUICK_FOR ? QUICK_MS : SLOW_MS);
++        }
++    }
++    relay_tick(now, need || (S.hide && S.relay));
++    UNLOCK();
++}
++
++/* ---- */
++
++int np_path_on(void) { return S.on; }
++
++void np_path_begin(uint32_t user, uint32_t token, const uint8_t ip[4], int relay, const char* stun_host, uint16_t stun_port)
++{
++    const char *hide = getenv("PS3_NET_HIDE"), *force = getenv("PS3_NET_RELAY");
++    np_addr stun = {{0}, 0};
++    uint8_t near_ip[4] = {0};
++    if (resolve(stun_host, stun_port, &stun)) own_address(&stun, near_ip);
++    np_path_end();
++    np_stream_setup(stream_send, stream_opened);
++    LOCK();
++    memset(&S, 0, sizeof(S));
++    S.user = user;
++    S.token = token;
++    memcpy(S.ip, ip, 4);
++    memcpy(S.near_ip, near_ip, 4);
++    S.relay = relay;
++    S.hide = (hide && atoi(hide)) || (force && atoi(force) == 1);
++    S.walled = force && atoi(force) == 2;
++    S.stun = stun;
++    S.on = 1;
++    UNLOCK();
++    if (S.hide && !relay) printf("[np] this service has no relay: with a hidden address, nobody can be reached\n");
++    np_cloud_hold(s_send != NULL && (relay || !S.hide));
++}
++
++void np_path_end(void)
++{
++    np_path_left(0);
++    LOCK();
++    np_turn_stop(s_send);
++    S.on = 0;
++    UNLOCK();
++}
++
++void np_path_sender(np_psnr_p2p_send_fn send)
++{
++    LOCK();
++    s_send = send;
++    S.next_stun = S.stun_from = 0;
++    S.is_seen = 0;
++    UNLOCK();
++}
++void np_path_sink(np_psnr_stream_sink_fn sink) { s_sink = sink; }
++void np_path_voice(void (*fn)(uint32_t, const uint8_t*, uint32_t)) { s_voice = fn; }
+diff --git a/libs/network/np_path.h b/libs/network/np_path.h
+new file mode 100644
+index 00000000..36174530
+--- /dev/null
++++ b/libs/network/np_path.h
+@@ -0,0 +1,52 @@
++/*
++ * ps3recomp - the ways between players when the service on Cloudflare brings
++ * them together (np_cloud.h). It never carries a race: packets go from PC to
++ * PC, and for the few pairs whose routers make that impossible, through a
++ * relay (TURN) that one of the two asks for.
++ *
++ * The title never sees where a player is. It gets an address made from the
++ * player's number, 198.18.0.0/15 (a range no network uses), and this turns
++ * those into the real ones and back. So a way can change in the middle of a
++ * race, and nothing in the title can show a player's address.
++ *
++ *   PS3_NET_HIDE=1    the others never learn this PC's address: everything
++ *                     through the relay
++ *   PS3_NET_RELAY=1   the same, for trying the relay on one PC
++ *   PS3_NET_RELAY=2   the first address of every player answers nothing, as
++ *                     behind two strict routers: for trying the fallback
++ */
++#ifndef PS3RECOMP_NP_PATH_H
++#define PS3RECOMP_NP_PATH_H
++
++#include "np_psnr.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* Signed in as this user; what the service's first answer said. ip: where it
++ * sees us. */
++void np_path_begin(uint32_t user, uint32_t token, const uint8_t ip[4], int relay, const char* stun_host, uint16_t stun_port);
++void np_path_end(void);
++int  np_path_on(void);
++
++/* The title's P2P socket, or NULL. */
++void np_path_sender(np_psnr_p2p_send_fn send);
++void np_path_sink(np_psnr_stream_sink_fn sink);
++void np_path_voice(void (*fn)(uint32_t user, const uint8_t* data, uint32_t len));
++
++/* ROUTE: a player of our room can be reached here. */
++void np_path_route(const psnr_msg* push);
++void np_path_left(uint32_t user);         /* 0: all */
++void np_path_tick(void);
++
++void np_path_address(uint32_t user, uint8_t ip[4], uint16_t* port);
++uint32_t np_path_user(const uint8_t ip[4]);     /* 0: not one of these addresses */
++void np_path_send(uint32_t user, const void* buf, uint32_t len);
++/* As np_psnr_p2p_filter. */
++int  np_path_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* from_port);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/libs/network/np_psnr.c b/libs/network/np_psnr.c
+index a6540016..5ecb805a 100644
+--- a/libs/network/np_psnr.c
++++ b/libs/network/np_psnr.c
+@@ -3,6 +3,9 @@
+  */
+ #include "np_psnr.h"
+ #include "net_guard.h"
++#include "np_cloud.h"
++#include "np_path.h"
++#include "np_stream.h"
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -37,6 +40,7 @@ extern const char* np_fake_username(void);
+ static psnr_client* s_client;
+ static uint32_t     s_user_id;   /* ours, from HELLO: our own member entry needs no punch */
+ static time_t       s_tried;     /* the last attempt; 0 = none yet */
++static int          s_failed;    /* attempts since the last that worked */
+ static struct { uint32_t req; np_psnr_reply_fn fn; void* user; } s_pending[PENDING_MAX];
+ static void (*s_push_fn)(const psnr_msg*);
+ static void (*s_user_fn)(const psnr_msg*);
+@@ -65,7 +69,7 @@ static int clean_online_id(const char* in, char out[17])
+ static char s_id[17];
+ static int  s_id_state;     /* 0 unresolved, 1 a name applies, 2 none (offline) */
+ 
+-void np_psnr_setup(const char* username, const char* server)
++static void settle_name(const char* username, const char* server)
+ {
+     /* Before anything reads them: the runtime's getenv cache keeps the first
+      * answer it sees. */
+@@ -97,6 +101,12 @@ void np_psnr_setup(const char* username, const char* server)
+     printf("[psnr] player \"%s\"%s\n", s_id, np_psnr_enabled() ? "" : " (offline)");
+ }
+ 
++void np_psnr_setup(const char* username, const char* server)
++{
++    settle_name(username, server);
++    if (np_cloud_enabled()) np_cloud_start();     /* the title's web server: before it asks */
++}
++
+ const char* np_psnr_identity(void)
+ {
+     if (!s_id_state) np_psnr_setup(NULL, NULL);
+@@ -183,6 +193,44 @@ int np_psnr_connected(void)
+     return s_client != NULL;
+ }
+ 
++/* The service on Cloudflare: the line itself says who we are, and the first
++ * thing that comes is what psnr answers to HELLO. Called with the lock held. */
++static psnr_client* connect_cloud(void)
++{
++    uint8_t key[32], ip[4] = {0}, extra[300];
++    size_t n = sizeof(extra);
++    uint32_t user = 0;
++    char stun[256] = "";
++    if (!np_psnr_player_key(key)) { printf("[np] no player key: the online service needs one\n"); return NULL; }
++    np_cloud_start();
++    const int status = np_cloud_connect(np_psnr_online_id(), key);
++    if (status) {
++        printf("[np] the online service %s (%d)\n", status < 0 ? "cannot be reached" : status == 429 ? "is full for now" : "refuses", status);
++        return NULL;
++    }
++    psnr_client* c = psnr_over(&np_cloud_line, 8000, &user, ip, extra, &n);
++    if (!c) {
++        if (psnr_connect_error() == PSNR_E_NAME_TAKEN)
++            printf("[np] another player is already \"%s\" there: choose another online name\n", np_psnr_online_id());
++        else printf("[np] the online service refuses (%d)\n", psnr_connect_error());
++        return NULL;
++    }
++    /* stun host blob | port u16 | player number u32 */
++    const uint32_t hn = n >= 2 ? psnr_get16(extra) : 0;
++    uint16_t port = 0;
++    uint32_t number = 0;
++    if (hn < sizeof(stun) && n >= hn + 8) {
++        memcpy(stun, extra + 2, hn);
++        port = psnr_get16(extra + 2 + hn);
++        number = psnr_get32(extra + 4 + hn);
++    }
++    s_user_id = user;
++    np_cloud_signed_in(np_psnr_online_id(), key, number);
++    np_path_begin(user, psnr_token(c), ip, psnr_relay_available(c), stun, port);
++    printf("[np] online as \"%s\", player %u\n", np_psnr_online_id(), user);
++    return c;
++}
++
+ int np_psnr_connect(const char* comm_id)
+ {
+     char host[256];
+@@ -192,7 +240,7 @@ int np_psnr_connect(const char* comm_id)
+ 
+     if (!np_psnr_enabled()) return -1;
+     LOCK();
+-    if (s_client || (s_tried && time(NULL) - s_tried < RETRY_S)) {
++    if (s_client || (s_tried && time(NULL) - s_tried < (np_cloud_enabled() ? RETRY_S << (s_failed < 5 ? s_failed : 5) : RETRY_S))) {
+         int r = s_client ? 0 : -1;
+         UNLOCK();
+         return r;
+@@ -200,6 +248,12 @@ int np_psnr_connect(const char* comm_id)
+     /* A title that keeps asking gets one attempt per RETRY_S; one that comes
+      * back later (the server started late, or the link dropped) gets another. */
+     s_tried = time(NULL);
++    if (np_cloud_enabled()) {
++        s_client = connect_cloud();
++        s_failed = s_client ? 0 : s_failed + 1;
++        UNLOCK();
++        return s_client ? 0 : -1;
++    }
+     if (net_guard_split(getenv("PSNR_SERVER"), host, sizeof(host), &port, 36100) != 0 ||
+         net_guard_blocked(host)) {
+         UNLOCK();
+@@ -348,6 +402,7 @@ static struct peer* peer_at(const uint8_t ip[4], uint16_t port)
+ void np_psnr_set_p2p_sender(np_psnr_p2p_send_fn fn)
+ {
+     s_p2p_send = fn;
++    np_path_sender(fn);
+     s_probed = 0;
+     s_next_probe = 0;
+ }
+@@ -355,12 +410,14 @@ void np_psnr_set_p2p_sender(np_psnr_p2p_send_fn fn)
+ void np_psnr_set_stream_sink(np_psnr_stream_sink_fn fn)
+ {
+     s_stream_sink = fn;
++    np_path_sink(fn);
+ }
+ 
+ static void (*s_voice_fn)(uint32_t user, const uint8_t* data, uint32_t len);
+ void np_psnr_on_voice(void (*fn)(uint32_t user, const uint8_t* data, uint32_t len))
+ {
+     s_voice_fn = fn;
++    np_path_voice(fn);
+ }
+ 
+ static int is_voice(const void* buf, uint32_t len)
+@@ -373,6 +430,7 @@ int np_psnr_voice_send(uint32_t user, const void* data, uint32_t len)
+     uint8_t ip[4] = { 0 };
+     uint16_t port = 0;
+     const np_psnr_p2p_send_fn send = s_p2p_send;
++    if (np_path_on()) { if (user) np_path_send(user, data, len); return user && send; }
+     LOCK();
+     struct peer* p = user ? peer_by_user(user) : NULL;
+     if (p) { memcpy(ip, p->ip, 4); port = p->port; }
+@@ -391,6 +449,7 @@ int np_psnr_p2p_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* f
+     size_t plen;
+     int drop = 1;
+ 
++    if (np_path_on() || np_cloud_enabled()) return np_path_filter(buf, len, from_ip, from_port);
+     if (!psnr_is_control(buf, *len)) {
+         LOCK();
+         struct peer* p = peer_at(from_ip, *from_port);
+@@ -457,6 +516,13 @@ void np_psnr_punch(uint32_t user, const uint8_t ip[4], uint16_t port)
+     UNLOCK();
+ }
+ 
++void np_psnr_meet(uint32_t user, uint8_t ip[4], uint16_t* port)
++{
++    if (np_path_on()) np_path_address(user, ip, port);     /* the service says separately where they are */
++    else np_psnr_punch(user, ip, *port);
++}
++void np_psnr_left(uint32_t user) { if (np_path_on()) np_path_left(user); }
++
+ static int     s_web_known;
+ static uint8_t s_web_ip[4];
+ 
+@@ -485,6 +551,7 @@ int np_psnr_may_reach(const uint8_t ip[4], uint16_t port)
+     int ok = 0;
+     if (port == 53) return 0;      /* a title's own name lookups: see net_guard.h */
+     if (net_guard_local(ip) || (s_web_known && !memcmp(ip, s_web_ip, 4))) return 1;
++    if (np_path_user(ip)) return np_path_on();   /* np_psnr_p2p_route takes these */
+     LOCK();
+     if (s_client) {
+         psnr_server_addr(s_client, sip, &sport);
+@@ -500,7 +567,8 @@ int np_psnr_p2p_route(const void* buf, uint32_t len, const uint8_t ip[4], uint16
+ {
+     uint8_t stack[1536], *pkt = stack, sip[4];
+     uint16_t sport;
+-    uint32_t to = 0;
++    uint32_t to = np_path_user(ip);
++    if (to) { np_path_send(to, buf, len); return 1; }
+     LOCK();
+     struct peer* p = peer_at(ip, port);
+     if (p && (p->relay_udp || relay_only())) to = p->user;
+@@ -516,7 +584,8 @@ int np_psnr_p2p_route(const void* buf, uint32_t len, const uint8_t ip[4], uint16
+ 
+ int64_t np_psnr_stream_connect(const uint8_t ip[4], uint16_t port)
+ {
+-    uint32_t to = 0;
++    uint32_t to = np_path_user(ip);
++    if (to) return np_stream_open(to);
+     LOCK();
+     struct peer* p = peer_at(ip, port);
+     if (p && (p->relay_stream || relay_only())) to = p->user;
+@@ -531,6 +600,7 @@ int64_t np_psnr_stream_connect(const uint8_t ip[4], uint16_t port)
+ /* Pushes np_psnr handles itself: ROUTE and STREAM_OFFER. 1 if it took it. */
+ static int nat_push(const psnr_msg* m)
+ {
++    if (np_path_on()) { if (m->type == PSNR_ROUTE) np_path_route(m); return m->type == PSNR_ROUTE; }
+     if (m->type == PSNR_ROUTE && m->len >= 13) {
+         uint32_t user = psnr_get32(m->data + 8);
+         int relay = (m->data[12] & PSNR_ROUTE_STREAM_RELAY) != 0;
+@@ -564,6 +634,7 @@ static void nat_tick(void)
+     uint8_t pkt[PSNR_UDP_PROBE_LEN], ip[4];
+     uint16_t port;
+     uint64_t now = nat_now_ms();
++    if (np_path_on()) { np_path_tick(); return; }
+     if (!s_client || !s_p2p_send) return;
+     if (now >= s_next_probe) {
+         psnr_probe_packet(s_client, pkt);
+@@ -610,6 +681,7 @@ static void pump_link(void)
+             printf("[psnr] connection lost\n");
+             psnr_close(s_client);
+             s_client = NULL;
++            if (np_path_on()) np_path_end();
+             psnr_msg dead;
+             memset(&dead, 0, sizeof(dead));
+             for (int i = 0; i < PENDING_MAX; i++)
+diff --git a/libs/network/np_psnr.h b/libs/network/np_psnr.h
+index 04f4c498..fe175832 100644
+--- a/libs/network/np_psnr.h
++++ b/libs/network/np_psnr.h
+@@ -5,6 +5,9 @@
+  *   PS3_NET_ONLINE=1         real sockets and a connected cellNetCtl
+  *   PSNR_SERVER=host[:port]  the psnr server (port 36100 by default)
+  *   PS3_NP_ONLINE_ID=name    optional; see np_psnr_setup for the default
++ * PSNR_SERVER=https://host is the service on Cloudflare instead: the same
++ * messages over np_cloud.h, and np_path.h in place of the NAT traversal and the
++ * relay below.
+  * and optionally PS3_NET_P2P_PORT (default 3658), the host port this
+  * instance's P2P sockets bind. That port goes to peers through psnr; two
+  * instances on one machine need different values.
+@@ -105,6 +108,12 @@ int  np_psnr_voice_send(uint32_t user, const void* data, uint32_t len);
+  * it a few times. Our own entry is skipped. */
+ void np_psnr_punch(uint32_t user, const uint8_t ip[4], uint16_t port);
+ 
++/* A member of our room, as the server's entry says: punches toward them, and
++ * makes ip and port what the title may know (np_path.h). */
++void np_psnr_meet(uint32_t user, uint8_t ip[4], uint16_t* port);
++/* They left our room; 0: we did. */
++void np_psnr_left(uint32_t user);
++
+ /* The address an original server's name stands for: the web server the player
+  * chose (net_guard.h). Looked up once. 0 when there is none. */
+ int  np_psnr_server_ip(uint8_t ip[4]);
+diff --git a/libs/network/np_stream.c b/libs/network/np_stream.c
+new file mode 100644
+index 00000000..9d0c1618
+--- /dev/null
++++ b/libs/network/np_stream.c
+@@ -0,0 +1,256 @@
++/*
++ * ps3recomp - streams between players over datagrams. See np_stream.h.
++ *
++ * A packet: magic [4] | stream u32 | kind u8 | number u32 | up to PART bytes.
++ * Everything that has to arrive is numbered from 0: OPEN, then DATA, then END.
++ * ACK carries the number expected next. What stays unanswered is sent again
++ * from there on (go-back-N): simple, and right for some kilobytes now and then.
++ */
++#include "np_stream.h"
++#include "np_stun.h"     /* np_random */
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++int np_stream_is(const void* buf, uint32_t len) { return len >= 13 && !memcmp(buf, NP_STREAM_MAGIC, 4); }
++
++#ifdef _WIN32
++#  define WIN32_LEAN_AND_MEAN
++#  include <winsock2.h>
++#  include <ws2tcpip.h>
++#  include <windows.h>
++
++enum { OPEN = 1, DATA, END, ACK };
++#define HEAD     13
++#define PART     1000
++#define WINDOW   16
++#define AGAIN_MS 250
++#define GIVE_UP_MS 15000
++#define MOST     16
++
++typedef struct { uint8_t kind; uint16_t n; uint8_t d[PART]; } part;
++typedef struct stream {
++    uint32_t user, id;
++    int      used, dead;
++    SOCKET   fd;                    /* our end; the title has the other */
++    part     out[WINDOW];           /* out[number % WINDOW] */
++    uint32_t first, next, sent;     /* unanswered from, first free, first not sent yet */
++    uint64_t sent_at, heard_at;
++    uint32_t want;                  /* the number expected from them */
++    int      theirs_done;           /* 1: their END came; 2: and the title was told */
++    uint64_t ours_at;               /* when the title ended its half; 0 not yet */
++    uint8_t* in;                    /* arrived in order, not yet given to the title */
++    uint32_t in_n, in_cap;
++} stream;
++
++static stream s_all[MOST];
++static CRITICAL_SECTION s_cs;
++static int (*s_send)(uint32_t, const void*, uint32_t);
++static void (*s_opened)(uint32_t, int64_t);
++
++static void put32(uint8_t* p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
++static uint32_t get32(const uint8_t* p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
++
++void np_stream_setup(int (*send)(uint32_t, const void*, uint32_t), void (*opened)(uint32_t, int64_t))
++{
++    if (!s_send) InitializeCriticalSection(&s_cs);
++    s_send = send;
++    s_opened = opened;
++}
++
++/* Two sockets connected to each other. */
++static int pair(SOCKET out[2])
++{
++    struct sockaddr_in a = {0}, b;
++    int n = sizeof(a);
++    WSADATA w;
++    WSAStartup(MAKEWORD(2, 2), &w);
++    SOCKET l = socket(AF_INET, SOCK_STREAM, 0);
++    out[0] = out[1] = INVALID_SOCKET;
++    a.sin_family = AF_INET;
++    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++    if (l != INVALID_SOCKET && bind(l, (struct sockaddr*)&a, sizeof(a)) == 0 && listen(l, 1) == 0 &&
++        getsockname(l, (struct sockaddr*)&a, &n) == 0 && (out[0] = socket(AF_INET, SOCK_STREAM, 0)) != INVALID_SOCKET &&
++        connect(out[0], (struct sockaddr*)&a, sizeof(a)) == 0) {
++        struct sockaddr_in me;
++        int mn = sizeof(me);
++        getsockname(out[0], (struct sockaddr*)&me, &mn);
++        n = sizeof(b);
++        out[1] = accept(l, (struct sockaddr*)&b, &n);
++        if (out[1] != INVALID_SOCKET && b.sin_port != me.sin_port) {     /* some other program was quicker */
++            closesocket(out[1]);
++            out[1] = INVALID_SOCKET;
++        }
++    }
++    if (l != INVALID_SOCKET) closesocket(l);
++    if (out[1] == INVALID_SOCKET) { if (out[0] != INVALID_SOCKET) closesocket(out[0]); return 0; }
++    int one = 1;
++    setsockopt(out[0], IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof(one));
++    setsockopt(out[1], IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof(one));
++    u_long nb = 1;
++    ioctlsocket(out[1], FIONBIO, &nb);
++    return 1;
++}
++
++static void emit(const stream* s, uint8_t kind, uint32_t number, const uint8_t* d, uint32_t n)
++{
++    uint8_t p[HEAD + PART];
++    memcpy(p, NP_STREAM_MAGIC, 4);
++    put32(p + 4, s->id);
++    p[8] = kind;
++    put32(p + 9, number);
++    if (n) memcpy(p + HEAD, d, n);
++    s_send(s->user, p, HEAD + n);
++}
++
++static void queue(stream* s, uint8_t kind, const uint8_t* d, uint32_t n)
++{
++    part* q = &s->out[s->next++ % WINDOW];
++    q->kind = kind;
++    q->n = (uint16_t)n;
++    if (n) memcpy(q->d, d, n);
++}
++
++/* What arrived, to the title. */
++static void deliver(stream* s)
++{
++    while (s->in_n) {
++        const int n = send(s->fd, (const char*)s->in, (int)s->in_n, 0);
++        if (n <= 0) { if (WSAGetLastError() != WSAEWOULDBLOCK) s->in_n = 0; break; }
++        memmove(s->in, s->in + n, s->in_n - (uint32_t)n);
++        s->in_n -= (uint32_t)n;
++    }
++    if (s->theirs_done == 1 && !s->in_n) { shutdown(s->fd, SD_SEND); s->theirs_done = 2; }
++}
++
++static DWORD WINAPI run(void* arg)
++{
++    stream* s = (stream*)arg;
++    EnterCriticalSection(&s_cs);
++    for (;;) {
++        const uint64_t now = GetTickCount64();
++        uint8_t d[PART];
++        /* from the title */
++        while (!s->ours_at && !s->dead && s->next - s->first < WINDOW) {
++            const int n = recv(s->fd, (char*)d, PART, 0);
++            if (n > 0) { queue(s, DATA, d, (uint32_t)n); continue; }
++            if (n == 0 || WSAGetLastError() != WSAEWOULDBLOCK) { s->ours_at = now; queue(s, END, NULL, 0); }
++            break;
++        }
++        if (s->first != s->next) {
++            if (s->first != s->sent && now - s->sent_at >= AGAIN_MS) s->sent = s->first;
++            if (s->sent != s->next) s->sent_at = now;
++            while (s->sent != s->next) { const part* q = &s->out[s->sent % WINDOW]; emit(s, q->kind, s->sent++, q->d, q->n); }
++            if (now - s->heard_at > GIVE_UP_MS) s->dead = 1;
++        } else s->heard_at = now;       /* nothing to be answered */
++        deliver(s);
++        if (s->ours_at && now - s->ours_at > 60000) s->dead = 1;     /* the title is long done with it */
++        if (s->dead || (s->ours_at && s->theirs_done == 2 && s->first == s->next)) break;
++        /* The title's next words end the wait at once. An idle stream wakes ten times a second. */
++        const int busy = s->first != s->next || s->in_n, full = s->ours_at || s->next - s->first >= WINDOW;
++        LeaveCriticalSection(&s_cs);
++        fd_set r;
++        struct timeval tv = { 0, busy ? 10000 : 100000 };
++        FD_ZERO(&r);
++        FD_SET(s->fd, &r);
++        if (full) Sleep(busy ? 5 : 50); else select(0, &r, NULL, NULL, &tv);
++        EnterCriticalSection(&s_cs);
++    }
++    /* Their last ACK may have been lost: answer for a moment longer. */
++    if (!s->dead) { LeaveCriticalSection(&s_cs); Sleep(1000); EnterCriticalSection(&s_cs); }
++    closesocket(s->fd);
++    free(s->in);
++    memset(s, 0, sizeof(*s));
++    LeaveCriticalSection(&s_cs);
++    return 0;
++}
++
++/* Called with the lock held. The title's end, or INVALID_SOCKET. */
++static SOCKET make(uint32_t user, uint32_t id, stream** out)
++{
++    SOCKET two[2];
++    stream* s = NULL;
++    for (int i = 0; i < MOST && !s; i++) if (!s_all[i].used) s = &s_all[i];
++    if (!s || !pair(two)) return INVALID_SOCKET;
++    memset(s, 0, sizeof(*s));
++    s->used = 1;
++    s->user = user;
++    s->id = id;
++    s->fd = two[1];
++    s->heard_at = GetTickCount64();
++    HANDLE t = CreateThread(NULL, 0, run, s, 0, NULL);
++    if (!t) { closesocket(two[0]); closesocket(two[1]); s->used = 0; return INVALID_SOCKET; }
++    CloseHandle(t);
++    *out = s;
++    return two[0];
++}
++
++int64_t np_stream_open(uint32_t user)
++{
++    stream* s;
++    uint32_t id;
++    if (!s_send) return -1;
++    np_random(&id, 4);
++    EnterCriticalSection(&s_cs);
++    const SOCKET fd = make(user, id, &s);
++    if (fd != INVALID_SOCKET) queue(s, OPEN, NULL, 0);
++    LeaveCriticalSection(&s_cs);
++    return fd == INVALID_SOCKET ? -1 : (int64_t)fd;
++}
++
++void np_stream_input(uint32_t user, const void* buf, uint32_t len)
++{
++    const uint8_t* p = (const uint8_t*)buf;
++    if (!s_send || !np_stream_is(buf, len) || len > HEAD + PART) return;
++    const uint32_t id = get32(p + 4), number = get32(p + 9), n = len - HEAD;
++    const uint8_t kind = p[8];
++    SOCKET fd = INVALID_SOCKET;
++    EnterCriticalSection(&s_cs);
++    stream* s = NULL;
++    for (int i = 0; i < MOST && !s; i++) if (s_all[i].used && s_all[i].user == user && s_all[i].id == id) s = &s_all[i];
++    if (!s && kind == OPEN && number == 0) {
++        fd = make(user, id, &s);
++        if (s) s->want = 1;
++        if (s) emit(s, ACK, 1, NULL, 0);
++    } else if (!s) {
++        /* Already over here: let their last parts go. */
++        if (kind == END) { stream gone = {0}; gone.user = user; gone.id = id; emit(&gone, ACK, number + 1, NULL, 0); }
++    } else if (kind == ACK) {
++        s->heard_at = GetTickCount64();
++        if (number - s->first <= s->next - s->first) {
++            s->first = number;
++            if (s->sent - s->first > WINDOW) s->sent = s->first;
++            s->sent_at = s->heard_at;
++        }
++    } else {
++        s->heard_at = GetTickCount64();
++        if (number == s->want && s->in_n < (1u << 20)) {
++            if (kind == DATA && n) {
++                if (s->in_n + n > s->in_cap) {
++                    uint8_t* more = (uint8_t*)realloc(s->in, (s->in_n + n) * 2);
++                    if (more) { s->in = more; s->in_cap = (s->in_n + n) * 2; }
++                }
++                if (s->in_n + n <= s->in_cap) { memcpy(s->in + s->in_n, p + HEAD, n); s->in_n += n; s->want++; }
++            } else { s->want++; if (kind == END && !s->theirs_done) s->theirs_done = 1; }
++            deliver(s);
++        }
++        emit(s, ACK, s->want, NULL, 0);
++    }
++    LeaveCriticalSection(&s_cs);
++    if (fd != INVALID_SOCKET) s_opened(user, (int64_t)fd);
++}
++
++void np_stream_end(uint32_t user)
++{
++    if (!s_send) return;
++    EnterCriticalSection(&s_cs);
++    for (int i = 0; i < MOST; i++) if (s_all[i].used && (!user || s_all[i].user == user)) s_all[i].dead = 1;
++    LeaveCriticalSection(&s_cs);
++}
++#else   /* only the Windows port plays online so far */
++void    np_stream_setup(int (*send)(uint32_t, const void*, uint32_t), void (*opened)(uint32_t, int64_t)) { (void)send; (void)opened; }
++int64_t np_stream_open(uint32_t user) { (void)user; return -1; }
++void    np_stream_input(uint32_t user, const void* buf, uint32_t len) { (void)user; (void)buf; (void)len; }
++void    np_stream_end(uint32_t user) { (void)user; }
++#endif
+diff --git a/libs/network/np_stream.h b/libs/network/np_stream.h
+new file mode 100644
+index 00000000..3fb92784
+--- /dev/null
++++ b/libs/network/np_stream.h
+@@ -0,0 +1,34 @@
++/*
++ * ps3recomp - a TCP-like stream between two players over the datagrams they
++ * already exchange.
++ *
++ * A title may open a TCP connection to a player it meets (GT6 sends some
++ * kilobytes that way in an evening). Routers and Windows' firewall turn that
++ * away where punched datagrams get through. Here the title gets one end of a
++ * loopback socket, and what goes into it comes out of the other player's.
++ * Nothing of it passes through a server.
++ */
++#ifndef PS3RECOMP_NP_STREAM_H
++#define PS3RECOMP_NP_STREAM_H
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define NP_STREAM_MAGIC "NPST"
++
++/* send: to that player, whichever way their packets go; may drop.
++ * opened: another player opened one to us; the callee owns the socket. */
++void    np_stream_setup(int (*send)(uint32_t user, const void* buf, uint32_t len),
++                        void (*opened)(uint32_t user, int64_t fd));
++int64_t np_stream_open(uint32_t user);            /* a connected socket, or -1 */
++int     np_stream_is(const void* buf, uint32_t len);
++void    np_stream_input(uint32_t user, const void* buf, uint32_t len);
++void    np_stream_end(uint32_t user);             /* they left; 0: everybody */
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/libs/network/np_stun.c b/libs/network/np_stun.c
+new file mode 100644
+index 00000000..ed97f6d1
+--- /dev/null
++++ b/libs/network/np_stun.c
+@@ -0,0 +1,386 @@
++/*
++ * ps3recomp - STUN and TURN. See np_stun.h.
++ */
++#include "np_stun.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#ifdef _WIN32
++#  define _CRT_RAND_S
++#  define WIN32_LEAN_AND_MEAN
++#  include <windows.h>
++#  include <bcrypt.h>
++#  pragma comment(lib, "bcrypt.lib")
++void np_random(void* out, size_t n) { BCryptGenRandom(NULL, (PUCHAR)out, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG); }
++#else
++void np_random(void* out, size_t n)
++{
++    FILE* f = fopen("/dev/urandom", "rb");
++    if (!f || fread(out, 1, n, f) != n) memset(out, 0, n);
++    if (f) fclose(f);
++}
++#endif
++
++static uint16_t get16(const uint8_t* p) { return (uint16_t)(p[0] << 8 | p[1]); }
++static uint32_t get32(const uint8_t* p) { return (uint32_t)get16(p) << 16 | get16(p + 2); }
++static void put16(uint8_t* p, uint32_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
++static void put32(uint8_t* p, uint32_t v) { put16(p, v >> 16); put16(p + 2, v); }
++
++/* ---- the two hashes STUN signs with ---- */
++
++static uint32_t rol(uint32_t x, int n) { return x << n | x >> (32 - n); }
++
++/* Runs `block` over the message with its padding; the length goes in the last
++ * eight bytes, big- or little-endian. */
++static void hash(const uint8_t* m, size_t n, int little, void (*block)(uint32_t*, const uint8_t*), uint32_t* h)
++{
++    uint8_t last[128] = {0};
++    size_t whole = n / 64 * 64, rest = n - whole, tail = rest < 56 ? 64 : 128;
++    const uint64_t bits = (uint64_t)n * 8;
++    for (size_t i = 0; i < whole; i += 64) block(h, m + i);
++    if (rest) memcpy(last, m + whole, rest);
++    last[rest] = 0x80;
++    for (int i = 0; i < 8; i++) last[tail - 8 + i] = (uint8_t)(bits >> (little ? 8 * i : 56 - 8 * i));
++    for (size_t i = 0; i < tail; i += 64) block(h, last + i);
++}
++
++static void sha1_block(uint32_t* h, const uint8_t* p)
++{
++    uint32_t w[80], a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
++    for (int i = 0; i < 16; i++) w[i] = get32(p + i * 4);
++    for (int i = 16; i < 80; i++) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
++    for (int i = 0; i < 80; i++) {
++        uint32_t f, k;
++        if (i < 20)      { f = (b & c) | (~b & d);          k = 0x5A827999; }
++        else if (i < 40) { f = b ^ c ^ d;                   k = 0x6ED9EBA1; }
++        else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
++        else             { f = b ^ c ^ d;                   k = 0xCA62C1D6; }
++        const uint32_t t = rol(a, 5) + f + e + k + w[i];
++        e = d; d = c; c = rol(b, 30); b = a; a = t;
++    }
++    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
++}
++
++static void sha1(const uint8_t* m, size_t n, uint8_t out[20])
++{
++    uint32_t h[5] = { 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0 };
++    hash(m, n, 0, sha1_block, h);
++    for (int i = 0; i < 5; i++) put32(out + i * 4, h[i]);
++}
++
++#define SIGNED_MAX 1024     /* the longest message of ours that is signed is far shorter */
++void np_hmac_sha1(const uint8_t* key, size_t kn, const uint8_t* msg, size_t n, uint8_t out[20])
++{
++    uint8_t in[64 + SIGNED_MAX], k[64] = {0}, over[84];
++    memset(out, 0, 20);
++    if (n > SIGNED_MAX) return;
++    if (kn > 64) sha1(key, kn, k); else memcpy(k, key, kn);
++    for (int i = 0; i < 64; i++) { in[i] = k[i] ^ 0x36; over[i] = k[i] ^ 0x5C; }
++    memcpy(in + 64, msg, n);
++    sha1(in, 64 + n, over + 64);
++    sha1(over, sizeof(over), out);
++}
++
++static void md5_block(uint32_t* h, const uint8_t* p)
++{
++    static const uint32_t K[64] = {
++        0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,
++        0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,
++        0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,
++        0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,
++        0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,
++        0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,
++        0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,
++        0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391 };
++    static const uint8_t R[16] = { 7,12,17,22, 5,9,14,20, 4,11,16,23, 6,10,15,21 };
++    uint32_t w[16], a = h[0], b = h[1], c = h[2], d = h[3];
++    for (int i = 0; i < 16; i++) w[i] = (uint32_t)p[i*4] | (uint32_t)p[i*4+1] << 8 | (uint32_t)p[i*4+2] << 16 | (uint32_t)p[i*4+3] << 24;
++    for (int i = 0; i < 64; i++) {
++        uint32_t f;
++        int g;
++        if (i < 16)      { f = (b & c) | (~b & d); g = i; }
++        else if (i < 32) { f = (d & b) | (~d & c); g = (5 * i + 1) & 15; }
++        else if (i < 48) { f = b ^ c ^ d;          g = (3 * i + 5) & 15; }
++        else             { f = c ^ (b | ~d);       g = (7 * i) & 15; }
++        const uint32_t t = d;
++        d = c; c = b;
++        b += rol(a + f + K[i] + w[g], R[i / 16 * 4 + (i & 3)]);
++        a = t;
++    }
++    h[0] += a; h[1] += b; h[2] += c; h[3] += d;
++}
++
++void np_md5(const uint8_t* m, size_t n, uint8_t out[16])
++{
++    uint32_t h[4] = { 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476 };
++    hash(m, n, 1, md5_block, h);
++    for (int i = 0; i < 16; i++) out[i] = (uint8_t)(h[i / 4] >> (8 * (i & 3)));
++}
++
++/* ---- messages ---- */
++
++#define COOKIE 0x2112A442u
++enum { BINDING = 0x001, ALLOCATE = 0x003, REFRESH = 0x004, PERMIT = 0x008, BIND = 0x009, SEND = 0x016, DATA = 0x017,
++       GOOD = 0x100, BAD = 0x110 };
++enum { A_USERNAME = 0x06, A_INTEGRITY = 0x08, A_ERROR = 0x09, A_CHANNEL = 0x0C, A_LIFETIME = 0x0D, A_PEER = 0x12, A_DATA = 0x13,
++       A_REALM = 0x14, A_NONCE = 0x15, A_RELAYED = 0x16, A_TRANSPORT = 0x19, A_MAPPED = 0x20 };
++
++static uint32_t begin(uint8_t* p, uint32_t type, const uint8_t id[12])
++{
++    put16(p, type);
++    put16(p + 2, 0);
++    put32(p + 4, COOKIE);
++    memcpy(p + 8, id, 12);
++    return 20;
++}
++/* at: where the message ends so far. Its new end. */
++static uint32_t add(uint8_t* p, uint32_t at, uint32_t type, const void* v, uint32_t n)
++{
++    put16(p + at, type);
++    put16(p + at + 2, n);
++    memcpy(p + at + 4, v, n);
++    memset(p + at + 4 + n, 0, (4 - (n & 3)) & 3);
++    at += 4 + ((n + 3) & ~3u);
++    put16(p + 2, at - 20);
++    return at;
++}
++static uint32_t add_addr(uint8_t* p, uint32_t at, uint32_t type, const np_addr* a)
++{
++    uint8_t v[8] = { 0, 1 };
++    put16(v + 2, a->port ^ (COOKIE >> 16));
++    put32(v + 4, get32(a->ip) ^ COOKIE);
++    return add(p, at, type, v, 8);
++}
++static const uint8_t* find(const uint8_t* p, uint32_t len, uint32_t type, uint32_t* n)
++{
++    for (uint32_t at = 20; at + 4 <= len; ) {
++        const uint32_t t = get16(p + at), l = get16(p + at + 2);
++        if (at + 4 + l > len) return NULL;
++        if (t == type) { *n = l; return p + at + 4; }
++        at += 4 + ((l + 3) & ~3u);
++    }
++    return NULL;
++}
++static int find_addr(const uint8_t* p, uint32_t len, uint32_t type, np_addr* a)
++{
++    uint32_t n;
++    const uint8_t* v = find(p, len, type, &n);
++    if (!v || n < 8 || v[1] != 1) return 0;
++    a->port = (uint16_t)(get16(v + 2) ^ (COOKIE >> 16));
++    put32(a->ip, get32(v + 4) ^ COOKIE);
++    return 1;
++}
++static int is_message(const uint8_t* p, uint32_t len)
++{
++    return len >= 20 && p[0] < 0x40 && get32(p + 4) == COOKIE && get16(p + 2) + 20u <= len;
++}
++
++void np_stun_ask(uint8_t out[NP_STUN_ASK_LEN], uint8_t id[12])
++{
++    np_random(id, 12);
++    begin(out, BINDING, id);
++}
++
++int np_stun_answer(const uint8_t* p, uint32_t len, const uint8_t id[12], np_addr* seen)
++{
++    return is_message(p, len) && get16(p) == (BINDING | GOOD) && !memcmp(p + 8, id, 12) &&
++           find_addr(p, get16(p + 2) + 20u, A_MAPPED, seen);
++}
++
++/* ---- the relay ---- */
++
++#define LIFETIME_S   600
++#define REFRESH_MS   240000     /* the address: half its life, and some */
++#define ALLOW_MS     200000     /* a permission lives 300 s, a channel 600 */
++#define AGAIN_MS     500
++#define TRIES        8
++#define MAX_ALLOWED  40         /* a room holds 16; some change their address */
++
++static struct {
++    int      state;
++    np_addr  server, mine;
++    char     user[256], secret[256], realm[128], nonce[128];
++    uint8_t  key[16];
++    uint8_t  id[12];            /* the ALLOCATE or REFRESH under way */
++    int      waiting, tries;
++    uint64_t next;
++    struct allowed {
++        np_addr  a;
++        uint16_t channel;
++        int      bound, tries, waiting;
++        uint8_t  id[12];
++        uint64_t next, used;
++    } peer[MAX_ALLOWED];
++    int      peers;
++    uint64_t now;
++} T;
++
++int np_turn_state(void) { return T.state; }
++int np_turn_is(const np_addr* a) { return T.state != NP_TURN_OFF && np_addr_same(a, &T.server); }
++int np_turn_address(np_addr* mine) { if (T.state != NP_TURN_READY) return 0; *mine = T.mine; return 1; }
++
++void np_turn_start(const np_addr* server, const char* user, const char* secret)
++{
++    memset(&T, 0, sizeof(T));
++    T.state = NP_TURN_ASKING;
++    T.server = *server;
++    snprintf(T.user, sizeof(T.user), "%s", user);
++    snprintf(T.secret, sizeof(T.secret), "%s", secret);
++}
++
++/* Signed once the relay said its realm and nonce. */
++static uint32_t sign(uint8_t* p, uint32_t at)
++{
++    uint8_t mac[20];
++    if (!T.nonce[0]) return at;
++    at = add(p, at, A_USERNAME, T.user, (uint32_t)strlen(T.user));
++    at = add(p, at, A_REALM, T.realm, (uint32_t)strlen(T.realm));
++    at = add(p, at, A_NONCE, T.nonce, (uint32_t)strlen(T.nonce));
++    put16(p + 2, at - 20 + 24);                 /* the length counts the signature itself */
++    np_hmac_sha1(T.key, 16, p, at, mac);
++    return add(p, at, A_INTEGRITY, mac, 20);
++}
++
++static void ask_address(np_send_fn send, uint32_t lifetime)
++{
++    uint8_t p[SIGNED_MAX], v[4] = { 17, 0, 0, 0 };
++    uint32_t at = begin(p, T.state == NP_TURN_READY ? REFRESH : ALLOCATE, T.id);
++    if (T.state != NP_TURN_READY) at = add(p, at, A_TRANSPORT, v, 4);
++    put32(v, lifetime);
++    at = add(p, at, A_LIFETIME, v, 4);
++    send(p, sign(p, at), T.server.ip, T.server.port);
++}
++
++void np_turn_stop(np_send_fn send)
++{
++    if (T.state == NP_TURN_READY && send) { np_random(T.id, 12); ask_address(send, 0); }
++    memset(&T, 0, sizeof(T));
++}
++
++static struct allowed* allowed(const np_addr* a)
++{
++    for (int i = 0; i < T.peers; i++) if (np_addr_same(&T.peer[i].a, a)) return &T.peer[i];
++    return NULL;
++}
++
++void np_turn_allow(const np_addr* a)
++{
++    if (T.state == NP_TURN_OFF || !a->port || !(a->ip[0] | a->ip[1] | a->ip[2] | a->ip[3])) return;
++    struct allowed* p = allowed(a);
++    if (p) { p->used = T.now; return; }
++    /* Channel numbers can't be given to another address for ten minutes, so
++     * there are no more than this many to one relay address. */
++    if (T.peers == MAX_ALLOWED) return;
++    p = &T.peer[T.peers];
++    memset(p, 0, sizeof(*p));
++    p->a = *a;
++    p->used = T.now;
++    p->channel = (uint16_t)(0x4000 + T.peers++);
++}
++
++void np_turn_tick(uint64_t now, np_send_fn send)
++{
++    T.now = now;
++    if (T.state != NP_TURN_ASKING && T.state != NP_TURN_READY) return;
++    if (now >= T.next) {
++        if (T.waiting && ++T.tries >= TRIES) {
++            printf("[np] the relay does not answer\n");
++            T.state = NP_TURN_FAILED;
++            return;
++        }
++        if (!T.waiting) { np_random(T.id, 12); T.waiting = 1; T.tries = 0; }
++        ask_address(send, LIFETIME_S);
++        T.next = now + AGAIN_MS;
++    }
++    if (T.state != NP_TURN_READY) return;
++    for (int i = 0; i < T.peers; i++) {
++        struct allowed* p = &T.peer[i];
++        if (now < p->next || now - p->used > 60000) continue;
++        if (p->waiting && ++p->tries >= TRIES) { p->waiting = 0; p->next = now + 10000; continue; }
++        if (!p->waiting) { np_random(p->id, 12); p->waiting = 1; p->tries = 0; }
++        /* A channel is a permission too, and costs 4 bytes a packet instead of 36. */
++        uint8_t m[SIGNED_MAX], v[4] = {0};
++        uint32_t at = begin(m, BIND, p->id);
++        put16(v, p->channel);
++        at = add(m, at, A_CHANNEL, v, 4);
++        at = add_addr(m, at, A_PEER, &p->a);
++        send(m, sign(m, at), T.server.ip, T.server.port);
++        p->next = now + AGAIN_MS;
++    }
++}
++
++int np_turn_send(np_send_fn send, const np_addr* peer, const void* buf, uint32_t len)
++{
++    struct allowed* p = T.state == NP_TURN_READY ? allowed(peer) : NULL;
++    if (!p || !p->bound || len > 2000) return 0;
++    uint8_t m[2004];
++    p->used = T.now;
++    put16(m, p->channel);
++    put16(m + 2, len);
++    memcpy(m + 4, buf, len);
++    send(m, len + 4, T.server.ip, T.server.port);
++    return 1;
++}
++
++/* A refusal that only asks for a (new) signature: 401 the first time, 438 when
++ * the relay changed its nonce. 1 if it is worth asking again. */
++static int challenged(const uint8_t* p, uint32_t len)
++{
++    uint32_t en, rn, nn;
++    const uint8_t *e = find(p, len, A_ERROR, &en), *r = find(p, len, A_REALM, &rn), *n = find(p, len, A_NONCE, &nn);
++    const int code = e && en >= 4 ? (e[2] & 7) * 100 + e[3] : 0;
++    if (!(code == 438 || (code == 401 && !T.nonce[0])) || !r || !n || rn >= sizeof(T.realm) || nn >= sizeof(T.nonce)) {
++        printf("[np] the relay refuses (%d)\n", code);
++        return 0;
++    }
++    char all[sizeof(T.user) + sizeof(T.realm) + sizeof(T.secret) + 2];
++    memcpy(T.realm, r, rn); T.realm[rn] = 0;
++    memcpy(T.nonce, n, nn); T.nonce[nn] = 0;
++    const int l = snprintf(all, sizeof(all), "%s:%s:%s", T.user, T.realm, T.secret);
++    np_md5((const uint8_t*)all, (size_t)l, T.key);
++    return 1;
++}
++
++int np_turn_input(const uint8_t* p, uint32_t len, const uint8_t** data, uint32_t* n, np_addr* from)
++{
++    if (len >= 4 && p[0] >= 0x40 && p[0] < 0x80) {
++        const uint32_t i = get16(p) - 0x4000u;
++        *n = get16(p + 2);
++        if (i >= (uint32_t)T.peers || *n + 4 > len) return 1;
++        *data = p + 4;
++        *from = T.peer[i].a;
++        return 2;
++    }
++    if (!is_message(p, len)) return 0;
++    len = get16(p + 2) + 20u;
++    const uint32_t type = get16(p);
++    if (type == DATA) {
++        *data = find(p, len, A_DATA, n);
++        return *data && find_addr(p, len, A_PEER, from) ? 2 : 1;
++    }
++    if (T.waiting && !memcmp(p + 8, T.id, 12)) {
++        if (type == (ALLOCATE | GOOD) && find_addr(p, len, A_RELAYED, &T.mine)) {
++            T.state = NP_TURN_READY;
++            printf("[np] a relay address is ready\n");
++        }
++        if (type == (ALLOCATE | GOOD) || type == (REFRESH | GOOD)) { T.waiting = 0; T.next = T.now + REFRESH_MS; }
++        else if ((type & BAD) == BAD) {
++            if (challenged(p, len)) { np_random(T.id, 12); T.next = 0; }
++            else T.state = NP_TURN_FAILED;
++        }
++        return 1;
++    }
++    for (int i = 0; i < T.peers; i++) {
++        struct allowed* a = &T.peer[i];
++        if (!a->waiting || memcmp(p + 8, a->id, 12)) continue;
++        if (type == (BIND | GOOD)) { a->waiting = 0; a->bound = 1; a->next = T.now + ALLOW_MS; }
++        else if ((type & BAD) == BAD) {
++            if (challenged(p, len)) { np_random(a->id, 12); a->next = 0; }
++            else { a->waiting = 0; a->next = T.now + 10000; }
++        }
++        return 1;
++    }
++    return 1;
++}
+diff --git a/libs/network/np_stun.h b/libs/network/np_stun.h
+new file mode 100644
+index 00000000..33bd62f4
+--- /dev/null
++++ b/libs/network/np_stun.h
+@@ -0,0 +1,58 @@
++/*
++ * ps3recomp - finding this PC's address (STUN, RFC 8489) and the relay for two
++ * players who can't reach each other (TURN, RFC 8656), on the title's P2P
++ * socket. IPv4 and UDP only.
++ *
++ * No socket, no thread and no lock of its own: np_psnr.c sends what these
++ * build, hands them what arrives, calls np_turn_tick now and then, and holds
++ * its lock around every call.
++ */
++#ifndef PS3RECOMP_NP_STUN_H
++#define PS3RECOMP_NP_STUN_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef struct { uint8_t ip[4]; uint16_t port; } np_addr;
++static inline int np_addr_same(const np_addr* a, const np_addr* b)
++{
++    return a->port == b->port && a->ip[0] == b->ip[0] && a->ip[1] == b->ip[1] && a->ip[2] == b->ip[2] && a->ip[3] == b->ip[3];
++}
++typedef int (*np_send_fn)(const void* buf, uint32_t len, const uint8_t ip[4], uint16_t port);
++
++/* A question "where do you see me?". id is made up here and has to come back. */
++#define NP_STUN_ASK_LEN 20
++void np_stun_ask(uint8_t out[NP_STUN_ASK_LEN], uint8_t id[12]);
++/* 1 if this is the answer to id; fills in the address. */
++int  np_stun_answer(const uint8_t* p, uint32_t len, const uint8_t id[12], np_addr* seen);
++
++/* One relay address of our own. */
++enum { NP_TURN_OFF, NP_TURN_ASKING, NP_TURN_READY, NP_TURN_FAILED };
++void np_turn_start(const np_addr* server, const char* user, const char* secret);
++void np_turn_stop(np_send_fn send);                    /* gives the address back */
++int  np_turn_state(void);
++int  np_turn_address(np_addr* mine);                   /* 1 once there is one */
++void np_turn_tick(uint64_t now, np_send_fn send);
++/* The relay drops what comes from anywhere it was not told of. */
++void np_turn_allow(const np_addr* peer);
++/* 1 if it went out. Dropped, as datagrams may be, until the peer is allowed. */
++int  np_turn_send(np_send_fn send, const np_addr* peer, const void* buf, uint32_t len);
++/* A datagram from the relay's address. 1: the relay's own business. 2: from a
++ * peer; *data, *n and *from say what and who. 0: neither. */
++int  np_turn_input(const uint8_t* p, uint32_t len, const uint8_t** data, uint32_t* n, np_addr* from);
++/* 1 if a is the relay's address. */
++int  np_turn_is(const np_addr* a);
++
++/* For the tests: HMAC-SHA1 and MD5 (RFC 2104, 1321). */
++void np_hmac_sha1(const uint8_t* key, size_t kn, const uint8_t* msg, size_t n, uint8_t out[20]);
++void np_md5(const uint8_t* msg, size_t n, uint8_t out[16]);
++void np_random(void* out, size_t n);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/libs/network/psnr/psnr.c b/libs/network/psnr/psnr.c
+index 919f68ff..45de5652 100644
+--- a/libs/network/psnr/psnr.c
++++ b/libs/network/psnr/psnr.c
+@@ -70,6 +70,7 @@ struct psnr_client {
+     int      relay;                       /* HELLO_ACK: the server relays */
+     uint8_t  server_ip[4], local_ip[4];   /* the TCP connection's two ends */
+     uint16_t server_port;
++    const psnr_line* line;                /* in place of s; Slipstream */
+ };
+ 
+ static int send_all(psnr_client* c, const uint8_t* p, size_t n)
+@@ -98,6 +99,17 @@ uint32_t psnr_send(psnr_client* c, uint8_t type, const void* body, uint32_t len)
+     hdr[0] = type;
+     psnr_put16(hdr + 1, (uint16_t)(len + 4));
+     psnr_put32(hdr + 3, c->next_req);
++    if (c->line) {
++        uint8_t* f = (uint8_t*)malloc(7 + (size_t)len);
++        int ok = 0;
++        if (f) {
++            memcpy(f, hdr, 7);
++            if (len) memcpy(f + 7, body, len);
++            ok = c->line->send(f, 7 + (size_t)len) == 0;
++            free(f);
++        }
++        return ok ? c->next_req : 0;
++    }
+     if (send_all(c, hdr, 7) || (len && send_all(c, (const uint8_t*)body, len))) return 0;
+     return c->next_req;
+ }
+@@ -110,6 +122,13 @@ static int pump(psnr_client* c)
+             c->rx_cap = c->rx_cap ? c->rx_cap * 2 : 8192;
+             c->rx = (uint8_t*)realloc(c->rx, c->rx_cap);
+         }
++        if (c->line) {
++            int k = c->line->recv(c->rx + c->rx_len, c->rx_cap - c->rx_len);
++            if (k < 0) c->dead = 1;
++            if (k <= 0) break;
++            c->rx_len += (size_t)k;
++            continue;
++        }
+         int k = recv(c->s, (char*)c->rx + c->rx_len, (int)(c->rx_cap - c->rx_len), 0);
+         if (k == 0 || (k < 0 && !WOULD_BLOCK())) { c->dead = 1; break; }
+         if (k < 0) break;
+@@ -155,30 +174,44 @@ static int take(psnr_client* c, psnr_msg* out, uint32_t want_req)
+ 
+ int psnr_poll(psnr_client* c, psnr_msg* out)
+ {
+-    if (!c->dead && time(NULL) - c->last_send >= HEARTBEAT_SECS)
++    if (!c->dead && !c->line && time(NULL) - c->last_send >= HEARTBEAT_SECS)
+         psnr_send(c, PSNR_HEARTBEAT, NULL, 0);
+     if (!c->dead) pump(c);
+     if (take(c, out, 0)) return 1;
+     return c->dead ? -1 : 0;
+ }
+ 
+-int psnr_call(psnr_client* c, uint8_t type, const void* body, uint32_t len,
+-              psnr_msg* reply, int timeout_ms)
++static void nap(int ms)
++{
++#ifdef _WIN32
++    Sleep((DWORD)ms);
++#else
++    usleep((useconds_t)ms * 1000);
++#endif
++}
++
++static int wait_reply(psnr_client* c, uint32_t req, psnr_msg* reply, int timeout_ms)
+ {
+-    uint32_t req = psnr_send(c, type, body, len);
+     uint64_t end = now_ms() + (uint64_t)timeout_ms;
+-    if (!req) return -1;
+     for (;;) {
+         pollfd_t pf;
+         if (!c->dead) pump(c);
+         if (take(c, reply, req)) return 1;
+         if (c->dead) return -1;
+         if (now_ms() >= end) return 0;
++        if (c->line) { nap(5); continue; }
+         pf.fd = c->s; pf.events = POLLIN; pf.revents = 0;
+         poll(&pf, 1, 10);
+     }
+ }
+ 
++int psnr_call(psnr_client* c, uint8_t type, const void* body, uint32_t len,
++              psnr_msg* reply, int timeout_ms)
++{
++    uint32_t req = psnr_send(c, type, body, len);
++    return req ? wait_reply(c, req, reply, timeout_ms) : -1;
++}
++
+ void psnr_msg_free(psnr_msg* m)
+ {
+     free(m->data);
+@@ -290,6 +323,35 @@ psnr_client* psnr_connect(const char* host, uint16_t port,
+     return c;
+ }
+ 
++uint32_t psnr_token(const psnr_client* c) { return c->token; }
++
++psnr_client* psnr_over(const psnr_line* line, int timeout_ms, uint32_t* out_user_id, uint8_t out_public_ip[4],
++                       uint8_t* extra, size_t* extra_len)
++{
++    psnr_client* c = (psnr_client*)calloc(1, sizeof(psnr_client));
++    psnr_msg ack;
++    s_connect_error = 0;
++    c->s = BAD_SOCK;
++    c->line = line;
++    c->next_req = 1;
++    if (wait_reply(c, 1, &ack, timeout_ms) != 1) { psnr_close(c); return NULL; }
++    if (ack.type != PSNR_HELLO_ACK || ack.len < 13) {
++        s_connect_error = ack.type == PSNR_ERROR && ack.len >= 4 ? (int)psnr_get32(ack.data) : 0;
++        psnr_msg_free(&ack);
++        psnr_close(c);
++        return NULL;
++    }
++    c->user_id = psnr_get32(ack.data);
++    c->token = psnr_get32(ack.data + 8);
++    c->relay = ack.data[12] & 1;
++    *out_user_id = c->user_id;
++    memcpy(out_public_ip, ack.data + 4, 4);
++    if (*extra_len > ack.len - 13) *extra_len = ack.len - 13;
++    memcpy(extra, ack.data + 13, *extra_len);
++    psnr_msg_free(&ack);
++    return c;
++}
++
+ void psnr_server_addr(const psnr_client* c, uint8_t ip[4], uint16_t* port)
+ {
+     memcpy(ip, c->server_ip, 4);
+@@ -436,7 +498,7 @@ void psnr_close(psnr_client* c)
+ {
+     psnr_msg m;
+     if (!c) return;
+-    sock_close(c->s);
++    if (c->line) c->line->close(); else sock_close(c->s);
+     c->dead = 1;
+     while (take(c, &m, 0)) psnr_msg_free(&m);
+     free(c->rx);
+diff --git a/libs/network/psnr/psnr.h b/libs/network/psnr/psnr.h
+index b76df487..b1bae1d7 100644
+--- a/libs/network/psnr/psnr.h
++++ b/libs/network/psnr/psnr.h
+@@ -71,6 +71,15 @@ enum {
+     PSNR_SEND_TO_USER      = 0x47,
+     PSNR_FRIENDS           = 0x48,
+     PSNR_SET_PRESENCE      = 0x49,
++    /* The service on Cloudflare only (server/cloud/src/hub.js):
++     *   ENDPOINT        ip [4] | port u16 | the same on its own network | flags u8  -> OK, ROUTE to the room
++     *   RELAY_KEY       -                                -> RELAY_KEY_IS: server blob | user blob | secret blob | seconds u32
++     *   REACH_ME_AT     user u32 | ip [4] | port u16     -> OK, ROUTE to that player
++     * and ROUTE with PSNR_ROUTE_AT goes on: ip [4] | port u16 | that player's token u32 */
++    PSNR_ENDPOINT          = 0x4A,
++    PSNR_RELAY_KEY         = 0x4B,
++    PSNR_REACH_ME_AT       = 0x4C,
++    PSNR_RELAY_KEY_IS      = 0xC4,
+     /* LOBBIES: n u8 | (lobby u64 | members u16 | max u16)...
+      * LOBBY_JOINED: lobby u64 | me u16 | max u16 | n u16 | (id u16 | online_id [16] | blob)...
+      * USERS: n u8 | (online_id [16] | lobby u64 | room u64 | blob)...  (those signed in)
+@@ -100,6 +109,8 @@ enum {
+     PSNR_STREAM_CONNECT = 0x30, PSNR_STREAM_ACCEPT = 0x31, PSNR_STREAM_READY = 0x96,
+     PSNR_STREAM_OFFER = 0xA6, PSNR_ROUTE = 0xA7
+ };
++#define PSNR_ROUTE_AT           2   /* ROUTE flags: that player can be reached here */
++#define PSNR_ENDPOINT_HIDDEN    1   /* ENDPOINT flags: only through a relay, by their own wish */
+ #define PSNR_ROUTE_STREAM_RELAY 1   /* ROUTE flags: streams to that player go through the relay */
+ 
+ /* ERROR codes */
+@@ -121,6 +132,20 @@ typedef struct {
+     uint32_t len;
+ } psnr_msg;
+ 
++/* Slipstream: a line that is not a socket of ours (np_cloud.h). send takes one
++ * whole frame and must not wait; recv gives what has come, 0 for nothing yet,
++ * -1 once the line is gone. The line itself says HELLO, and its first frame is
++ * the HELLO_ACK to request 1; what follows the usual 13 bytes of that goes to
++ * extra. The line keeps itself alive: no heartbeats. */
++typedef struct {
++    int (*send)(const uint8_t* frame, size_t n);
++    int (*recv)(uint8_t* out, size_t cap);
++    void (*close)(void);
++} psnr_line;
++uint32_t     psnr_token(const psnr_client* c);
++psnr_client* psnr_over(const psnr_line* line, int timeout_ms, uint32_t* out_user_id, uint8_t out_public_ip[4],
++                       uint8_t* extra, size_t* extra_len);
++
+ /* Connect and say HELLO. comm_id is the title's NP communication ID
+  * ("NPWR00860_00"), online_id the player's name, p2p_port the UDP port the
+  * title takes peer traffic on (0 if none). Fills the id the server assigned
+diff --git a/libs/network/sceNpMatching2.c b/libs/network/sceNpMatching2.c
+index 213afdd4..498ddcbb 100644
+--- a/libs/network/sceNpMatching2.c
++++ b/libs/network/sceNpMatching2.c
+@@ -572,7 +572,7 @@ static const u8* parse_member(m2_member* m, const u8* p, const u8* end, int* own
+     memcpy(m->online_id, p + 6, 16);
+     memcpy(m->ip, p + 22, 4);
+     m->port = psnr_get16(p + 26);
+-    np_psnr_punch(m->user, m->ip, m->port);   /* open our router toward them */
++    np_psnr_meet(m->user, m->ip, &m->port);   /* open our router toward them */
+     *owner = p[28];
+     u16 dl = psnr_get16(p + 29);
+     p += 31;
+@@ -809,6 +809,7 @@ static void room_gone(m2_ctx* c)
+     for (int i = 0; i < c->room.n; i++)
+         if (c->room.m[i].id != c->room.me) signal_member(c, c->room.m[i].id, SIG_EV_Dead);
+     c->room.in = 0;
++    np_psnr_left(0);
+ }
+ 
+ /* SceNpMatching2RoomDataInternalUpdateInfo                                36 bytes
+@@ -916,6 +917,7 @@ static void on_push(const psnr_msg* m)
+         if (!gm) return;
+         printf("[sceNpMatching2] room %llu: %s left\n", (unsigned long long)r->id, gm->online_id);
+         cancel_signal(ctx_id(c), gone);
++        np_psnr_left(gm->user);
+         signal_member(c, gone, SIG_EV_Dead);
+         member_event(c, gm, ROOM_EV_MemberLeft, CAUSE_LEAVE_ACTION);
+         *gm = r->m[--r->n];
+diff --git a/libs/network/sysNet.c b/libs/network/sysNet.c
+index 20863c67..3d995c3c 100644
+--- a/libs/network/sysNet.c
++++ b/libs/network/sysNet.c
+@@ -783,6 +783,7 @@ int32_t sys_net_bnet_recvfrom(int32_t s, void* buf, uint32_t len, int32_t flags,
+     struct sockaddr_in a;
+     socklen_t alen;
+     int n;
++    char p2p[8192];
+     if (!valid_socket(s)) return fail(SYS_NET_EBADF);
+ 
+     /* psnr's own packets (probe replies, peers' punches) are consumed here;
+@@ -791,17 +792,24 @@ int32_t sys_net_bnet_recvfrom(int32_t s, void* buf, uint32_t len, int32_t flags,
+         if (would_block(s, flags, POLLIN)) return fail(SYS_NET_EWOULDBLOCK);
+         memset(&a, 0, sizeof(a));
+         alen = sizeof(a);
+-        n = recvfrom(s_sockets[s].host_fd, GUEST_PTR(EA(buf), char*), (int)len,
++        /* Read past the title's length: a relay's packets are longer than what they carry. */
++        const int own = s_sockets[s].p2p && !s_sockets[s].stream;
++        n = recvfrom(s_sockets[s].host_fd, own ? p2p : GUEST_PTR(EA(buf), char*), own ? (int)sizeof(p2p) : (int)len,
+                      host_recv_flags(flags), (struct sockaddr*)&a, &alen);
+         if (n == HOST_SOCKET_ERROR) return host_fail();
+         if (s_dns_fd != HOST_INVALID_SOCKET && a.sin_port == s_dns_self.sin_port &&
+-            a.sin_addr.s_addr == s_dns_self.sin_addr.s_addr) { a = s_dns_asked; break; }
+-        if (s_sockets[s].p2p && n > 0) {
++            a.sin_addr.s_addr == s_dns_self.sin_addr.s_addr) {
++            a = s_dns_asked;
++            if (own) memcpy(GUEST_PTR(EA(buf), char*), p2p, (size_t)(n = n < (int)len ? n : (int)len));
++            break;
++        }
++        if (own) {
+             uint32_t un = (uint32_t)n;
+             uint16_t port = ntohs(a.sin_port);
+-            if (np_psnr_p2p_filter(GUEST_PTR(EA(buf), char*), &un, (uint8_t*)&a.sin_addr, &port))
++            if (np_psnr_p2p_filter(p2p, &un, (uint8_t*)&a.sin_addr, &port))
+                 continue;                     /* psnr's own packet */
+-            n = (int)un;                      /* possibly a peer's, unwrapped */
++            n = (int)(un < len ? un : len);   /* possibly a peer's, unwrapped */
++            memcpy(GUEST_PTR(EA(buf), char*), p2p, (size_t)n);
+             a.sin_port = htons(port);
+         }
+         break;
+diff --git a/libs/network/tests/test_np_cloud.c b/libs/network/tests/test_np_cloud.c
+new file mode 100644
+index 00000000..4e942af6
+--- /dev/null
++++ b/libs/network/tests/test_np_cloud.c
+@@ -0,0 +1,341 @@
++/*
++ * test_np_cloud - one player on the Cloudflare line: np_psnr.c, np_cloud.c,
++ * np_path.c, np_stream.c and np_stun.c as in a game, with a socket of its own
++ * for the title's. Needs a service; Project Slipstream's
++ * scripts/test/online_cloud_client.mjs starts one, builds this and runs it
++ * twice for every way two players can reach each other:
++ *
++ *   test_np_cloud host NAME PORT          prints ROOM n, then answers one guest
++ *   test_np_cloud guest NAME PORT ROOM    race packets, then a stream, both ways
++ *   test_np_cloud web NAME PORT           the title's web requests, and what they cost
++ *   test_np_cloud hash                    the published examples of the hashes
++ *
++ * TEST_LOSS=n: n of 100 packets that go out are lost.
++ */
++#define _CRT_SECURE_NO_WARNINGS
++#include "../np_psnr.h"
++#include "../np_cloud.h"
++#include "../np_stun.h"
++#include "../net_guard.h"
++
++#undef NDEBUG
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#include <windows.h>
++
++const char* np_fake_username(void) { return "PS3Player"; }
++
++static SOCKET s_sock;
++static uint16_t s_port;
++static int s_loss;
++static volatile int s_got;                     /* race packets */
++static volatile LONG64 s_stream = -1;
++static uint8_t s_peer[4];
++static char s_real[8][32];                     /* where packets truly came from */
++
++static int p2p_send(const void* buf, uint32_t len, const uint8_t ip[4], uint16_t port)
++{
++    struct sockaddr_in a = {0};
++    if (s_loss && rand() % 100 < s_loss) return (int)len;
++    assert(ip[0] != 198);                      /* the made-up addresses never leave */
++    a.sin_family = AF_INET;
++    memcpy(&a.sin_addr, ip, 4);
++    a.sin_port = htons(port);
++    return sendto(s_sock, (const char*)buf, (int)len, 0, (struct sockaddr*)&a, sizeof(a));
++}
++
++static void title_send(const void* d, uint32_t n) { assert(np_psnr_p2p_route(d, n, s_peer, 3658) == 1); }
++
++static DWORD WINAPI reads(void* host)
++{
++    for (;;) {
++        uint8_t b[2048];
++        struct sockaddr_in a;
++        int n = sizeof(a);
++        const int k = recvfrom(s_sock, (char*)b, sizeof(b), 0, (struct sockaddr*)&a, &n);
++        if (k <= 0) continue;
++        uint32_t len = (uint32_t)k;
++        uint16_t port = ntohs(a.sin_port);
++        char at[32];
++        snprintf(at, sizeof(at), "%u", port);
++        for (int i = 0; i < 8; i++) { if (!strcmp(s_real[i], at)) break; if (!s_real[i][0]) { strcpy(s_real[i], at); break; } }
++        if (np_psnr_p2p_filter(b, &len, (uint8_t*)&a.sin_addr, &port)) continue;
++        const uint8_t* ip = (const uint8_t*)&a.sin_addr;
++        assert(ip[0] == 198 && port == 3658 && len == 900);      /* all a title may see */
++        if (host) { memcpy(s_peer, ip, 4); title_send(b, len); }
++        s_got++;
++    }
++}
++
++static void on_stream(int64_t fd, const uint8_t ip[4], uint16_t port)
++{
++    assert(ip[0] == 198 && port == 3658);
++    s_stream = fd;
++}
++
++static psnr_msg s_reply;
++static int s_replied;
++static void on_reply(void* u, const psnr_msg* m)
++{
++    (void)u;
++    s_reply = *m;
++    s_reply.data = (uint8_t*)malloc(m->len + 1);
++    memcpy(s_reply.data, m->data, m->len);
++    s_replied = 1;
++}
++static void call(uint8_t type, const void* b, uint32_t n, uint8_t want)
++{
++    s_replied = 0;
++    assert(np_psnr_request(type, b, n, on_reply, NULL));
++    for (int i = 0; i < 2000 && !s_replied; i++) { np_psnr_pump(); Sleep(5); }
++    if (!s_replied || s_reply.type != want) { printf("request %02X: %02X instead of %02X\n", type, s_replied ? s_reply.type : 0, want); exit(1); }
++}
++
++/* a pushed MEMBER_JOINED or the members of ROOM_JOINED: who the other is */
++static void meet(const uint8_t* e)
++{
++    uint8_t ip[4];
++    uint16_t port = psnr_get16(e + 26);
++    memcpy(ip, e + 22, 4);
++    np_psnr_meet(psnr_get32(e + 2), ip, &port);
++    assert(ip[0] == 198 && port == 3658 && np_psnr_may_reach(ip, port));
++    memcpy(s_peer, ip, 4);
++}
++static int s_in, s_left;
++static void on_push(const psnr_msg* m)
++{
++    if (m->type == PSNR_MEMBER_JOINED) { meet(m->data + 8); s_in = 1; }
++    if (m->type == PSNR_MEMBER_LEFT) s_left = 1;
++}
++
++static void open_title(const char* name, const char* port, int host)
++{
++    struct sockaddr_in a = {0};
++    WSADATA w;
++    DWORD off = 0, got;
++    WSAStartup(MAKEWORD(2, 2), &w);
++    s_port = (uint16_t)atoi(port);
++    _putenv_s("PS3_NET_P2P_PORT", port);
++    if (getenv("TEST_LOSS")) s_loss = atoi(getenv("TEST_LOSS"));
++    np_psnr_setup(name, getenv("PSNR_SERVER"));
++    s_sock = socket(AF_INET, SOCK_DGRAM, 0);
++    WSAIoctl(s_sock, _WSAIOW(IOC_VENDOR, 12), &off, sizeof(off), NULL, 0, &got, NULL, NULL);
++    a.sin_family = AF_INET;
++    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++    a.sin_port = htons(s_port);
++    assert(bind(s_sock, (struct sockaddr*)&a, sizeof(a)) == 0);
++    CreateThread(NULL, 0, reads, host ? (void*)1 : NULL, 0, NULL);
++    np_psnr_set_p2p_sender(p2p_send);
++    np_psnr_set_stream_sink(on_stream);
++    np_psnr_on_push(on_push);
++    assert(np_psnr_connect("NPWR04712_00") == 0);
++}
++
++static void leave(void)
++{
++    np_cloud_counts c;
++    np_cloud_count(&c);
++    printf("MESSAGES %u\nFROM", c.messages);
++    for (int i = 0; i < 8 && s_real[i][0]; i++) printf(" %s", s_real[i]);
++    printf("\nDONE\n");
++    fflush(stdout);
++    ExitProcess(0);
++}
++
++#define STREAM_BYTES 60000
++static uint8_t byte_at(int i) { return (uint8_t)(i * 7 + i / 251); }
++
++static void host(void)
++{
++    /* slots u8 | flags u32 | three blobs */
++    static const uint8_t room[11] = { 8 };
++    call(PSNR_CREATE_ROOM, room, sizeof(room), PSNR_ROOM_JOINED);
++    printf("ROOM %llu\n", (unsigned long long)psnr_get64(s_reply.data));
++    fflush(stdout);
++    int n = 0;
++    for (int i = 0; i < 8000 && !s_left; i++) {
++        np_psnr_pump();
++        if (s_stream >= 0) {                    /* sends back what comes */
++            char b[4096];
++            u_long nb = 1;
++            ioctlsocket((SOCKET)s_stream, FIONBIO, &nb);
++            int k = recv((SOCKET)s_stream, b, sizeof(b), 0);
++            if (k > 0) {
++                n += k;
++                nb = 0;
++                ioctlsocket((SOCKET)s_stream, FIONBIO, &nb);
++                assert(send((SOCKET)s_stream, b, k, 0) == k);
++                continue;
++            }
++            if (k == 0) { closesocket((SOCKET)s_stream); s_stream = -1; }
++        }
++        Sleep(5);
++    }
++    assert(s_in && s_left && n == STREAM_BYTES);
++}
++
++static void guest(const char* room)
++{
++    uint8_t b[10] = {0}, race[900];
++    psnr_put64(b, strtoull(room, NULL, 10));
++    call(PSNR_JOIN_ROOM, b, sizeof(b), PSNR_ROOM_JOINED);
++    /* the first member entry is the owner's; ROOM_JOINED: 17 bytes, two empty blobs, a count */
++    meet(s_reply.data + 22);
++    const uint64_t t = GetTickCount64();
++    for (int i = 0; i < 1500 && s_got < 50; i++) {
++        memset(race, i, sizeof(race));
++        title_send(race, sizeof(race));
++        np_psnr_pump();
++        Sleep(10);
++        if (s_got == 1 && b[9] == 0) { b[9] = 1; printf("REACHED after %llu ms\n", (unsigned long long)(GetTickCount64() - t)); }
++    }
++    assert(s_got >= 50);
++    const SOCKET s = (SOCKET)np_psnr_stream_connect(s_peer, 3658);
++    assert(s != INVALID_SOCKET);
++    static uint8_t out[STREAM_BYTES];
++    int back = 0, sent = 0;
++    u_long nb = 1;
++    ioctlsocket(s, FIONBIO, &nb);
++    for (int i = 0; i < STREAM_BYTES; i++) out[i] = byte_at(i);
++    const uint64_t t2 = GetTickCount64();
++    while (GetTickCount64() - t2 < 40000) {
++        uint8_t in[4096];
++        np_psnr_pump();
++        if (sent < STREAM_BYTES) {
++            int k = send(s, (const char*)out + sent, STREAM_BYTES - sent, 0);
++            if (k > 0 && (sent += k) == STREAM_BYTES) shutdown(s, SD_SEND);
++        }
++        int k = recv(s, (char*)in, sizeof(in), 0);
++        if (k == 0) break;
++        for (int i = 0; i < k; i++) assert(in[i] == byte_at(back++));
++        if (k < 0) Sleep(1);
++    }
++    printf("STREAM %d bytes back in %llu ms\n", back, (unsigned long long)(GetTickCount64() - t2));
++    assert(back == STREAM_BYTES);
++    closesocket(s);
++    call(PSNR_LEAVE_ROOM, b, 8, PSNR_OK);
++    np_psnr_left(0);
++    /* What is still under way to them goes nowhere. */
++    title_send(race, sizeof(race));
++}
++
++/* ---- the title's web side ---- */
++
++static char s_cookie[128], s_answer[1 << 16];
++static int web(const char* path, const char* body, size_t n)
++{
++    char host[64], q[1024];
++    uint16_t port;
++    struct sockaddr_in a = {0};
++    assert(net_guard_web_server(host, sizeof(host), &port) == 0 && !strcmp(host, "127.0.0.1"));
++    a.sin_family = AF_INET;
++    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++    a.sin_port = htons(port);
++    const SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
++    assert(connect(s, (struct sockaddr*)&a, sizeof(a)) == 0);
++    /* a body in pieces, as cellHttp sends one of unknown length */
++    int k = snprintf(q, sizeof(q), "%s %s HTTP/1.1\r\nHost: x\r\n%s%s%s%s\r\n", body ? "POST" : "GET", path, s_cookie[0] ? "Cookie: " : "",
++                     s_cookie, s_cookie[0] ? "\r\n" : "", body ? "Transfer-Encoding: chunked\r\n" : "");
++    send(s, q, k, 0);
++    if (body) {
++        const size_t half = n / 2;
++        k = snprintf(q, sizeof(q), "%zx\r\n", half); send(s, q, k, 0); send(s, body, (int)half, 0);
++        Sleep(20);
++        k = snprintf(q, sizeof(q), "\r\n%zx\r\n", n - half); send(s, q, k, 0); send(s, body + half, (int)(n - half), 0);
++        send(s, "\r\n0\r\n\r\n", 7, 0);
++    }
++    size_t got = 0;
++    while (got < sizeof(s_answer) - 1 && (k = recv(s, s_answer + got, (int)(sizeof(s_answer) - 1 - got), 0)) > 0) got += (size_t)k;
++    s_answer[got] = 0;
++    closesocket(s);
++    const char* c = strstr(s_answer, "Set-Cookie: ");
++    if (c) snprintf(s_cookie, sizeof(s_cookie), "%.*s", (int)strcspn(c + 12, ";"), c + 12);
++    return atoi(s_answer + 9);
++}
++static int command(const char* name, const char* params)
++{
++    char b[1024];
++    const int n = snprintf(b, sizeof(b), "<grim><command>%s</command><params>%s</params></grim>", name, params);
++    return web("/ap/x/", b, (size_t)n);
++}
++static uint32_t out(void) { np_cloud_counts c; np_cloud_count(&c); return c.web_out; }
++#define FREE(x)  do { const uint32_t n = out(); assert(x); assert(out() == n); } while (0)
++#define ASKED(x) do { const uint32_t n = out(); assert(x); assert(out() == n + 1); } while (0)
++
++static void web_side(const char* name)
++{
++    uint8_t ticket[120] = {0};
++    char event[] = "<param key=\"event_id\">1</param><param key=\"user_id\">x</param>";
++    FREE(web("/init/us/serverlist.xml", NULL, 0) == 200 && strstr(s_answer, "<name>grim_http</name>"));
++    FREE(command("servertime.get", "") == 403 || strstr(s_answer, "<result>20"));
++    FREE(command("mail.getlist", "") == 403);                          /* not signed in: not even asked */
++    memcpy(ticket + 16, "SLPT", 4);
++    memcpy(ticket + 24, name, strlen(name));
++    FREE(web("/ap/ticket/login/", (char*)ticket, sizeof(ticket)) == 403);       /* no key */
++    np_psnr_player_key(ticket + 16 + 56);
++    FREE(web("/ap/ticket/login/", (char*)ticket, sizeof(ticket)) == 200 && strstr(s_answer, name) && s_cookie[0]);
++    for (int i = 0; i < 3; i++) FREE(web("/ap/misc/extend/", "", 0) == 200 && strstr(s_answer, "<result>1<"));
++    ASKED(command("mail.getlist", "<param key=\"mail_id\">0</param>") == 200);
++    for (int i = 0; i < 3; i++) FREE(command("mail.getlist", "<param key=\"mail_id\">0</param>") == 200);
++    /* Writing to oneself: the service says there is mail, and the kept list goes. */
++    char mail[200];
++    snprintf(mail, sizeof(mail), "<param key=\"to\">%s</param><param key=\"subject\">s</param><param key=\"body\">hello</param>", name);
++    ASKED(command("mail.send", mail) == 200);
++    Sleep(200);
++    ASKED(command("mail.getlist", "<param key=\"mail_id\">0</param>") == 200 && strstr(s_answer, "hello"));
++    ASKED(command("profile.update", "<param key=\"country\">fr</param>") == 200);
++    FREE(command("profile.update", "<param key=\"country\">fr</param>") == 200);
++    ASKED(command("profile.update", "<param key=\"country\">de</param>") == 200);
++    ASKED(command("profile.update", "<param key=\"country\">fr</param>") == 200);     /* back again is news */
++    ASKED(web("/event/us/event_8.xml", NULL, 0) == 200 && strstr(s_answer, "<event>"));
++    FREE(web("//event/us/event_8.xml?x=1", NULL, 0) == 200 && strstr(s_answer, "<event>"));
++    FREE(web("/news/us/list.xml", NULL, 0) == 200);
++    FREE(web("/../secret", NULL, 0) == 404);
++    /* Quick Match: entered once, then asked every five seconds. */
++    ASKED(command("matching.enterGame", event) == 200);
++    Sleep(300);
++    for (int i = 0; i < 6; i++) { FREE(command("matching.joinGame", event) == 200 && strstr(s_answer, "<remaining_time>")); Sleep(500); }
++    const char* left = strstr(s_answer, "<remaining_time>");
++    printf("LEFT %d\n", atoi(left + 16));
++    ASKED(command("matching.leaveGame", event) == 200);
++    FREE(command("matching.leaveGame", event) == 200);
++    np_cloud_counts c;
++    np_cloud_count(&c);
++    printf("WEB %u requests, %u of them went out\n", c.web, c.web_out);
++}
++
++static void hex_is(const uint8_t* d, int n, const char* hex)
++{
++    char b[80] = "";
++    for (int i = 0; i < n; i++) sprintf(b + 2 * i, "%02x", d[i]);
++    if (strcmp(b, hex)) { printf("%s instead of %s\n", b, hex); exit(1); }
++}
++static void hashes(void)
++{
++    uint8_t h[20], key[80];
++    np_md5((const uint8_t*)"", 0, h);                                            hex_is(h, 16, "d41d8cd98f00b204e9800998ecf8427e");
++    np_md5((const uint8_t*)"message digest", 14, h);                             hex_is(h, 16, "f96b697d7cb7938d525a2f31aaf161d0");
++    np_md5((const uint8_t*)"12345678901234567890123456789012345678901234567890123456789012345678901234567890", 80, h);
++    hex_is(h, 16, "57edf4a22be3c955ac49da2e2107b67a");                           /* RFC 1321 */
++    memset(key, 0x0b, 20);
++    np_hmac_sha1(key, 20, (const uint8_t*)"Hi There", 8, h);                     hex_is(h, 20, "b617318655057264e28bc0b6fb378c8ef146be00");
++    memset(key, 0xaa, 80);
++    np_hmac_sha1(key, 80, (const uint8_t*)"Test Using Larger Than Block-Size Key - Hash Key First", 54, h);
++    hex_is(h, 20, "aa4ae5e15272d00e95705637ce8a3b55ed402112");                   /* RFC 2202 */
++}
++
++int main(int argc, char** argv)
++{
++    setvbuf(stdout, NULL, _IONBF, 0);
++    if (argc > 1 && !strcmp(argv[1], "hash")) { hashes(); printf("DONE\n"); return 0; }
++    assert(argc > 3);
++    open_title(argv[2], argv[3], !strcmp(argv[1], "host"));
++    if (!strcmp(argv[1], "host")) host();
++    else if (!strcmp(argv[1], "guest")) guest(argv[4]);
++    else web_side(argv[2]);
++    leave();
++}
+diff --git a/libs/network/tests/test_np_identity.c b/libs/network/tests/test_np_identity.c
+index 702ff687..8c3c97a0 100644
+--- a/libs/network/tests/test_np_identity.c
++++ b/libs/network/tests/test_np_identity.c
+@@ -1,8 +1,8 @@
+ ﻿/*
+  * test_np_identity - the player name np_psnr_setup settles on.
+  *
+- *   clang-cl /I include /Fe:test_np_identity.exe libs/network/tests/test_np_identity.c libs/network/net_guard.c ws2_32.lib
+- *   cc -std=gnu17 -I include -o test_np_identity libs/network/tests/test_np_identity.c libs/network/net_guard.c
++ *   clang-cl /I include /Fe:test_np_identity.exe libs/network/tests/test_np_identity.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_stream.c libs/network/np_stun.c ws2_32.lib
++ *   cc -std=gnu17 -I include -o test_np_identity libs/network/tests/test_np_identity.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_stream.c libs/network/np_stun.c
+  */
+ #include "../psnr/psnr.c"
+ #include "../np_psnr.c"
+diff --git a/libs/network/tests/test_np_matching2.c b/libs/network/tests/test_np_matching2.c
+index 3254d1b2..a470099d 100644
+--- a/libs/network/tests/test_np_matching2.c
++++ b/libs/network/tests/test_np_matching2.c
+@@ -48,7 +48,8 @@ uint32_t np_psnr_request(uint8_t type, const void* body, uint32_t len, np_psnr_r
+ }
+ void np_psnr_on_push(void (*fn)(const psnr_msg*)) { s_push = fn; }
+ void np_psnr_on_tick(void (*fn)(void)) { (void)fn; }
+-void np_psnr_punch(uint32_t user, const uint8_t ip[4], uint16_t port) { (void)user; (void)ip; (void)port; }
++void np_psnr_meet(uint32_t user, uint8_t ip[4], uint16_t* port) { (void)user; (void)ip; (void)port; }
++void np_psnr_left(uint32_t user) { (void)user; }
+ 
+ /* sysutil: remember the last callback queued */
+ static u32 s_cb_opd;
+diff --git a/libs/network/tests/test_np_nat.c b/libs/network/tests/test_np_nat.c
+index 5f1ebc4c..d604c6d8 100644
+--- a/libs/network/tests/test_np_nat.c
++++ b/libs/network/tests/test_np_nat.c
+@@ -4,8 +4,8 @@
+  * that never answers to the relay. The socket is a fake sender that records
+  * what goes out.
+  *
+- *   clang-cl /I include /Fe:test_np_nat.exe libs/network/tests/test_np_nat.c libs/network/net_guard.c ws2_32.lib
+- *   cc -std=gnu17 -I include -o test_np_nat libs/network/tests/test_np_nat.c libs/network/net_guard.c
++ *   clang-cl /I include /Fe:test_np_nat.exe libs/network/tests/test_np_nat.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_stream.c libs/network/np_stun.c ws2_32.lib
++ *   cc -std=gnu17 -I include -o test_np_nat libs/network/tests/test_np_nat.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_stream.c libs/network/np_stun.c
+  */
+ #include "../psnr/psnr.c"
+ #include "../np_psnr.c"
+diff --git a/libs/network/tests/test_np_online.c b/libs/network/tests/test_np_online.c
+index 1c133eb9..197d75d0 100644
+--- a/libs/network/tests/test_np_online.c
++++ b/libs/network/tests/test_np_online.c
+@@ -6,8 +6,8 @@
+  * psnr client. Needs PSNR_SERVER; Project Slipstream's
+  * scripts/test/online_server.py starts one and runs this.
+  *
+- *   clang-cl /I include /Fe:test_np_online.exe libs/network/tests/test_np_online.c libs/network/sceNpBasic.c libs/network/np_psnr.c libs/network/psnr/psnr.c libs/network/net_guard.c ws2_32.lib
+- *   cc -std=gnu17 -I include -o test_np_online libs/network/tests/test_np_online.c libs/network/sceNpBasic.c libs/network/np_psnr.c libs/network/psnr/psnr.c libs/network/net_guard.c
++ *   clang-cl /I include /Fe:test_np_online.exe libs/network/tests/test_np_online.c libs/network/sceNpBasic.c libs/network/np_psnr.c libs/network/psnr/psnr.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_stream.c libs/network/np_stun.c ws2_32.lib
++ *   cc -std=gnu17 -I include -o test_np_online libs/network/tests/test_np_online.c libs/network/sceNpBasic.c libs/network/np_psnr.c libs/network/psnr/psnr.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_stream.c libs/network/np_stun.c
+  */
+ #include "../sceNpMatching2.c"
+ #include "ps3emu/guest_call.h"

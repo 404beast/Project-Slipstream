@@ -1,0 +1,25 @@
+# Slipstream's online service. How to put it online: README.md beside this file.
+name = "slipstream"
+main = "src/worker.js"
+compatibility_date = "2026-10-01"
+
+# Log lines would hold players' names and addresses, so none are kept.
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "SlipstreamHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SlipstreamHub"]
+
+[vars]
+STUN = "stun.cloudflare.com:3478"
+TURN_KEYS_A_DAY = "300"         # how often a day somebody may be given the relay, which costs money past a free amount
+
+# Secrets, set with `npx wrangler secret put NAME`, never written here:
+#   ADMIN_KEY        at least 16 characters; opens /admin/
+#   TURN_KEY_ID      the relay (Cloudflare dashboard > Realtime > TURN). Without
+#   TURN_KEY_TOKEN   these two there is none, and it can cost nothing.

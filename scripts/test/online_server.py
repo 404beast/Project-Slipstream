@@ -434,7 +434,8 @@ def game_side(runtime, port, folder):
     exe = Path(folder) / "test_np_online.exe"
     subprocess.run([clang, "-std=gnu17", "-g", "-fsanitize=undefined", "-fsanitize-trap=undefined", "-w",
                     "-D_CRT_SECURE_NO_WARNINGS", "-I", str(runtime / "include"), "-o", str(exe), str(src),
-                    *(str(runtime / "libs/network" / f) for f in ("sceNpBasic.c", "np_psnr.c", "psnr/psnr.c", "net_guard.c"))]
+                    *(str(runtime / "libs/network" / f) for f in ("sceNpBasic.c", "np_psnr.c", "psnr/psnr.c", "net_guard.c", "np_cloud.c",
+                                                                 "np_path.c", "np_stream.c", "np_stun.c"))]
                    + (["-lws2_32"] if os.name == "nt" else []), check=True)
     r = subprocess.run([str(exe)], env={**os.environ, "PSNR_SERVER": f"127.0.0.1:{port}"}, capture_output=True,
                        text=True, timeout=60)

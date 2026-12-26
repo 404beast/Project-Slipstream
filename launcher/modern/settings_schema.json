@@ -210,7 +210,7 @@
       "id": "online",
       "label": "Online",
       "icon": "online",
-      "blurb": "Play with others through a server a player runs.",
+      "blurb": "Play with others: open lobbies for everybody, or a server a player runs.",
       "settings": [
         {
           "key": "online.enabled",
@@ -224,10 +224,10 @@
           "label": "Server address",
           "type": "text",
           "default": "",
-          "placeholder": "play.example.org",
+          "placeholder": "https://play.example.org",
           "maxlength": 200,
-          "pattern": "^[A-Za-z0-9._:\\[\\]-]{0,200}$",
-          "help": "Ask whoever runs the server. 127.0.0.1 is a server on this PC."
+          "pattern": "^((https://|http://127\\.0\\.0\\.1:)?[A-Za-z0-9._:\\[\\]-]{1,200}/?)?$",
+          "help": "Ask whoever runs the server. An address with https:// needs nothing set up in your router; 127.0.0.1 is a server on this PC."
         },
         {
           "key": "online.name",
@@ -252,6 +252,33 @@
           "type": "toggle",
           "default": false,
           "help": "Voice chat in lounges that allow it. Off: the microphone is never opened; you still hear the others."
+        },
+        {
+          "key": "online.friends",
+          "label": "Friends",
+          "type": "text",
+          "default": "",
+          "placeholder": "anna, Ben_22",
+          "maxlength": 1800,
+          "pattern": "^( *[A-Za-z][A-Za-z0-9_-]{2,15} *(, *|$))*$",
+          "help": "Online names with commas between them. You are friends when they list you, too. For servers with an https:// address."
+        },
+        {
+          "key": "online.blocked",
+          "label": "Blocked players",
+          "type": "text",
+          "default": "",
+          "placeholder": "",
+          "maxlength": 1800,
+          "pattern": "^( *[A-Za-z][A-Za-z0-9_-]{2,15} *(, *|$))*$",
+          "help": "You and they never see each other's lobbies, messages or addresses. For servers with an https:// address."
+        },
+        {
+          "key": "online.hide_address",
+          "label": "Hide my internet address",
+          "type": "toggle",
+          "default": false,
+          "help": "Off: races go straight from PC to PC, so players in your lobby could find out your internet address. On: everything goes through a relay, which adds some delay."
         }
       ]
     },

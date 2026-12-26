@@ -35,6 +35,7 @@
 extern "C" {
 int      net_guard_web_server(char* host, size_t cap, uint16_t* port);   /* libs/network/net_guard.h */
 int      np_psnr_connect(const char* comm_id);  /* libs/network/np_psnr.h */
+const char* np_psnr_identity(void);
 uint32_t ps3_net_guest_string(const char* s);   /* libs/network/sysNet.c */
 uint32_t vm_read32(uint64_t addr);
 void     vm_write32(uint64_t addr, uint32_t val);
@@ -200,6 +201,7 @@ void gt6_online_boot()
 {
     char host[256], url[300];
     uint16_t port;
+    if (getenv("PS3_NET_ONLINE")) np_psnr_identity();     /* with an https:// server this starts the web side in here */
     if (net_guard_web_server(host, sizeof host, &port) != 0 || strchr(host, '%')) return;
     if (vm_read32(kUrlReader + 0x0C) != 0x3FC0015Au || vm_read32(kUrlReader + 0x14) != 0x3BDECD40u ||
         vm_read32(kUrlPointer) != 0) {
