@@ -37,6 +37,47 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
 - **Files.** Runtime `libs/video/rsx_fp_interp_backend.inc`,
   `libs/video/rsx_d3d12_backend.c`; `scripts/test/draw_view_slot.py`.
 
+## 2026-12-26 - Faster: waking the SPU lanes when the picture jobs come late
+
+- **Symptom.** With frames near 17 ms the five picture jobs often ran on three lanes, and
+  the last one ended about 3 ms later than with five.
+- **Cause.** In the kart hall the title kicks about 1 ms before it publishes the jobs; by
+  then the lanes sleep (1 to 1.5 ms) or have left, and the first one awake takes two.
+- **Fix.** The first job taken wakes the sleeping lanes, sends in those that left, and
+  starts the time the others are waited for. `SPURS_SHARE_CALL` (on; `0` off).
+- **Result.** Off and on taking turns of a second within a race, 1080p, 16 turns each:
+
+  | Course | off | on |
+  |---|---|---|
+  | city | 17.1 (+-0.3) ms | 16.8 (+-0.1) ms, 59.6 fps |
+  | kart hall | 19.0 (+-0.6) ms | 17.6 (+-0.4) ms, 56.8 fps |
+
+  An earlier form in the kart hall: 17.4 (+-0.3) to 16.8 (+-0.1). Outdoors no difference:
+  there two lanes are still busy with other jobs.
+- **Left out.** A sleeping lane that also watched the list for new jobs: no better.
+- **Test.** `scripts/test/spurs_lane_share.py`: jobs published late get one lane each in
+  300 of 300 passes, 0 of 300 without.
+- **Files.** Runtime `libs/spurs/cellSpurs.c`, `include/ps3emu/timeline.h`;
+  `src/gt6_debug_export.cpp`; `scripts/test/spurs_lane_share.py`.
+
+## 2026-12-26 - Measured: races at 1440p and 4K
+
+- One race of each, frames of 24 s, RTX 3070, no errors:
+
+  | Course | 1440p | 4K |
+  |---|---|---|
+  | city | 17.0 ms (59 fps) | 21.1 ms (47 fps) |
+  | outdoor | 17.5 ms (57 fps) | not run |
+  | kart hall | 18.0 ms (56 fps) | not run |
+
+- The city's 1440p race was run before the lane change above, the others with it.
+- In all of them the main thread mostly waits for the SPU picture jobs and the pixels
+  they read; at 4K 14.5 ms of a frame, at 1440p in the city 7.
+- The GPU works 29% of the time at 1080p, 39% at 1440p and 62% at 4K (city; about 5, 7
+  and 13 ms a frame). So 4K is not limited by the GPU alone: the frame waits for the
+  scene to be drawn, then for the SPU jobs that read it, one after the other. That chain
+  is where to look next for 4K.
+
 ## 2026-12-26 - Faster: the walk to the scene's copy (hand-over, SPU pixels)
 
 - **Symptom.** From the end of the picture jobs until the title is told that the
