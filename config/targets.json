@@ -184,7 +184,7 @@
     "spu_fma_images": [["b012BAF80", "0x26A4F9763A65F92F", 65, "0x012BAF80", 228736], ["b012F2D00", "0xF08797D3B63190B2", 66, "0x012F2D00", 207872], ["b012B0F80", "0x350ABDBED2DA7332", 26, "0x012B0F80", 12496], ["b012A3A80", "0x94DC2EAAF4BCF0A3", 21, "0x012A3A80", 40224], ["b012AD800", "0xDFF29BD3B1E4A0F4", 64, "0x012AD800", 14208], ["b01227880", "0xBF6637D6AA55A6BE", 54, "0x01227880", 233216], ["b01146880", "0x2A0DEF8D44349709", 39, "0x01146880", 32640]],
     "spu_fma_default": true,
     "spu_regions": [["b012BAF80", ["0x12900", "0x12A60", "0x12A70"]], ["b012BAF80", ["0xBB60", "0xBBA0", "0xBCDC", "0xBD20", "0xBE30", "0xC150"]], ["b012BAF80", ["0xDC04"]], ["b012BAF80", ["0x13E78", "0x13E80"]], ["b012BAF80", ["0x11E08"]], ["b012BAF80", ["0x14538"]], ["b012BAF80", ["0xCAD0"]], ["b012BAF80", ["0x13210"]]],
-    "spu_native_hooks": [["wwsjob", "0x23F0", "gt6_wws_take_hold"], ["wwsjob", "0x30D8", "gt6_wws_take_done"]],
+    "spu_native_hooks": [["wwsjob", "0x23F0", "gt6_wws_take_hold"], ["wwsjob", "0x30D8", "gt6_wws_take_done"], ["b012F2D00", "0x6A28", "gt6_spu_edge_mark", "RET"], ["b012F2D00", "0x6390", "gt6_spu_edge_blend", "RET"]],
     "spu_startup_clear": ["0x4124", "gt6_spu_startup_clear"],
     "spu_vec_loops": [["b012F2D00", "0x6700", 49, [13]], ["b012F2D00", "0x6E88", 4, []]],
     "spu_audio_round_zero_calls": [["j9804ABA8", "0x4E8", 5]],

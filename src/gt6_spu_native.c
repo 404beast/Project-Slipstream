@@ -422,6 +422,42 @@ void gt6_spu_startup_clear(spu_context* ctx)
     for (int i = 0; i < 4; i++) ctx->gpr[3]._u32[i] += bytes;
 }
 
+/* The race picture's edge filter (GT6, job body 0x012F2D00). Per row of the 1152x648 scene copy LS 0x6A28
+ * marks the edges of a row (r3, r4: where, read by 0x6390 only) and LS 0x6390 blends across them: r7 the
+ * row, r6 and r8 the ones above and below, r4 lines of four pixels, r3 the result, whose first byte of a
+ * pixel is always 0xFF. GT6_SPU_EDGE=0 leaves the filter out: the row is copied. With the scene drawn at the
+ * window's size (RSX_SCENE_WIDE) the filter works on a small copy, and only its change is enlarged and added
+ * to a picture the graphics card has antialiased itself. 1 (default): as the console. */
+static int edge_filter_on(void)
+{
+    static volatile int mode = -1;
+    if (mode < 0) {
+        const char* e = getenv("GT6_SPU_EDGE");
+        mode = !e || !e[0] ? 1 : !strcmp(e, "ab") ? 2 : e[0] != '0';
+        if (mode != 1) fprintf(stderr, "[spu-edge] the SPUs' edge filter is left out%s%c", mode == 2 ? " in every second 2 s" : "", 10);
+    }
+    if (mode != 2) return mode;
+    /* "ab", to compare both in one scene: on while (QueryPerformanceCounter in ms / 2000) is even. */
+    LARGE_INTEGER t, f;
+    QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f);
+    return !((t.QuadPart / (f.QuadPart * 2)) & 1);
+}
+int gt6_spu_edge_mark(spu_context* ctx, int fused) { (void)ctx; (void)fused; return !edge_filter_on(); }
+int gt6_spu_edge_blend(spu_context* ctx, int fused)
+{
+    (void)fused;
+    if (edge_filter_on()) return 0;
+    const uint32_t in = ctx->gpr[7]._u32[0], out = ctx->gpr[3]._u32[0], lines = ctx->gpr[4]._u32[0];
+    if (lines > SPU_LS_SIZE / 16u) return 0;
+    for (uint32_t i = 0; i < 16u * lines; i += 16u) {
+        const uint64_t* s = (const uint64_t*)(ctx->ls + ((in + i) & SPU_LS_MASK & ~15u));
+        uint64_t* d = (uint64_t*)(ctx->ls + ((out + i) & SPU_LS_MASK & ~15u));
+        const uint64_t a = s[0], c = s[1];
+        d[0] = a | 0x000000FF000000FFull; d[1] = c | 0x000000FF000000FFull;
+    }
+    return 1;
+}
+
 /* GT6_SPU_VECLOOP (scripts/spu_vecloop.py): 2 (default) runs the listed lifted loops as vector code,
  * two passes at once, with the SPU registers in host registers; 1 one pass at a time; 0 as lifted. Off by itself on a CPU without
  * AVX2 and FMA. */

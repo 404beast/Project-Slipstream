@@ -2,6 +2,35 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - London's cockpit: what holds it back, and a switch to leave out the SPUs' edge filter
+
+- **Symptom.** London in the cockpit at 1080p takes about 18 ms a frame, not 16.7.
+- **Cause.** The draw thread waits about 4.8 ms a frame for blocks from the five picture workers.
+  In that wait two loops of the job at 0x012F2D00 take 48% of the SPU samples: LS 0x6700 31%,
+  LS 0x6E88 17%. The first is an edge filter. It works on the 1152x648 copy of the scene; with
+  `RSX_SCENE_WIDE` (1080p and up) only its change is enlarged and added to a picture that the
+  graphics card has antialiased already (4x MSAA by default).
+- **Change.** `GT6_SPU_EDGE=0` leaves the filter out: the row is copied. It stays on by default, so
+  nothing changes yet. `GT6_SPU_EDGE=ab` switches it every 2 s, to compare in one scene.
+- **Measured.** Filter on and off in turns, four races, from 24 s into the recording: mean of
+  the races 18.3 ms with it, 17.4 ms without. Off against its neighbours: -1.03, -1.30, -0.94,
+  -1.91 ms (2 or 3 pairs each). 60 fps is the cap, so pieces at 16.7 ms hide part of the gain.
+- **What did not work.** Whole races with and without it (two each) could not show this: the car
+  stops in another place each time. The jobs were shorter (6.5 to 4.3 ms), the frame time was
+  17.7 and 17.8 ms with, 17.5 and 18.2 ms without. The gain guessed beforehand (1.7 ms) was too high.
+- **Picture.** Enlarged 3x, cockpit, two races at nearly the same spot: hard to tell apart; fine
+  lines a little crisper without it, slanted edges still smooth. Not looked at: replays, photo
+  mode, menus, 1440p, 4K, MSAA off.
+- **Checked.** `scripts/test/spu_edge.py`; no errors, no soft frames, the save unchanged.
+- **What is left.** Without the filter LS 0x6E88 is 35% of the SPU samples in the wait. From its
+  operations and two recordings: per pixel it squares the colour, adds what it reads from two rows
+  of smaller pictures (taken to be the glow) and puts the sum through a quotient of two
+  quadratics (a tone curve). It is needed, and already runs as vector code. Not tried: doing it on
+  the graphics card.
+- **How to test.** Set `GT6_SPU_EDGE=0`, race at 1080p, look at slanted edges and fine lines.
+- **Files.** `src/gt6_spu_native.c`, `src/gt6_debug_export.cpp`, `config/targets.json`,
+  `scripts/test/spu_edge.py`. Run `scripts/spu_native_patch.py` before building.
+
 ## 2026-12-26 - Fixed: a controller's X did nothing in My Home after the mouse was moved
 
 - **Symptom.** Move the mouse to an empty part of My Home, then press X on a controller:
