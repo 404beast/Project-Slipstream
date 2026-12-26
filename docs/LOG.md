@@ -2,6 +2,35 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Fixed: the scene before a race was smeared, menu text sharp
+
+- **Symptom.** Sometimes, in the menus before a race and in the camera flight after Start,
+  the whole scene was smeared in long streaks. Seen in London and at High Speed Ring, at
+  1080p and 1440p.
+- **Cause.** It is GT6's motion blur. For each pixel it works out from the scene's depth and
+  a matrix how far that point moved since the frame before. In the captures it asked for
+  1 to 4 pixels, but the depth it was given read as "at the lens", where the same matrix
+  gives about 18. With `RSX_SCENE_WIDE` the scene is window-sized and uses the shared depth
+  buffer, so the blur reads a copy of that. The copy was made only after a draw to the first
+  target ever seen with that depth address. GT6 draws its scene into four targets in turn and
+  its reflection cubes use the same address, so the copy was old or never made. The fix of
+  2026-12-14 for replays only covers a scene that is not window-sized. While the camera
+  stands still nothing is blurred, hence "sometimes".
+- **Fix.** The copy is made after any window-sized target drawn with that depth surface, and
+  scaled by that target's size; none when nothing has read it for 240 batches.
+  `RSX_DZ_SCENE=0`: as before.
+- **Tests.** London, Time Trial menu, same camera flight at 1080p: smeared in 8 captures
+  before and with `RSX_DZ_SCENE=0`, sharp with `RSX_SCENE_WIDE=0` and with the fix (29
+  pictures, 28 s), also sharp at 2560x1440 and in the flight after Start. High Speed Ring
+  was not run again. `scripts/test/depth_copy_scene.py`. Not compared with a PS3 or RPCS3.
+- **Wrong turn.** The first captures were searched for passes of 576x324, their size at
+  720p; at 1080p they are 648x486 (`RSX_CAP_BLIT=648` finds them).
+- **Left as it is.** The first blurred frame after a long pause can still read an old copy
+  when it comes in a later batch than its scene. Not seen.
+- **How to test.** Arcade, Time Trial, City Courses, London: leave the menu open while the
+  camera moves. The buildings stay sharp but for a slight blur.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`; `scripts/test/depth_copy_scene.py`.
+
 ## 2026-12-26 - Fixed: the FPS in the window title was far too high
 
 - **Symptom.** The title said 238 FPS where the game runs at 60.
