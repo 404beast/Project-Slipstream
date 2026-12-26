@@ -50,6 +50,7 @@
  * as the d-pad, as they once did (each press then steps twice).
  * GT6_KBM_HIDE_CURSOR=0 leaves the Windows cursor over the picture (it is
  * hidden while the game's own cursor follows the mouse).
+ * GT6_KBM_ARROW=0: over nothing, the game's cursor is its clock again.
  * GT6_KBM_HOLD="[@<milestone>+]<from>-<to>:<key>,..." holds keys for an
  * unattended test, like PAD_HOLD: milliseconds from the milestone (or from
  * start-up), key names as in [keyboard] plus Escape; no focus needed.
@@ -1341,8 +1342,10 @@ void menu_seen(bool up)
     if (held(pad_keyboard_vk(kCross)) || (s_click_at && t - s_click_at < 300 && !s_on_nothing)) s_esc_paused = false;
 }
 
+void clock_back(ppu_context* ctx, uint32_t root);
 void cursor_before(ppu_context* ctx, uint32_t root)
 {
+    clock_back(ctx, root);
     bar_show();
     const uint32_t pg = top_page(root);
     if (s_slider && (!popup_open(s_slider) || vm_read32(s_slider + 0x3C) != pg)) slider_hold(ctx, 0);
@@ -1629,6 +1632,44 @@ void wheel_step(ppu_context* ctx, uint32_t root)
     }
 }
 
+/* The game draws one of two pointers, an arrow (+0x264) or a turning clock
+ * (+0x268), and with no widget selected (+0x170 empty) always the clock
+ * (func_005B1CEC at 0x5B2208). With the d-pad that means a page is still
+ * loading; with the mouse only that the pointer is on no button. So then the
+ * arrow stands in at +0x268 from after an update until before the next, while
+ * the picture is drawn. Real waits keep the clock: a menu that is not ready
+ * (func_005A4ADC), a page that takes no input (bit 0x2000 at +0x1DC clear)
+ * and a script's own request (the two hooks). */
+constexpr uint32_t kCursorPart = 0x005B3974, kCursorImage = 0x005B3A78;
+GuestFn s_cursor_part, s_cursor_image;
+uint32_t s_cursor_root, s_clock;          /* the clock, held, while the arrow stands in */
+bool s_arrow_on, s_clock_asked;
+void cursor_asked(ppu_context* ctx, GuestFn orig)
+{
+    orig(ctx);
+    while (g_trampoline_fn) { void (*t)(void*) = g_trampoline_fn; g_trampoline_fn = nullptr; t(ctx); }
+    const uint32_t root = s_cursor_root, clock = root ? vm_read32(root + 0x268) : 0;
+    s_clock_asked = clock && vm_read32(root + 0x260) == clock;
+    if (s_trace) fprintf(stderr, "[kbm] cursor: a script asked for the %s\n", s_clock_asked ? "clock" : "arrow");
+}
+void cursor_part_hook(ppu_context* ctx) { cursor_asked(ctx, s_cursor_part); }
+void cursor_image_hook(ppu_context* ctx) { cursor_asked(ctx, s_cursor_image); }
+void clock_back(ppu_context* ctx, uint32_t root)
+{
+    if (s_clock && root == s_cursor_root && vm_read32(root + 0x268) == vm_read32(root + 0x264)) swap_ref(ctx, root + 0x268, s_clock);
+    hold(ctx, &s_clock, 0);
+    s_cursor_root = root;
+}
+void clock_away(ppu_context* ctx, uint32_t root, uint32_t pg)
+{
+    const uint32_t arrow = vm_read32(root + 0x264), clock = vm_read32(root + 0x268);
+    if (!clock || vm_read32(root + 0x260) != clock) s_clock_asked = false;
+    if (!s_arrow_on || !s_cursor_free || s_clock_asked || !arrow || !clock || alive(vm_read32(root + 0x170))) return;
+    if (!vm_read8(root + 0x93) || !vm_read32(root + 0x8C) || !pg || !(vm_read32(pg + 0x1DC) & 0x2000u)) return;
+    hold(ctx, &s_clock, clock);
+    swap_ref(ctx, root + 0x268, arrow);
+}
+
 void cursor_after(ppu_context* ctx, uint32_t root)
 {
     if (s_blind) {
@@ -1651,6 +1692,15 @@ void cursor_after(ppu_context* ctx, uint32_t root)
     if (s_cursor_free && s_on_nothing) bar_hide(ctx);
     menu_seen(menu_up(ctx, root, pg));
     s_at_home = s_tab_on && pg && pg == s_home_pg && now_ms() - s_home_at < 1000;
+    if (s_trace) {   /* the drawn cursor: +0x264 the arrow, +0x268 the clock, +0x260 the one a script chose (func_005B1CEC) */
+        static uint32_t was[5];
+        const uint32_t now[5] = { root, vm_read32(root + 0x260), vm_read32(root + 0x8C), vm_read8(root + 0x93), pg ? vm_read32(pg + 0x1DC) & 0x2000u : 1u };
+        if (memcmp(was, now, sizeof was)) {
+            memcpy(was, now, sizeof was);
+            fprintf(stderr, "[kbm] cursor: root 0x%08X shows 0x%08X (arrow 0x%08X, clock 0x%08X), 8C %u, 93 %u, page 0x%08X bit 0x2000 %s; %llu ms\n", root, now[1],
+                    vm_read32(root + 0x264), vm_read32(root + 0x268), now[2], now[3], pg, now[4] ? "set" : "clear", (unsigned long long)now_ms());
+        }
+    }
     if (s_trace || s_dump) {
         static uint32_t tp, tf, th;
         if (pg != tp || f != tf || s_hit != th) {
@@ -1665,6 +1715,7 @@ void cursor_after(ppu_context* ctx, uint32_t root)
             tp = pg; tf = f; th = s_hit;
         }
     }
+    clock_away(ctx, root, pg);
 }
 
 void app_update_hook(ppu_context* ctx)
@@ -1700,6 +1751,9 @@ void cursor_install()
         fprintf(stderr, "[kbm] menu cursor: the game's functions are not in this build\n"); s_cursor_on = false; return;
     }
     ppu_register_function(kAppUpdate, app_update_hook);
+    s_cursor_part = find_fn(kCursorPart); s_cursor_image = find_fn(kCursorImage);
+    s_arrow_on = env_on("GT6_KBM_ARROW", true) && s_cursor_part && s_cursor_image;
+    if (s_arrow_on) { ppu_register_function(kCursorPart, cursor_part_hook); ppu_register_function(kCursorImage, cursor_image_hook); }
     s_list_count = find_fn(kListCount); s_list_set = find_fn(kListSet); s_list_tell = find_fn(kListTell); s_list_ok = find_fn(kListOk);
     s_grid_set = find_fn(kGridSet); s_grid_tell = find_fn(kGridTell); s_grid_ok = find_fn(kGridOk);
     s_items_on = env_on("GT6_KBM_ITEMS", true); s_tab_on = env_on("GT6_KBM_TAB", true);

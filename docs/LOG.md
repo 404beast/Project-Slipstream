@@ -2,6 +2,23 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-27 - Fixed: the game's pointer was a waiting clock while nothing loaded
+
+- **Symptom.** In the menus the pointer often turned into the game's clock, although nothing was
+  loading.
+- **Cause.** The game has two pointers of its own, an arrow and a clock. With no widget selected
+  it always draws the clock (`func_005B1CEC` at 0x5B2208). With the d-pad that only happens while a
+  page loads. With our mouse nothing is selected whenever the pointer is between the buttons.
+- **Fix.** With the mouse in use and nothing selected, the arrow stands in for the clock while the
+  picture is drawn. The clock stays for a menu that is not ready, a page that takes no input, and
+  when a script asks for it. `GT6_KBM_ARROW=0` turns this off.
+- **What did not work.** Setting the pointer the menu had chosen (+0x260) back to the arrow: the
+  drawing code does not look at it when nothing is selected.
+- **Checked.** My Home and Garage, pointer on the same spots before and after: clock, then arrow.
+  A click from My Home into the Garage: no clock. Not seen in a picture: a real wait with the clock.
+- **How to test.** Move the mouse over empty parts of My Home and the Garage: an arrow everywhere.
+- **Files.** `src/gt6_kbm.cpp`.
+
 ## 2026-12-26 - London's cockpit: what holds it back, and a switch to leave out the SPUs' edge filter
 
 - **Symptom.** London in the cockpit at 1080p takes about 18 ms a frame, not 16.7.
