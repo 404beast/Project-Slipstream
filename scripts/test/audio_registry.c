@@ -1,6 +1,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <assert.h>
+#include <stdlib.h>
+#include <immintrin.h>
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#ifndef SPU_LS_SIZE
+#define SPU_LS_SIZE 0x40000u
+#define SPU_LS_MASK 0x3FFFFu
+#endif
 typedef struct spu_context { int unused; } spu_context;
 typedef void (*spu_lifted_fn)(spu_context*);
 #include "registry.inc"

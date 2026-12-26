@@ -69,7 +69,8 @@ for v in variants:
     if a.block:
         sys.path.insert(0,str(root/'scripts'))
         import spu_regpromo
-        stopped="\n".join(spu_regpromo.stopify(l) for l in src_v.read_text(encoding='utf-8').split('\n'))
+        # The switch into a merged loop (spu_region.py) stays a call: stopped too, the loop never ran.
+        stopped="\n".join(l if '/* spu_region */' in l else spu_regpromo.stopify(l) for l in src_v.read_text(encoding='utf-8').split('\n'))
         src_v=out/'block.c'
         src_v.write_text(stopped,encoding='utf-8')
         defs.append('/DBENCH_BLOCK')

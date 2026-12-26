@@ -2,6 +2,43 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Faster: the car models' SPU job uses FMA and keeps its registers
+
+- **Symptom.** London time trial at 1080p: 60 fps from the bumper, about 51 from the cockpit
+  and outside (the driving stretch 8-16 s after the change of view).
+- **Cause.** Job body `0x012BAF80` (it builds and culls the car meshes) takes 16 ms of lane
+  time a frame from the bumper and 38 from the cockpit. The main thread waits for it, so the
+  scene, its pixels and the picture jobs start late. Its 1,434 multiply-adds each ran as four
+  lanes through `double`: GT5's targets have FMA copies of hot bodies (`spu_fma_images`),
+  GT6's had none.
+- **Change.** (1) `spu_fma_images` for seven GT6 bodies, on by default (`spu_fma_default`),
+  built for AVX2 + FMA and checked at start (CPU, Windows, content of the memory); otherwise
+  the old code runs. `GT6_SPU_FMA=0` turns it off. The copies keep the SPU's float range where
+  the original has it. (2) Eight loops of the body merged by `spu_region.py`
+  (`GT6_SPU_REGION=0` off). (3) A new PGO profile (two races, 1080p) that knows both.
+- **Result**, cockpit stretch, one race each, mean frame: 19.7 ms without FMA, 17.9 with it;
+  then 17.8 without the merged loops and 17.6 with them; the median 19.4 -> 16.9. The body
+  38 -> 30 ms. City at 4K, both off / on: 21.1 -> 20.4 ms. The new profile makes the smaller
+  jobs 8-15% shorter from the bumper, the frame no shorter.
+  Still about 57 fps in the cockpit, not 60.
+- **Checked.** 96 states taken in the race, 12 at each loop: registers and local store
+  identical for the FMA copy, the merged loops and both together. Pictures of the city at 4K
+  and the cockpit are right except for coloured blocks on the dashboard, which are there without
+  this change too (fixed above); no D3D errors, saves unchanged. Not tested: a PC without AVX2
+  (only the check itself), other courses, replays.
+- **Wrong turns.** `0x011FA900` was in the FMA list too and took 10% longer in its unprofiled
+  copy: left out. `spu_loop_bench.py --block` also stopped the switch into a merged loop, so
+  that loop never ran and every state "differed": fixed there. The profiler's busiest address,
+  0x052F0, is the picture job waiting for the GPU's pixels, not work.
+- **Also.** `scripts/test/audio_native.py` no longer compiled (the registry's flat table needs
+  `windows.h`).
+- **How to test.** A race from the cockpit: smoother, same picture. An existing checkout needs
+  `python scripts/spu_region.py`, then a build. If car bodies look wrong: `GT6_SPU_FMA=0`,
+  then `GT6_SPU_REGION=0`.
+- **Files.** `config/targets.json`, `CMakeLists.txt`, `src/gt6_audio_native.cpp`,
+  `scripts/test/spu_fma_default.*`, `scripts/test/spu_loop_bench.py`,
+  `scripts/test/audio_registry.c`.
+
 ## 2026-12-26 - Fixed: a mouse nobody touches held My Home against the controller
 
 - **Symptom.** With the pointer resting over the game window, L1/R1 on a controller did

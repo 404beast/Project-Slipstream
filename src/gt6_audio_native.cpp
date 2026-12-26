@@ -2,14 +2,18 @@
  * AVX/FMA. The generated manifest holds this target's audio identities and
  * optional profiled render bodies. Register at bootstrap, before any SPU
  * runs or caches a lookup. GT6_AUDIO_NATIVE=0 restores portable audio;
- * GT6_SPU_FMA=1 opts into the FMA copies of every listed GT5 job body
- * (spu_fma_images), or a list of body names selects some of them. */
+ * GT6_SPU_FMA=1 opts into the FMA copies of every listed job body
+ * (spu_fma_images), or a list of body names selects some of them. A target
+ * with spu_fma_default (GT6) runs them all unless GT6_SPU_FMA=0. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #ifdef GT6_HAVE_AUDIO_NATIVE
+#ifndef GT6_SPU_FMA_DEFAULT
+#define GT6_SPU_FMA_DEFAULT 0
+#endif
 #include <intrin.h>
 #include "spu_workload.h"
 #include "spu_interp.h"
@@ -41,9 +45,10 @@ extern "C" void gt6_audio_select_native(void)
     const char* e = getenv("GT6_AUDIO_NATIVE");
     const bool audio_on = !(e && *e == '0');
     /* GT6_SPU_FMA=1: every listed job body; or a list of body names
-     * ("b01697100,b016B5B00"); unset or 0: none. Opt in until broader
-     * rendering acceptance. */
+     * ("b01697100,b016B5B00"); 0: none. Unset: none in GT5, where they made
+     * no difference; all in GT6, where the car models' job needs them. */
     const char* render = getenv("GT6_SPU_FMA");
+    if (!render && GT6_SPU_FMA_DEFAULT) render = "1";
     const bool render_on = render && *render && *render != '0';
     const bool render_all = render_on && !strcmp(render, "1");
     if (!audio_on && !render_on) return;
@@ -53,6 +58,14 @@ extern "C" void gt6_audio_select_native(void)
         printf("[spu-native] FMA unavailable to CPU/OS; keeping portable images\n");
         return;
     }
+#if GT6_SPU_FMA_DEFAULT   /* these copies are built for AVX2 too */
+    __cpuidex(cpu, 0, 0);
+    if (cpu[0] >= 7) __cpuidex(cpu, 7, 0); else cpu[1] = 0;
+    if (!((unsigned)cpu[1] & (1u << 5))) {
+        printf("[spu-native] AVX2 unavailable; keeping portable images\n");
+        return;
+    }
+#endif
     const struct {
         uint64_t fingerprint; int image; const char* name;
         spu_lifted_entry_fn entry; void (*register_all)(void);
