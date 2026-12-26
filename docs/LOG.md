@@ -2,6 +2,17 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Fixed: the FPS in the window title was far too high
+
+- **Symptom.** The title said 238 FPS where the game runs at 60.
+- **Cause.** It counted every batch handed to the GPU; GT6 hands a race frame over in
+  several. The draw count was that of the last batch only.
+- **Fix.** Counted are the frames the game flips to, plus generated ones; "draws" is the
+  mean of a whole frame. Without `RSX_DISPLAY_SPLIT`, as before.
+- **Tests.** London at 1080p: the title said 60.00 while driving; the renderer's own line
+  said 298 to 300 flips in 5 s, for 2012 to 2124 batches (about 400 a second).
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`.
+
 ## 2026-12-26 - Fixed: the GPU hung on a race's first frame
 
 - **Symptom.** City race, 1080p: the picture stops on the first race frame, black but

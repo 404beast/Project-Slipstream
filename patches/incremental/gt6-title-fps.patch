@@ -1,0 +1,55 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index b4915a9e..5c3fb312 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -19667,6 +19667,7 @@ void rsx_d3d12_set_present_sync(int interval) { s_psync = interval < 0 ? 0 : int
+ static char s_rt_title[256]; static int s_rt_title_new; static SRWLOCK s_rt_title_lock = SRWLOCK_INIT;
+ static HANDLE s_rt_go, s_rt_done;
+ static u32 s_game_flips;   /* display-buffer changes, for the [present-thread] line */
++static volatile LONG s_title_flips;   /* the same, for the window title */
+ static FrameSet* volatile s_rt_job;
+ static volatile LONG s_rt_busy;
+ static ID3D12Fence* s_rt_fence; static HANDLE s_rt_fev;
+@@ -24177,21 +24178,29 @@ skip_dump_consider: ;
+ 
+     s_d3d.frame_count++;
+ 
+-    /* RPCS3-style titlebar stats, refreshed once a second: presented FPS,
+-     * draw count of the last frame, and the backbuffer size. */
++    /* RPCS3-style titlebar stats, refreshed once a second: FPS, draws a frame,
++     * and the backbuffer size. A frame is one the title flipped to (plus those
++     * generated from it): with RSX_DISPLAY_SPLIT it is handed over in several
++     * batches, and counting those showed 238 for a 60 FPS race. */
+     {
+         static ULONGLONG s_tt0 = 0;
+         static u64 s_tframes = 0;
+-        s_tframes += 1u + (u64)(fg_gen > 0 ? fg_gen : 0);
++        static u64 s_tdraws;
++        const int by_flip = disp_split();
++        s_tframes += (by_flip ? 0u : 1u) + (u64)(fg_gen > 0 ? fg_gen : 0);
++        s_tdraws += s_dbg_last_draws;
+         ULONGLONG tnow = GetTickCount64();
+         if (s_tt0 == 0) s_tt0 = tnow;
+         if (tnow - s_tt0 >= 1000 && s_d3d.hwnd) {
+             extern char g_rsx_title_base[128];
+             char tb[256];
++            const u32 flips = by_flip ? (u32)InterlockedExchange(&s_title_flips, 0) : 0u;
++            s_tframes += flips;
+             snprintf(tb, sizeof(tb), "%s | FPS: %.2f | draws: %u | %ux%u",
+                      g_rsx_title_base,
+                      s_tframes * 1000.0 / (double)(tnow - s_tt0),
+-                     s_dbg_last_draws, s_d3d.width, s_d3d.height);
++                     flips ? (u32)(s_tdraws / flips) : s_dbg_last_draws, s_d3d.width, s_d3d.height);
++            s_tdraws = 0;
+             /* From the present thread, SetWindowText would wait for the
+              * window's thread (the walker), which may be waiting for us. */
+             if (t_fr) { AcquireSRWLockExclusive(&s_rt_title_lock); memcpy(s_rt_title, tb, sizeof tb); s_rt_title_new = 1; ReleaseSRWLockExclusive(&s_rt_title_lock); }
+@@ -28025,7 +28034,7 @@ void rsx_d3d12_backend_present(void)
+         u32 off;
+         if (cellGcm_flipped_offset(&off)) {
+             static u32 last = ~0u;   /* batches show the same buffer until the game flips */
+-            if (off != last) { last = off; s_game_flips++; }
++            if (off != last) { last = off; s_game_flips++; InterlockedIncrement(&s_title_flips); }
+             FR->disp_src = disp_key(off); has_display = 1; }
+     }
+     if (has_display && FR->draw_count > 0) s_seen_content = 1;
