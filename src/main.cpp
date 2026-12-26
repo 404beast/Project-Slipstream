@@ -1070,6 +1070,7 @@ static void apply_env_defaults()
         {"GCM_PARK_TIMEOUT_MS",  "3000",             gt5 || gt6},
         {"RSX_DISPLAY_SPLIT",    "1",                gt6},
         {"RSX_AO",               "1",                gt6},   /* contact shadows; video.contact_shadows */
+        {"RSX_LOD_BIAS",         "-1",               gt6},   /* textures one mip level finer with 4x antialiasing */
         {"GCM_PREPARE_FLIP_ID",  "1",                gt6},
         {"GCM_SEMA_ACQUIRE",     "1",                gt6},
         {"RSX_EARLY_FLUSH",      "75",               gt6},

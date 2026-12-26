@@ -2,6 +2,31 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Sharper textures at no measured cost
+
+- **Wanted.** A better picture on a 1080p screen, where the graphics card is only a third busy.
+- **Cause.** With antialiasing the renderer already runs each pixel's program once per sample
+  (`RSX_SSAA`), four times at 4x. The mip level of a texture was still chosen for one run a pixel.
+- **Change.** `RSX_LOD_BIAS` (-1 for GT6, set in `src/main.cpp`; `0` off): one level finer at four
+  samples, half a level at two. None without antialiasing, with `RSX_SSAA=0`, or with DLSS or
+  DLAA (upscaling keeps its own bias). It sits in the samplers, so no shader changes.
+- **Result.** Small but visible: posters, window frames, fences and the crowd are crisper. London
+  behind the car, 1080p, the mean difference between neighbouring pixels in fixed areas (four
+  pictures without, three with): buildings and signs +4 to +8%, barrier +5%, road under 1%.
+- **Cost.** None seen: 34% GPU load and 96 W in both races, same game flips.
+- **Checked.** Cockpit and outside views in London, no speckle in still pictures. Not judged:
+  shimmer at speed, other courses, menus closely, 4K, two players.
+- **Seen on the way: some race frames are soft.** One of the pictures showed the whole scene at the
+  old size, with `[scene-wide] ... drawn over, not added` in the log of every London race looked
+  at from 2026-12-26 00:07 on. The kept copy of the scene is dropped before the SPUs' picture
+  comes. Older than this change; fixed in the entry above.
+- **Measuring trap.** With the screen asleep and `vsync = true` the game presents 6 frames a
+  second. Measure with the screen on, or with `vsync = false`.
+- **How to test.** Any race at 1080p with 4x antialiasing: look at signs, fences and buildings. If
+  distant fences or grass sparkle while driving, start with `RSX_LOD_BIAS=-0.5` or `0`.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`; `patches/incremental/gt6-texture-lod-bias.patch`;
+  `src/main.cpp`, `src/gt6_debug_export.cpp`; `scripts/test/texture_lod_bias.py` (new).
+
 ## 2026-12-26 - Faster at 4K: a draw that reads its own target copies only what changed
 
 - **Symptom.** 250 MiB of picture copies a batch in a city race at 4K.

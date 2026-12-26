@@ -1,0 +1,43 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index fd55c192..95a87e16 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -2280,6 +2280,25 @@ static void cmd_check_install(ID3D12GraphicsCommandList* cl)
+     fprintf(stderr, "[cmd-check] on: the frame command list's copies, barriers, viewports, root bindings and targets are checked%c", 10);
+ }
+ 
++/* RSX_LOD_BIAS, scaled to the samples a pixel is shaded with; 0 without them
++ * and with DLSS or DLAA, whose scene has one sample. */
++static u32 rsx_msaa_samples(void);
++static float rsx_ss_lod_bias(void)
++{
++    static float v = 100.0f;
++    if (v > 99.0f) {
++        const char* e = getenv("RSX_LOD_BIAS");
++        const char* ss = getenv("RSX_SSAA");
++        const u32 n = rsx_msaa_samples();
++        float b = e ? (float)atof(e) : 0.0f;
++        if (!(b >= -3.0f && b <= 3.0f)) b = 0.0f;
++        if ((ss && *ss == '0') || n < 2 || dlss_want_mode() != SLIPSTREAM_UPSCALE_OFF) b = 0.0f;
++        v = b * (n == 2 ? 0.5f : n == 8 ? 1.5f : 1.0f);
++        if (v != 0.0f) fprintf(stderr, "[D3D12] textures %.2f mip levels finer, %u samples a pixel%c", -v, n, 10);
++    }
++    return v;
++}
++
+ static int init_d3d12(u32 width, u32 height)
+ {
+     HRESULT hr;
+@@ -2976,6 +2995,12 @@ static int init_d3d12(u32 width, u32 height)
+                 float bias = (eb && eb[0]) ? (float)atof(eb) : log2f(dlss_scale_factor());
+                 q->MipLODBias = bias;
+             }
++            /* RSX_LOD_BIAS=<levels> (0): sharper textures where the pixel is shaded
++             * several times. The mip level is chosen for a whole pixel, but on a
++             * multisampled target the program runs once per sample (RSX_SSAA) and
++             * the results are averaged, which holds finer texels steady. The value
++             * is for four samples; two get half of it. The title asks for no bias. */
++            else if ((k >> 2) >= 1) q->MipLODBias = rsx_ss_lod_bias();
+             q->AddressU = (wp == 1 || wp == 3) ? D3D12_TEXTURE_ADDRESS_MODE_CLAMP : D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+             q->AddressV = (wp == 1 || wp == 2) ? D3D12_TEXTURE_ADDRESS_MODE_CLAMP : D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+             q->AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
