@@ -9,7 +9,7 @@ so a slot needs two hops to name a function.
 import struct
 import sys
 
-from dis import read
+from elf_dis import read
 
 def main():
     va = int(sys.argv[1], 0)

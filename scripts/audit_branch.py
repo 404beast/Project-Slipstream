@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dis import read, bounds
+from elf_dis import read, bounds
 
 GEN = Path(__file__).resolve().parent.parent / "generated"
 BITS = {0: (8, 'LT'), 1: (4, 'GT'), 2: (2, 'EQ'), 3: (1, 'SO')}

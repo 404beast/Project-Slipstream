@@ -33,7 +33,7 @@ import os
 import struct
 import sys
 
-from dis import SEGS, read
+from elf_dis import SEGS, read
 import target
 
 BCTR = 0x4E800420

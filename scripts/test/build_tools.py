@@ -122,4 +122,7 @@ with tempfile.TemporaryDirectory() as d:
         assert "not the expected file" in str(e)
     assert [x["id"] for x in g.missing(tools, dest)] == ["zip"] and not (dest / "downloads/x+.zip").exists()
 srv.shutdown()
+# A script named like a standard module replaces it for every script beside it.
+clash = [p.name for d in ("scripts", "scripts/player") for p in (ROOT / d).glob("*.py") if p.stem in sys.stdlib_module_names]
+assert not clash, f"named like a standard module: {clash}"
 print("PASS: list, dropped connection, unpacking, links, wrong file, repeat run; archive " + TAR[3:])

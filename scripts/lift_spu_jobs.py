@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 import target
-from dis import read
+from elf_dis import read
 from spu_registration import compact_registration
 
 ROOT = Path(__file__).resolve().parent.parent

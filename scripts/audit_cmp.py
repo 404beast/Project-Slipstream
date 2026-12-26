@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dis import read, bounds
+from elf_dis import read, bounds
 
 GEN = Path(__file__).resolve().parent.parent / "generated"
 

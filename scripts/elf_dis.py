@@ -5,9 +5,9 @@ Only the forms that come up while chasing engine control flow: D-form
 loads/stores, branches, and enough arithmetic to read a state machine.
 Not a general disassembler -- objdump is, and it is not here.
 
-    python scripts/dis.py 0x00917380            # one function (bounds from analysis)
-    python scripts/dis.py 0x00917380 0x9174A0   # explicit range
-    python scripts/dis.py 0x00917380 --refs 64  # only lines touching displacement 64
+    python scripts/elf_dis.py 0x00917380            # one function (bounds from analysis)
+    python scripts/elf_dis.py 0x00917380 0x9174A0   # explicit range
+    python scripts/elf_dis.py 0x00917380 --refs 64  # only lines touching displacement 64
 """
 import json
 import os

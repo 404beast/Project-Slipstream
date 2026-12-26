@@ -80,7 +80,7 @@ same work split into named pieces (DLSS, DMA fast paths, etc.).
 | `src/gt6_allocwatch.cpp`, `gt6_bbcount.cpp`, `gt6_profview.cpp`, `gt6_debug_export.cpp` | Instrumentation, F3 profiler, F8 debug export. |
 | `src/slipstream_upscale_dlss.cpp` | Optional DLSS plug-in (needs NVIDIA SDK, not included). |
 | `launcher/` | `slipstream.exe`: storage selection, disc check, RPCS3-driven install/decrypt, start status, crash reports, `.cmd` shortcuts for players. |
-| `scripts/` | Lift pipeline, post-lift patches, static-analysis helpers (`dis.py`, `xref.py`, …), `build.cmd`, `setup_runtime.py`, `check_no_game_files.py`. |
+| `scripts/` | Lift pipeline, post-lift patches, static-analysis helpers (`elf_dis.py`, `xref.py`, …), `build.cmd`, `setup_runtime.py`, `check_no_game_files.py`. |
 | `scripts/release/clean_build.py` | **The authoritative end-to-end lift + build sequence** (clone, runtime, lift, every post-lift patch, build, package). |
 | `scripts/test/` | Unit tests (`.py`/`.c` pairs) and game-driving `.ps1` scripts (`gt6boot.ps1`, `race.ps1`, `perf.ps1`, …). |
 | `scripts/diag/`, `scripts/pgo/`, `scripts/ghidra/` | Log readers/instrumenters, PGO tooling, Ghidra helpers. |

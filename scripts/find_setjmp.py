@@ -17,7 +17,7 @@ Prints candidates; put the pair in config/targets.json.
 """
 import struct
 
-from dis import SEGS, read
+from elf_dis import SEGS, read
 import target
 
 ADDI_R3_15 = 0x3863000F

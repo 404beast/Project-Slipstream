@@ -2,6 +2,18 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-27 - Fixed: no shader compiler library on a PC without Python
+
+- **Symptom.** A trial build with the downloaded tools only, for release 0.2.0: "Not available,
+  continuing without it" while fetching the libraries.
+- **Cause.** `scripts/dis.py` had the name of a standard module. Python 3.14's `argparse` loads
+  `dataclasses`, `inspect` and then `dis`, and got ours. So `get_dxc.py` stopped, and such a
+  PC built the game without DXC. Older Pythons do not load `dis` there, so it never
+  showed with an installed one.
+- **Fix.** The file is now `scripts/elf_dis.py`. `scripts/test/build_tools.py` refuses names of
+  standard modules. This was "not checked" in the entry of 2026-12-23.
+- **Files.** `scripts/elf_dis.py` and the scripts that import it, `scripts/test/build_tools.py`.
+
 ## 2026-12-27 - No music on the main menu: a save damaged by a build of early December
 
 - **Symptom.** My Home is silent. Music starts in the Garage.
