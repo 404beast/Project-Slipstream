@@ -100,7 +100,7 @@ def compiler():
 def test_rule():
     src = (RUNTIME / "libs/video/rsx_d3d12_backend.c").read_text(encoding="utf-8")
     start = src.index("typedef struct { ID3D12Resource* res; u32 ep; float vp[4]; D3D12_RECT sc; u64 seq; u16 units; u8 valid; } SelfLast;")
-    end = src.index("static void off_rt_self_capture_box(int slot, const D3D12_BOX* box)\n{", start)
+    end = src.index("/* RSX_SELF_DIRTY=2: target and snapshot into one readback buffer", start)
     work = Path(tempfile.mkdtemp(prefix="self-share-", dir=ROOT / "scratch"))
     (work / "t.c").write_text(HARNESS.replace("SOURCE", src[start:end]), encoding="utf-8")
     cc = compiler()
@@ -127,7 +127,7 @@ def test_wiring():
     rep = src[src.index("if (dr->tex_self && cur_rt >= 0) {"):][:2600]
     assert "want |= 1u << ((dr->self_tgt >> (2 * _u)) & 3u);" in rep
     assert "memset(s_self_last, 0, sizeof s_self_last);" in src
-    cap = src[src.index("static void off_rt_self_capture_box(int slot, const D3D12_BOX* box)\n{"):][:2400]
+    cap = src[src.index("static void off_rt_self_capture_box(int slot, const D3D12_BOX* box)\n{"):][:3200]
     assert "ResolveSubresource(s_d3d.cmd_list, r->self, 0, r->ms, 0," in cap
     assert "r->ms_dirty = 0" not in cap, "a resolve into the snapshot must leave res out of date"
     print("[PASS] invalidate count recorded per draw; only read targets copied; direct resolve keeps res dirty")

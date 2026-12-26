@@ -2,6 +2,30 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Faster at 4K: a draw that reads its own target copies only what changed
+
+- **Symptom.** 250 MiB of picture copies a batch in a city race at 4K.
+- **Cause.** D3D12 cannot read a target while drawing into it, so such a draw reads a copy taken
+  just before. GT6's glow is some twenty small passes over one surface, kept as large as the
+  picture; each took a copy of all of it, for passes down to 60x32 pixels.
+- **Change.** The copy is kept, and the next one brings over only what was drawn into since
+  (`RSX_SELF_DIRTY`, on; `0` off). A draw can reach no further than its scissor. Everything else
+  that writes to a target makes the whole copy out of date, and so does the start of a batch.
+  Targets with antialiasing are left as they were.
+- **Result**, city race at 4K, last 25 s: 19.67 ms a frame off; 19.02 and 19.03 on (3%). Copies
+  251 -> 113 MiB a batch. London cockpit at 1080p: no change (17.66 ms).
+- **Checked.** With `RSX_SELF_DIRTY=2` copies are compared with their targets on the GPU: city 2,300,
+  kart hall 1,900, London 2,000, none wrong. Pictures right, no D3D errors, saves unchanged. Not
+  tested: replays, the showroom, GT5 and GT5 Prologue.
+- **Before that:** `RSX_SELF_SCISSOR=1`, which copies only where the draw itself writes, showed the
+  most there is to gain (18.0 and 18.7 ms). It stays off, as it is wrong for a draw that reads
+  elsewhere.
+- **How to test.** A race at 4K: same picture, a little faster. If the glow or a blur looks wrong,
+  set `RSX_SELF_DIRTY=0`.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c`
+  (`patches/incremental/gt6-snapshot-changes.patch`), `src/gt6_debug_export.cpp`,
+  `scripts/test/self_read_dirty.py`, `scripts/test/self_read_share.py`.
+
 ## 2026-12-26 - Faster at 4K: no scene resolve for draws that do not read the scene
 
 - **Symptom.** The kart hall at 4K with 4x antialiasing ran at about 22 FPS before the start

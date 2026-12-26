@@ -1,0 +1,335 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index bd9d2d37..fd55c192 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -484,6 +484,8 @@ typedef struct {
+     u32                   pitch;       /* guest bytes per row, 0 = unknown */
+     ID3D12Resource*       self;        /* copy sampled by draws that also write here */
+     u32                   self_w, self_h, self_dxgi;
++    int                   self_ok;     /* `self` is `res` but for self_d (RSX_SELF_DIRTY) */
++    D3D12_RECT            self_d;      /* drawn into since; right <= left: nowhere */
+     u32                   aa;          /* SET_SURFACE_FORMAT antialias mode */
+     ID3D12Resource*       ms;          /* multisampled twin that is drawn to, or NULL */
+     u32                   ms_n;        /* its sample count */
+@@ -14743,7 +14745,69 @@ static void off_rt_views(int slot)
+     s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, r->res, &sv, sh);
+ }
+ 
+-static D3D12_CPU_DESCRIPTOR_HANDLE off_rt_rtv(int slot)
++/* RSX_SELF_DIRTY (on; =0 off): the snapshot a draw reads of its own target is kept, and the next one
++ * copies only what was drawn into since. GT6's glow is some twenty small passes over one surface as
++ * large as the picture; at 4K each took a copy of all of it. Any write makes the snapshot out of date as
++ * a whole, unless it is a draw of the replay's usual way, which can reach no further than its scissor:
++ * whoever asks for a target's view to draw through it (off_rt_rtv) or makes it a copy's destination
++ * counts as a writer of all of it. Only for targets without a multisampled twin, and only within one
++ * batch. =2: every few batches the snapshot is also compared with its target ("[self-dirty]"). */
++static int self_dirty_on(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_SELF_DIRTY"); on = !e ? 1 : e[0] == '0' ? 0 : e[0] == '2' ? 2 : 1; }
++    return on;
++}
++static struct { int slot, ok; D3D12_RECT d; } s_sd = { -1, 0, {0, 0, 0, 0} };   /* the op's target, as it was before the op */
++static void rt_dirty_all(int slot)
++{
++    s_d3d.off_rt[slot].self_ok = 0;
++    if (s_sd.slot == slot) s_sd.slot = -1;
++}
++/* An op into `slot` begins: until it is known what it does, it writes everything. */
++static void sd_op(int slot)
++{
++    s_sd.slot = -1;
++    if (slot < 0) return;
++    OffRT* r = &s_d3d.off_rt[slot];
++    s_sd.ok = r->self_ok && !r->ms; s_sd.d = r->self_d; s_sd.slot = slot;
++    r->self_ok = 0;
++}
++/* Around the snapshot this op reads: what is known from before the op, then what the snapshot made of it. */
++static void sd_before_copy(void)
++{
++    if (s_sd.slot >= 0) { s_d3d.off_rt[s_sd.slot].self_ok = s_sd.ok; s_d3d.off_rt[s_sd.slot].self_d = s_sd.d; }
++}
++static void sd_after_copy(void)
++{
++    if (s_sd.slot < 0) return;
++    OffRT* r = &s_d3d.off_rt[s_sd.slot];
++    s_sd.ok = r->self_ok; s_sd.d = r->self_d;
++    r->self_ok = 0;
++}
++/* The op was one draw through scissor `sc` (NULL: not known). */
++static void sd_drawn(int slot, const D3D12_RECT* sc)
++{
++    if (slot < 0 || s_sd.slot != slot || !s_sd.ok || !sc) return;
++    OffRT* r = &s_d3d.off_rt[slot];
++    D3D12_RECT d = *sc, *k = &s_sd.d;
++    if (d.left < 0) d.left = 0;
++    if (d.top < 0) d.top = 0;
++    if (d.right > (LONG)r->w) d.right = (LONG)r->w;
++    if (d.bottom > (LONG)r->h) d.bottom = (LONG)r->h;
++    if (d.right <= d.left || d.bottom <= d.top) d = *k;
++    else if (k->right > k->left) {
++        if (k->left < d.left) d.left = k->left;
++        if (k->top < d.top) d.top = k->top;
++        if (k->right > d.right) d.right = k->right;
++        if (k->bottom > d.bottom) d.bottom = k->bottom;
++    }
++    r->self_d = d; r->self_ok = 1;
++    s_sd.slot = -1;
++}
++static D3D12_CPU_DESCRIPTOR_HANDLE off_rt_rtv_(int slot);
++static D3D12_CPU_DESCRIPTOR_HANDLE off_rt_rtv(int slot) { rt_dirty_all(slot); return off_rt_rtv_(slot); }
++static D3D12_CPU_DESCRIPTOR_HANDLE off_rt_rtv_(int slot)   /* the replay's: sd_op has seen to it */
+ {
+     D3D12_CPU_DESCRIPTOR_HANDLE rh;
+     s_d3d.rt_rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.rt_rtv_heap, &rh);
+@@ -15027,9 +15091,11 @@ static void srv_write(u32 heap_slot, ID3D12Resource* res, DXGI_FORMAT fmt, UINT
+  * refreshed, 64 colour cleared, 128 depth cleared, 256 another target bound. */
+ static u32 s_dt_why;
+ #define DT_WHY(b) (s_dt_why |= (b), s_d3d.cmd_list)
++static void rt_dirty_all(int slot);
+ static void off_rt_transition(int slot, D3D12_RESOURCE_STATES to)
+ {
+     OffRT* r = &s_d3d.off_rt[slot];
++    if (to == D3D12_RESOURCE_STATE_COPY_DEST) rt_dirty_all(slot);
+     if (r->ms) {
+         /* Draws go to the twin, which stays a render target. Anything else is
+          * about to read `res`: bring it up to date first. */
+@@ -15188,7 +15254,7 @@ static ID3D12Resource* off_rt_self_ensure(int slot)
+             s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &td,
+             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL,
+             &IID_ID3D12Resource, (void**)&r->self))) { r->self = NULL; return NULL; }
+-    r->self_w = r->w; r->self_h = r->h; r->self_dxgi = r->dxgi;
++    r->self_w = r->w; r->self_h = r->h; r->self_dxgi = r->dxgi; rt_dirty_all(slot);
+     return r->self;
+ }
+ 
+@@ -15313,10 +15379,74 @@ static void self_capture_at(int slot, u32 ep, u16 units, const float vp[4], cons
+     memcpy(L->vp, vp, sizeof L->vp); L->sc = *sc;
+ }
+ 
++/* RSX_SELF_DIRTY=2: target and snapshot into one readback buffer, compared eight batches later. */
++static void self_check(int slot)
++{
++    static struct { ID3D12Resource* b; u64 size, at; u32 off, w, h, pitch, rowb; int busy; } c;
++    static u32 n, wrong;
++    if (self_dirty_on() != 2) return;
++    OffRT* r = &s_d3d.off_rt[slot];
++    if (c.busy) {
++        if (s_d3d.frame_count < c.at + 8u) return;
++        D3D12_RANGE rr = {0, (SIZE_T)c.size}, none = {0, 0}; u8* p = NULL;
++        if (SUCCEEDED(c.b->lpVtbl->Map(c.b, 0, &rr, (void**)&p)) && p) {
++            const u8* q = p + (((u64)c.pitch * c.h + 511u) & ~511ull); u32 bad = 0, y0 = 0;
++            for (u32 y = 0; y < c.h; y++)
++                if (memcmp(p + (u64)y * c.pitch, q + (u64)y * c.pitch, c.rowb)) { if (!bad++) y0 = y; }
++            c.b->lpVtbl->Unmap(c.b, 0, &none);
++            n++;
++            if (bad && wrong++ < 40)
++                fprintf(stderr, "[self-dirty] 0x%X %ux%u: %u rows differ, the first is %u%c", c.off, c.w, c.h, bad, y0, 10);
++            if (n % 100u == 0) fprintf(stderr, "[self-dirty] %u snapshots compared, %u wrong%c", n, wrong, 10);
++        }
++        c.busy = 0;
++    }
++    const u32 rowb = r->w * rsx_dxgi_bpp_bytes((DXGI_FORMAT)r->dxgi), pitch = (rowb + 255u) & ~255u;
++    const u64 half = ((u64)pitch * r->h + 511u) & ~511ull;
++    if (!c.b || c.size < 2u * half) {
++        if (c.b) off_rt_defer_release(c.b);
++        c.b = NULL;
++        D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_READBACK;
++        D3D12_RESOURCE_DESC bd = {0};
++        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = 2u * half; bd.Height = 1;
++        bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
++        if (FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &bd,
++                D3D12_RESOURCE_STATE_COPY_DEST, NULL, &IID_ID3D12Resource, (void**)&c.b))) { c.b = NULL; return; }
++        c.size = 2u * half;
++    }
++    const D3D12_RESOURCE_STATES was = r->st;
++    off_rt_transition(slot, D3D12_RESOURCE_STATE_COPY_SOURCE);
++    D3D12_RESOURCE_BARRIER b = {0};
++    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; b.Transition.pResource = r->self;
++    b.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE; b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
++    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
++    for (int k = 0; k < 2; k++) {
++        D3D12_TEXTURE_COPY_LOCATION d = {0}, q = {0};
++        d.pResource = c.b; d.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; d.PlacedFootprint.Offset = k ? half : 0;
++        d.PlacedFootprint.Footprint.Format = (DXGI_FORMAT)r->dxgi; d.PlacedFootprint.Footprint.Width = r->w;
++        d.PlacedFootprint.Footprint.Height = r->h; d.PlacedFootprint.Footprint.Depth = 1; d.PlacedFootprint.Footprint.RowPitch = pitch;
++        q.pResource = k ? r->self : r->res; q.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++        s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &d, 0, 0, 0, &q, NULL);
++    }
++    b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE; b.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
++    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
++    off_rt_transition(slot, was);
++    c.off = r->off; c.w = r->w; c.h = r->h; c.pitch = pitch; c.rowb = rowb; c.at = s_d3d.frame_count; c.busy = 1;
++}
+ static void off_rt_self_capture_box(int slot, const D3D12_BOX* box)
+ {
+     OffRT* r = &s_d3d.off_rt[slot];
+     if (!r->self || !r->res) return;
++    D3D12_BOX since;
++    if (!box && !r->ms && r->self_ok && self_dirty_on()) {
++        if (r->self_d.right <= r->self_d.left) { self_check(slot); return; }
++        since.left = (UINT)r->self_d.left; since.top = (UINT)r->self_d.top; since.front = 0;
++        since.right = (UINT)r->self_d.right; since.bottom = (UINT)r->self_d.bottom; since.back = 1;
++        box = &since;
++    }
++    r->self_ok = !r->ms && (!box || box == &since);
++    memset(&r->self_d, 0, sizeof r->self_d);
+     if (r->ms && r->ms_dirty && self_resolve_on()) {
+         D3D12_RESOURCE_BARRIER rb[2] = {{0}, {0}};
+         rb[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+@@ -15368,6 +15498,7 @@ static void off_rt_self_capture_box(int slot, const D3D12_BOX* box)
+     b.Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+     s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+     off_rt_transition(slot, was);
++    if (box == &since) self_check(slot);
+ }
+ 
+ /* Cube textures whose faces the title renders. GT5 Prologue keeps its car
+@@ -22826,7 +22957,8 @@ static void render_frame_body_inner(void)
+             D3D12_VIEWPORT last_vp = {0, 0, 0, 0, 0, 0};
+             D3D12_RECT last_sc = {0, 0, 0, 0};
+             memset(s_self_last, 0, sizeof s_self_last);   /* snapshots are shared within one replay only */
+-            int vp_valid = 0, last_sig = 0;
++            for (int i = 0; i < MAX_OFF_RTS; i++) rt_dirty_all(i);
++            int vp_valid = 0, last_sig = 0, sc_set = 0;   /* sc_set: this op's scissor is last_sc */
+             u64 last_cb0 = frame_gva(s_d3d.vp_cb), last_cb2 = 0, last_cb4 = 0, last_srv3 = 0, last_gh1 = gh.ptr;
+             u64 last_vb_loc = vbv.BufferLocation;
+             u32 last_vb_sz = vbv.SizeInBytes, last_vb_st = vbv.StrideInBytes;
+@@ -22842,8 +22974,8 @@ static void render_frame_body_inner(void)
+                         D3D12_CPU_DESCRIPTOR_HANDLE rh[4]; UINT n = 0;
+                         if (cur_z < 0) {
+                             if (cur_rt >= 0) off_rt_transition(cur_rt, D3D12_RESOURCE_STATE_RENDER_TARGET);
+-                            rh[n++] = cur_rt >= 0 ? off_rt_rtv(cur_rt) : rtv_handle;
+-                            for (int _m = 0; _m < 3 && cur_m[_m] >= 0; _m++) rh[n++] = off_rt_rtv(cur_m[_m]);
++                            rh[n++] = cur_rt >= 0 ? off_rt_rtv_(cur_rt) : rtv_handle;
++                            for (int _m = 0; _m < 3 && cur_m[_m] >= 0; _m++) rh[n++] = off_rt_rtv_(cur_m[_m]);
+                         }
+                         s_d3d.cmd_list->lpVtbl->OMSetRenderTargets(s_d3d.cmd_list, n, n ? rh : NULL, FALSE,
+                                                                    cur_has_dsv ? &dsv_handle : NULL);
+@@ -22873,6 +23005,7 @@ static void render_frame_body_inner(void)
+                 if (want >= 0 && rt_sheet_draw(dr)) rt_sheet_gather(want, cur_rt);
+                 /* Leaving a face of the reflection cube: into the title's own copy. */
+                 if (s_face_dirty && want != cur_rt && rt_face_flush()) D3D_SD_RESET();
++                sd_op(want); sc_set = 0;
+                 if (want >= 0) { s_d3d.off_rt[want].drawn_seq = ++s_rt_seq;
+                                  if (rt_key_scale(dr->rt_off) == 2u) s_face_dirty = 1; }
+                 /* Remember where geometry actually went: off_rt_find() matches
+@@ -22881,7 +23014,7 @@ static void render_frame_body_inner(void)
+                 if (want >= 0) { s_last_drawn_slot = want; s_last_drawn_off = dr->rt_off; }
+                 int wantm[3];
+                 for (int _m = 0; _m < 3; _m++)
+-                    wantm[_m] = dr->rt_mrt[_m] ? off_rt_find(dr->rt_mrt[_m]) : -1;
++                    if ((wantm[_m] = dr->rt_mrt[_m] ? off_rt_find(dr->rt_mrt[_m]) : -1) >= 0) rt_dirty_all(wantm[_m]);
+                 if (zb_cont >= 0 && dr->is_clear && dr->clear_z_flags && dr->zeta_off == s_zb[zb_cont].off)
+                     zb_cont = -1;   /* the title starts a new pass */
+                 int wantz = dr->zonly ? zb_get_pass(dr->zeta_off, dr->rt_w, dr->rt_h) : -1;
+@@ -22972,13 +23105,13 @@ static void render_frame_body_inner(void)
+                     D3D12_VIEWPORT vp = {0, 0, (float)s_d3d.width, (float)s_d3d.height, 0.0f, 1.0f};
+                     if (want >= 0) {
+                         off_rt_transition(want, D3D12_RESOURCE_STATE_RENDER_TARGET);
+-                        rh[0] = off_rt_rtv(want);
++                        rh[0] = off_rt_rtv_(want);
+                         vp.Width  = (float)s_d3d.off_rt[want].w;
+                         vp.Height = (float)s_d3d.off_rt[want].h;
+                     }
+                     for (int _m = 0; _m < 3 && wantm[_m] >= 0; _m++) {
+                         off_rt_transition(wantm[_m], D3D12_RESOURCE_STATE_RENDER_TARGET);
+-                        rh[nrt++] = off_rt_rtv(wantm[_m]);
++                        rh[nrt++] = off_rt_rtv_(wantm[_m]);
+                     }
+                     /* [mv] The per-object vectors beside the scene's colour. */
+                     const int mv_bind = s_mv_obj_ready && want >= 0 && want == s_mv_obj_slot;
+@@ -23034,7 +23167,7 @@ static void render_frame_body_inner(void)
+                       if (cd2 >= 2 && want >= 0) {
+                           const float mag[4] = {1.0f, 0.0f, 1.0f, 1.0f};
+                           DT_WHY(64u)->lpVtbl->ClearRenderTargetView(
+-                              s_d3d.cmd_list, off_rt_rtv(want), mag, 0, NULL);
++                              s_d3d.cmd_list, off_rt_rtv_(want), mag, 0, NULL);
+                       } }
+                     /* VP_TESTTRI=1: our own triangle, through the game's exact
+                      * pipeline -- same vpso, same root signature, same vertex
+@@ -23094,7 +23227,7 @@ static void render_frame_body_inner(void)
+                         continue;
+                     }
+                     D3D12_CPU_DESCRIPTOR_HANDLE rh =
+-                        (cur_rt >= 0) ? off_rt_rtv(cur_rt) : rtv_handle;
++                        (cur_rt >= 0) ? off_rt_rtv_(cur_rt) : rtv_handle;
+                     D3D12_RECT cr = {0, 0, (LONG)s_d3d.width, (LONG)s_d3d.height};
+                     UINT nr = 0;
+                     if (cur_rt < 0 && dr->sc_w && dr->sc_h && s_gw && s_gh) {
+@@ -23135,7 +23268,7 @@ static void render_frame_body_inner(void)
+                           DT_WHY(64u)->lpVtbl->ClearRenderTargetView(s_d3d.cmd_list, rh, dr->cc, nr, nr ? &cr : NULL); }
+                     for (int _m = 0; _m < 3; _m++)
+                         if (cur_m[_m] >= 0) {
+-                            D3D12_CPU_DESCRIPTOR_HANDLE rhm = off_rt_rtv(cur_m[_m]);
++                            D3D12_CPU_DESCRIPTOR_HANDLE rhm = off_rt_rtv_(cur_m[_m]);
+                             DT_WHY(64u)->lpVtbl->ClearRenderTargetView(s_d3d.cmd_list, rhm, dr->cc, nr, nr ? &cr : NULL);
+                         }
+                     continue;
+@@ -23495,7 +23628,7 @@ static void render_frame_body_inner(void)
+                         s_d3d.cmd_list->lpVtbl->RSSetScissorRects(s_d3d.cmd_list, 1, &dsc);
+                         last_sc = dsc;
+                     }
+-                    vp_valid = 1;
++                    vp_valid = 1; sc_set = 1;
+                 }
+                 /* Per-draw textures: bind this draw's t0-t3 SRV window.
+                  * Any sampled offscreen RT transitions to PSR first (never
+@@ -23513,6 +23646,7 @@ static void render_frame_body_inner(void)
+                     D3D_SD_RESET();
+                 }
+                 if (dr->tex_self && cur_rt >= 0) {
++                    sd_before_copy();
+                     if (self_read_only_on()) {
+                         /* Snapshot only the targets the program samples. */
+                         u32 want = 0;
+@@ -23540,6 +23674,8 @@ static void render_frame_body_inner(void)
+                         for (int _m = 0; _m < 3; _m++)
+                             if (cur_m[_m] >= 0) off_rt_self_capture(cur_m[_m]);
+                     }
++                    sd_after_copy();
++                    for (int _m = 0; _m < 3; _m++) if (cur_m[_m] >= 0) rt_dirty_all(cur_m[_m]);
+                     D3D_SD_RESET();
+                 }
+                 if (dr->dz_zb) {
+@@ -23547,8 +23683,8 @@ static void render_frame_body_inner(void)
+                     if (z == cur_rtz) {   /* still bound beside the target: this draw tests no depth */
+                         D3D12_CPU_DESCRIPTOR_HANDLE rh[4];
+                         UINT n = 1;
+-                        rh[0] = (cur_rt >= 0) ? off_rt_rtv(cur_rt) : rtv_handle;
+-                        for (int _m = 0; _m < 3 && cur_m[_m] >= 0; _m++) rh[n++] = off_rt_rtv(cur_m[_m]);
++                        rh[0] = (cur_rt >= 0) ? off_rt_rtv_(cur_rt) : rtv_handle;
++                        for (int _m = 0; _m < 3 && cur_m[_m] >= 0; _m++) rh[n++] = off_rt_rtv_(cur_m[_m]);
+                         s_d3d.cmd_list->lpVtbl->OMSetRenderTargets(s_d3d.cmd_list, n, rh, FALSE, NULL);
+                         cur_rtz = -1; cur_has_dsv = 0;
+                     }
+@@ -23606,7 +23742,7 @@ static void render_frame_body_inner(void)
+                   if (dcap < 0) { const char* e = getenv("DRAWARGS"); dcap = e ? atoi(e) : 0; }
+                   if (dcap && dn < dcap) { dn++;
+                       D3D12_CPU_DESCRIPTOR_HANDLE _rh =
+-                          (cur_rt >= 0) ? off_rt_rtv(cur_rt) : rtv_handle;
++                          (cur_rt >= 0) ? off_rt_rtv_(cur_rt) : rtv_handle;
+                       fprintf(stderr, "[DRAWARGS] verts=%u start=%u rt=%d rec=0x%08X bound=0x%08X"
+                               " tex0=0x%08X texrt=%d dvp=%.0f,%.0f %.0fx%.0f%c",
+                               dr->vertex_count, dr->vb_byte_offset / 256, cur_rt,
+@@ -23627,9 +23763,9 @@ static void render_frame_body_inner(void)
+                   if (rb) {
+                       D3D12_CPU_DESCRIPTOR_HANDLE brh[4];
+                       UINT bn = 1;
+-                      brh[0] = (cur_rt >= 0) ? off_rt_rtv(cur_rt) : rtv_handle;
++                      brh[0] = (cur_rt >= 0) ? off_rt_rtv_(cur_rt) : rtv_handle;
+                       for (int _m = 0; _m < 3; _m++)
+-                          if (cur_m[_m] >= 0) brh[bn++] = off_rt_rtv(cur_m[_m]);
++                          if (cur_m[_m] >= 0) brh[bn++] = off_rt_rtv_(cur_m[_m]);
+                       s_d3d.cmd_list->lpVtbl->OMSetRenderTargets(
+                           s_d3d.cmd_list, bn, brh, FALSE, cur_has_dsv ? &dsv_handle : NULL);
+                   } }
+@@ -23701,6 +23837,7 @@ static void render_frame_body_inner(void)
+                     s_d3d.cmd_list->lpVtbl->DrawInstanced(s_d3d.cmd_list,
+                         dr->vertex_count, 1, 0, 0);
+                 dt_end_draw(_dti);
++                sd_drawn(cur_rt, sc_set ? &last_sc : NULL);
+                 /* A self-read may have resolved this target without rebinding
+                  * its RTV. This draw makes the multisample twin newer again. */
+                 if (cur_rt >= 0 && s_d3d.off_rt[cur_rt].ms) s_d3d.off_rt[cur_rt].ms_dirty = 1;
