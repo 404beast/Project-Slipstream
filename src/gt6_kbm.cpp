@@ -66,6 +66,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -93,6 +94,7 @@ int pad_keyboard_vk(unsigned btn);
 int gt6_settings_ui_in_race(void);                 /* gt6_settings_ui.cpp */
 long long pad_milestone_age_ms(const char* name);  /* cellPad.c, -1 until seen */
 extern volatile int g_pad_input_blocked;           /* cellPad.c */
+extern volatile unsigned g_pad_title_buttons;
 extern volatile int g_pad_keyboard_with_pad;
 extern volatile int g_pad_keyboard_no_stick;
 /* cellPad.c's PadExtraInput: keep in step. */
@@ -107,6 +109,7 @@ constexpr uint16_t kStart = 1u << 3, kL2 = 1u << 8, kR2 = 1u << 9,
 
 HWND s_game;
 WNDPROC s_prev;
+POINT s_rest = { LONG_MIN, LONG_MIN };   /* where the pointer was last seen, on the screen */
 bool s_on, s_mouse_on, s_trace, s_home = true, s_game_kb, s_esc_pauses = true, s_esc_game, s_hide_cursor;
 bool s_race_known;   /* the port can tell a race (GT6_SCREEN_ROLES); else the keys always drive */
 /* Without that, Escape guesses: a driving key within this long means a race
@@ -324,6 +327,15 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (s_assume_focus) {   /* a test posts moves: drop the real pointer's */
                 POINT p; GetCursorPos(&p); ScreenToClient(h, &p);
                 if (p.x == GET_X_LPARAM(l) && p.y == GET_Y_LPARAM(l)) break;
+            } else {
+                /* Windows also sends this when a window opens or changes under a
+                 * pointer nobody touched. That is no use of the mouse: it held
+                 * My Home on the page under it against a controller's L1/R1. */
+                POINT p;
+                if (GetCursorPos(&p)) {
+                    if (p.x == s_rest.x && p.y == s_rest.y) break;
+                    s_rest = p;
+                }
             }
             mouse_moved(GET_X_LPARAM(l), GET_Y_LPARAM(l));
         }
@@ -504,6 +516,7 @@ DWORD WINAPI start_thread(LPVOID)
 {
     for (int i = 0; i < 600 && !s_game; i++) { EnumWindows(find_game, 0); if (!s_game) Sleep(100); }
     if (!s_game) { fprintf(stderr, "[kbm] no game window; mouse and keyboard play not connected\n"); return 0; }
+    GetCursorPos(&s_rest);
     s_prev = (WNDPROC)SetWindowLongPtrA(s_game, GWLP_WNDPROC, (LONG_PTR)proc);
     fprintf(stderr, "[kbm] mouse %s, keys %s, Escape %s (window %p)\n",
             s_mouse_on ? "on" : "off", gt6_drivekeys_format(s_drive).c_str(),
@@ -1157,6 +1170,7 @@ bool nav_held(uint32_t root)
     /* L1 / R1 turn My Home's pages, which a free cursor holds still. Enter
      * with nothing selected first brings the selection back. */
     if (held(pad_keyboard_vk(1u << 10)) || held(pad_keyboard_vk(1u << 11))) return true;
+    if (g_pad_title_buttons & (3u << 10)) return true;   /* the controller's */
     if (s_on_nothing && held(pad_keyboard_vk(kCross))) return true;
     for (int i = GT6_DK_THROTTLE; i <= GT6_DK_STEER_RIGHT; i++) if (drive_held(i)) return true;
     const uint32_t in = vm_read32(root + 0x14);   /* func_00567E54: the buttons held, the low four the directions */

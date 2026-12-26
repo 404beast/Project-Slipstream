@@ -1,0 +1,21 @@
+diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
+index 6962bdd4..0ac9bc23 100644
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -378,6 +378,8 @@ static int pad_host_window_focused(void)
+  * variable is not set, else the buttons held now. */
+ /* Draw count of the last frame the video backend presented. */
+ unsigned g_pad_frame_draws;
++/* The buttons the title last read from port 0, however they were pressed. */
++volatile unsigned g_pad_title_buttons;
+ 
+ /* Milestones: the first time the title stats or opens each named file
+  * (cellFs calls pad_milestone_seen with the guest path). A screen's script
+@@ -2086,6 +2088,7 @@ skip_inject: ;
+      * Split correctly — writing the whole value into DIGITAL1 with DIGITAL2=0
+      * left every face button (cross/circle/triangle/square, L1/L2/R1/R2) dead.
+      * (via sagemono, PR #42) */
++    if (port_no == 0) g_pad_title_buttons = hs->buttons;
+     data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] = (u16)(hs->buttons & 0xFF);
+     data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] = (u16)((hs->buttons >> 8) & 0xFF);
+ 

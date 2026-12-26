@@ -2,6 +2,22 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Fixed: a mouse nobody touches held My Home against the controller
+
+- **Symptom.** With the pointer resting over the game window, L1/R1 on a controller did
+  nothing in My Home: the page came straight back. Found when three test races stopped there.
+- **Cause.** Windows sends a mouse move when a window opens or changes under a still pointer.
+  That switched the menus to the mouse, and only the directions and the keyboard's L1/R1
+  switched them back, not the controller's.
+- **Fix.** A move that leaves the pointer where it was is ignored, and the controller's L1/R1
+  count as using the controller (`g_pad_title_buttons`).
+- **Checked.** The same boots with the pointer still over the menu: six reached their race.
+  Moving the mouse by hand afterwards was not tested.
+- **How to test.** Rest the mouse on the game window, then use L1/R1 in My Home; then move the
+  mouse: it must select again.
+- **Files.** `src/gt6_kbm.cpp`; runtime `libs/input/cellPad.c`
+  (`patches/incremental/gt6-pad-over-mouse.patch`).
+
 ## 2026-12-26 - New: contact shadows
 
 - **Why.** GT6 has no ambient occlusion: the ground under a car, kerbs and the foot of walls
