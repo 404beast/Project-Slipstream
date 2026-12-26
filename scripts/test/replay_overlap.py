@@ -4,9 +4,11 @@ Compiles the renderer's own hand-over and batch-start code (no game files)
 against a stand-in GPU of random speed. The GPU reads, from start to end of a
 batch, what that batch was given: its upload buffers, its command allocator,
 its half of the view slots, something all batches share, and, in a batch that
-ends in a present, what only those use. None may be written meanwhile. Checked
+ends in a present, what only those use. None may be written meanwhile. And a
+batch that shows nothing must not name a buffer to show, left in its set by an
+earlier one. Checked
 with the overlap off (0) and on (1), with RSX_PRESENT_OVERLAP off and on, and
-with it broken in five ways, each of which has to be noticed. --runtime picks another
+with it broken in six ways, each of which has to be noticed. --runtime picks another
 runtime folder.
 """
 import argparse, os, re, subprocess, sys, tempfile
@@ -34,7 +36,7 @@ HEAD = r'''
 typedef uint32_t u32; typedef uint64_t u64;
 #define MAX_DRAWS 12288
 static u32 s_draw_cap = 6144;
-typedef struct { int draw_count, parity, overlap, present, shader_pending, oneshot, rb_late, snap_n, ts_n, ts_upto, ext_set; u64 fv;
+typedef struct { int draw_count, parity, overlap, present, disp_src, shader_pending, oneshot, rb_late, snap_n, ts_n, ts_upto, ext_set; u64 fv;
   u32 ext_vb, ext_ib, ext_vraw, vper_lo, vper_hi; float clear_color[4]; struct { u32 nbytes; } snap[1]; struct { int n; } mv; } FrameSet;
 @SETS@
 static FrameSet s_frs[FRAME_SETS]; static FrameSet* s_fr_rec = s_frs; static __declspec(thread) FrameSet* t_fr;
@@ -62,7 +64,7 @@ static int s_rp_over, s_rp_pend_wide; static u32 s_rp_n, s_rp_overlapped, s_rp_d
 static void wait_for_gpu(void) { if (t_fr) s_rp_over = 0; while (fv_get(&fence) < s_rt_fv) SwitchToThread(); }
 '''
 TAIL = r'''
-static volatile LONG set_stamp[FRAME_SETS], alloc_stamp[4], half_stamp[2], shared_stamp, shown_stamp, bad[5], overlapped_really, shown_over;
+static volatile LONG set_stamp[FRAME_SETS], alloc_stamp[4], half_stamp[2], shared_stamp, shown_stamp, bad[6], overlapped_really, shown_over;
 typedef struct { int set, al, half, pres; } Job; static Job q[1 << 16]; static volatile LONG q_put; static int busy_us;
 static void spin(int us) { LARGE_INTEGER f, a, b; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); do { YieldProcessor(); QueryPerformanceCounter(&b); } while ((b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart < us); }
 static DWORD WINAPI gpu(LPVOID p) { u32 r = 7; (void)p; for (LONG i = 0;; i++) { while (q_put <= i) SwitchToThread();
@@ -76,7 +78,7 @@ static DWORD WINAPI replay(LPVOID p) { u32 r = 3, fi = 0; (void)p; for (;;) { Wa
     const int al = *s_d3d.cmd_allocators[fi], half = s_rp_srv0 ? 1 : 0; alloc_stamp[al]++; half_stamp[half]++;
     spin((r >> 16) % 60);
     if ((r >> 8) % 5 == 0) { rp_drain(RPD_TEX); shared_stamp++; }
-    if (j->present) shown_stamp++;
+    if (j->present) shown_stamp++; else if (j->disp_src) bad[5]++;
     if (fv_get(&fence) < s_rt_fv) { overlapped_really++; shown_over += j->present; }
     q[q_put].set = j->parity; q[q_put].al = al; q[q_put].half = half; q[q_put].pres = j->present; InterlockedIncrement(&q_put);
     s_rt_fv++; const int pres = j->present, over = j->overlap;
@@ -85,11 +87,11 @@ static DWORD WINAPI replay(LPVOID p) { u32 r = 3, fi = 0; (void)p; for (;;) { Wa
 int main(int c, char** v) { (void)c; busy_us = atoi(v[1]); InitializeCriticalSection(&cs); for (int i = 0; i < FRAME_SETS; i++) { s_frs[i].parity = i; s_frs[i].present = 1; }
     s_rt_go = CreateEventA(0, 0, 0, 0); s_rt_done = CreateEventA(0, 0, 0, 0); s_rt_fev = CreateEventA(0, 0, 0, 0); CreateThread(0, 0, gpu, 0, 0, 0); CreateThread(0, 0, replay, 0, 0, 0);
     u32 r = 1; for (int b = 0; b < 12000; b++) { r = r * 1664525u + 1013904223u; for (int k = 0; k < 3; k++) { set_stamp[FR->parity]++; spin((r >> 16) % 12); }
-        FR->draw_count = (r >> 9) % 40 == 0 ? 7000 : 100; FR->present = b % 5 == 4 || b % 35 == 3;   /* now and then two in a row */ rt_submit(); }
+        FR->draw_count = (r >> 9) % 40 == 0 ? 7000 : 100; FR->present = b % 5 == 4 || b % 35 == 3;   /* now and then two in a row */ if (FR->present) FR->disp_src = 1; const int shown = FR->present; rt_submit(); if (shown) FR->disp_src = 0; }
     rt_wait_idle(); wait_for_gpu();
-    printf("overlapped %ld of 12000; written while the GPU read them: upload sets %ld, allocators %ld, view halves %ld, shared %ld, only for presents %ld; presents that overlapped %ld", overlapped_really, bad[0], bad[1], bad[2], bad[3], bad[4], shown_over);
+    printf("overlapped %ld of 12000; written while the GPU read them: upload sets %ld, allocators %ld, view halves %ld, shared %ld, only for presents %ld; old buffers to show %ld; presents that overlapped %ld", overlapped_really, bad[0], bad[1], bad[2], bad[3], bad[4], bad[5], shown_over);
     { const char* e = getenv("RSX_PRESENT_OVERLAP"); if (e && e[0] == '0' && shown_over) return 2; if (overlapped_really > 1500 && (!e || e[0] != '0') && shown_over < 200) return 3; }
-    return (bad[0] || bad[1] || bad[2] || bad[3] || bad[4]) ? 1 : overlapped_really > 1500 ? 10 : 0; }
+    return (bad[0] || bad[1] || bad[2] || bad[3] || bad[4] || bad[5]) ? 1 : overlapped_really > 1500 ? 10 : 0; }
 '''
 def build(td, name, edits=()):
     t = (HEAD.replace("@SETS@", sets).replace("@ENUM@", enum) + code + TAIL.replace("@SWAP@", swap))
@@ -116,7 +118,8 @@ with tempfile.TemporaryDirectory() as td:
                         ("one allocator", [("if (s_rp_alloc) { ID3D12", "if (0) { ID3D12")]),
                         ("one half of the view slots", [("turn ^= 1u;", "")]),
                         ("no wait before shared data", [("rp_drain(RPD_TEX);", "")]),
-                        ("one present right after another", [("s_rp_prev_present = FR->present;", "")])):
+                        ("one present right after another", [("s_rp_prev_present = FR->present;", "")]),
+                        ("a set keeps its buffer to show", [("nxt->disp_src = 0;", "")])):
         rc, out = run(build(td, "bad" + name[:3].strip(), edits), "1"); fine = rc == 1; ok &= fine
         print(f"{'PASS' if fine else 'FAIL'} broken on purpose ({name}) is noticed: {out}")
 sys.exit(0 if ok else 1)

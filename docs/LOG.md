@@ -2,6 +2,34 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-26 - Fixed: some race frames were soft
+
+- **Symptom.** Now and then a whole race frame at the old, lower size, with `[scene-wide] ... drawn
+  over, not added` in the log. Found by comparing pictures (1 of 12). None logged in the races up to
+  2026-12-26 00:02; in most races from 00:07 on the message reached its limit of 200 lines.
+- **Cause.** Batches take turns in three sets (`FrameSet`). The buffer a present shows
+  (`disp_src`) was set for a present and not cleared when the set was used again.
+  `split_present()` runs for every batch, so one that shows nothing still took that old buffer as
+  shown, and the kept copy of a scene just made in it was dropped. The SPUs' small picture then
+  replaced the sharp scene. All 11 drops in one race came 12 batches after a present of the same
+  buffer, in the same set.
+- **Since when.** The missing clear is probably older. The change from two sets to three
+  (`RSX_REPLAY_OVERLAP`) came with the first logged case, and most likely made the match common;
+  not proven. Its switch does not go back to two sets.
+- **Fix.** `rt_submit()` clears it with the set's other fields. No switch: the old value was never
+  meant to be read.
+- **Result.** London at 1080p twice, the city and the kart hall at 4K: 0 messages, before up to
+  200 (the limit) each. Game flips not lower, no D3D errors, saves unchanged. Not tested: replays.
+- **Wrong on the way.** `RSX_READBACK_MODE=2` and `RSX_REPLAY_OVERLAP=0` were suspected and each
+  tried alone: still soft (15 and 12 batches before the limit, 15 as normal). A present overtaking
+  the SPUs' picture was suspected too; `RSX_FLIPDBG` showed that no such present was there.
+- **Lesson.** The message was in the logs of nearly every race for a day and was not looked at.
+  The race script now counts it.
+- **How to test.** Any race at 1080p or above: no single frames that turn soft, and no
+  `drawn over, not added` in the log.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c` (`patches/incremental/gt6-stale-shown-buffer.patch`);
+  `scripts/test/replay_overlap.py`.
+
 ## 2026-12-26 - Sharper textures at no measured cost
 
 - **Wanted.** A better picture on a 1080p screen, where the graphics card is only a third busy.

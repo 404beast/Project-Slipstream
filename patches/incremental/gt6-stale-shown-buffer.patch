@@ -1,0 +1,15 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 95a87e16..826a7236 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -20043,6 +20043,10 @@ static void rt_submit(void)
+     for (int k = 0; k < nxt->snap_n; k++) nxt->snap[k].nbytes = 0;
+     nxt->snap_n = 0;   /* buffers stay in their slots for reuse */
+     nxt->present = 1;
++    /* Only a present sets it, and a batch that shows nothing must not find the
++     * buffer an earlier one in this set showed: split_present() would draw it
++     * and drop the copy of a scene made in it since (soft frames in GT6). */
++    nxt->disp_src = 0;
+     nxt->shader_pending = 0;
+     nxt->oneshot = 0;
+     nxt->rb_late = 0;
