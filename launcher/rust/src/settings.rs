@@ -323,11 +323,11 @@ mod tests {
             index(&st.read()["schema"]).into_iter().filter(|(_, s)| s["unavailable"] == json!(true)).map(|(k, _)| k).collect()
         };
         let before = off();
-        assert!(before.contains("input.sdl_rumble") && before.contains("video.aspect") && !before.contains("video.resolution"));
+        assert!(before.contains("input.sdl_rumble") && before.contains("input.button_prompts") && !before.contains("video.resolution"));
         std::fs::write(engine.join("SDL2.dll"), b"").unwrap();
         std::fs::write(engine.join("dxil.dll"), b"").unwrap(); // half of DXC is not enough
         let after = off();
-        assert!(!after.contains("input.sdl_rumble") && after.contains("video.aspect") && after.contains("video.shader_compiler"));
+        assert!(!after.contains("input.sdl_rumble") && after.contains("input.button_prompts") && after.contains("video.shader_compiler"));
         // Nothing is taken away, and saved values are left alone.
         assert_eq!(index(&st.read()["schema"]).len(), index(&schema()).len());
         let mut ch = Map::new();

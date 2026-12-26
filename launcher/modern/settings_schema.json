@@ -11,7 +11,6 @@
          "help": "Rendered natively at this size. The view is the same, only sharper. 720p is the console's own.",
          "choices": [{"value": "720p", "label": "720p"}, {"value": "1080p", "label": "1080p"}, {"value": "1440p", "label": "1440p"}, {"value": "2160p", "label": "4K"}]},
         {"key": "video.aspect", "label": "Aspect ratio", "type": "choice", "default": "16:9",
-         "unavailable": true, "unavailable_value": "16:9",
          "help": "21:9 widens races for ultrawide monitors. Menus stay centred.",
          "choices": [{"value": "16:9", "label": "16:9"}, {"value": "21:9", "label": "21:9 Ultrawide"}]},
         {"key": "video.window", "label": "Window mode", "type": "choice", "default": "windowed",

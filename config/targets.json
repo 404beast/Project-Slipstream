@@ -189,6 +189,7 @@
     "hdd_title": false,
     "spurs_synth_job_done": false,
     "gcm_ctrl_base": "0x03000000",
+    "aspect_16_9_float": "0x010783D4,0x0107D800",
     "gt6_allocwatch": false
   }
 }

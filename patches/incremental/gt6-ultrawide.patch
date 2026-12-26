@@ -1,0 +1,47 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index a477f34b..07c78652 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -507,6 +507,7 @@ static u64 s_rt_seq;
+ #define TEXSLOT_SRV_N    2048   /* = VP_TEX_SLOTS */
+ #define SRV_HEAP_ALLOC   (SRV_HEAP_SIZE + TEXSLOT_SRV_N)
+ static void srv_slot_forget(u32 heap_slot);   /* RSX_SRV_CACHE */
++static u32 rt_key_off(u32 key);
+ 
+ /* Per-frame VP texture slot: a guest texture uploaded for this frame's VP
+  * draws (re-uploaded every frame -- gcm/cube's plasma animates in guest
+@@ -12988,6 +12989,15 @@ static int jit_draw(const D3D12DrawRecord* dr, float out[2]);   /* [jitter] defi
+ static int jit_cur_px(float out[2]);
+ static void scene_consts_note(const D3D12DrawRecord* dr, const rsx_state* st);   /* [scene] RSX_SCENE_CONSTS */
+ static const float* s_mv_draw_t;   /* [mv] defined with the walker side */
++/* The surfaces a full-screen 2D layer is drawn to: the display, a target of
++ * its size, and GT6's display buffers, which are 1440x1080 at 1080p and up
++ * and for its menus at 720p too. */
++static int uw_screen_rt(const D3D12DrawRecord* dr)
++{
++    extern int cellGcmOffsetIsDisplay(u32 offset);
++    return !dr->rt_off || (dr->rt_w == s_gw && dr->rt_h == s_gh) ||
++           (dr->rt_w == 1440u && dr->rt_h == 1080u && cellGcmOffsetIsDisplay(rt_key_off(dr->rt_off)));
++}
+ static u32 vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
+ {
+     s_vcb_calls++;
+@@ -13237,7 +13247,8 @@ static u32 vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
+        * be placed on a screen (opening, menu, race) against the run's milestones. */
+       { static int dbg3 = -1; static ULONGLONG last; static u32 fps3[32]; static int n3;
+         if (dbg3 < 0) { const char* e = getenv("RSX_ULTRAWIDE_EDGEDBG"); dbg3 = e && e[0] == '2'; }
+-        if (dbg3 && on && dr && st && !st->depth_test_enable && (!dr->rt_off || (dr->rt_w == s_gw && dr->rt_h == s_gh))) {
++        if (dbg3 && on && dr && st && !st->depth_test_enable &&
++            uw_screen_rt(dr)) {
+             int f = 0; for (int i = 0; i < n3; i++) f |= fps3[i] == dr->fp_addr;
+             if (!f && n3 < 32) fps3[n3++] = dr->fp_addr;
+             const ULONGLONG now = GetTickCount64();
+@@ -13249,7 +13260,7 @@ static u32 vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
+        * display-sized target; colour written and no stencil test, so not the
+        * text's glyph-outline passes. */
+       if (on && dr && st && !st->depth_test_enable &&
+-          (!dr->rt_off || (dr->rt_w == s_gw && dr->rt_h == s_gh)) &&
++          uw_screen_rt(dr) &&
+           dr->cmask && !(dr->stencil & 1u)) {
+           /* Only the units the fragment program samples: bindings left over
+            * from earlier draws stay set. */

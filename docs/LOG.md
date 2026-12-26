@@ -35,6 +35,35 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   `scripts/release/check_installer.py`, `packaging/installer/`, `README.md`,
   `docs/DEV_SETUP.md`, `.gitignore`.
 
+## 2026-12-23 - 21:9 works in GT6
+
+- **Symptom.** `aspect = "21:9"` did nothing in GT6 (greyed out in the launcher).
+- **Cause.** The game's 16/9 constants were not known. `EMAIN.ELF` holds 16 copies;
+  two, `0x010783D4` and `0x0107D800`, are read where the game chooses between 4:3
+  and 16:9 for the video output.
+- **Fix.** Both are in `config/targets.json` (`aspect_16_9_float`), and the existing
+  boot patch does the rest. The full-size race picture (`RSX_SCENE_WIDE`) is now on
+  at 21:9 too. The option is no longer greyed out.
+- **Side strips.** Layers that dim the whole screen, and the bar along the bottom,
+  ended at the 16:9 edges. The code that widens them only knew surfaces of the
+  display's size; GT6's display buffers are 1440x1080, for its menus at 720p too
+  (`uw_screen_rt`).
+- **Build trap.** A change to `config/targets.json` alone did not reconfigure an
+  existing build, so the game kept the old values. `CMakeLists.txt` lists the file
+  as a dependency now.
+- **Checked.** Driving at 1707x720, 2560x1080 and 3440x1440: wider view, mirror,
+  map, dials and names in the right shape and place, no stalls. My Home and its
+  dialogs, garage. The launcher has the option built in, so it was rebuilt.
+- **Known.** Fixed 16:9 pages, such as Arcade's mode page, have black sides.
+- **DLSS does not run in GT6 yet.** The renderer looks for the draw that copies the
+  finished 3D scene to the screen (`RSX_SCENE_LOG=1`); GT6 has none, as it draws
+  the race straight into its display buffers: every frame "bypass". It needs another
+  trigger, such as the moment the SPUs fetch the scene for the glow, and motion
+  vectors checked for GT6. NVIDIA's files are not in this tree, so nothing was run.
+- **Files.** `config/targets.json`, `CMakeLists.txt`, `src/main.cpp`,
+  `launcher/modern/settings_schema.json`, `launcher/rust/src/settings.rs` (test);
+  runtime `libs/video/rsx_d3d12_backend.c`; `patches/incremental/gt6-ultrawide.patch`.
+
 ## 2026-12-23 - Launcher: options that do nothing in GT6 are greyed out
 
 - **Symptom.** The launcher offered every setting the engine reads, including ones
@@ -46,7 +75,7 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   holds only while one of those files is missing beside the engine. The row is dim,
   says "Not available yet", and ignores mouse, keyboard and gamepad. The reasons are
   only here, not in the launcher. Saved values are not changed.
-- **Always greyed out (10):** 21:9, race preload, button prompts, skip opening movie,
+- **Always greyed out (9; 21:9 was the tenth, it works since the entry above):** race preload, button prompts, skip opening movie,
   looser chase camera, its damping and swing, linear throttle, unlock frame rate,
   fifth SPU lane. Also the "In races" choice of Right stick as D-pad.
 - **Until their files are there (7):** SDL2 (other pads, rumble, trigger rumble,
@@ -415,7 +444,7 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   its brightest four rows. Why the draw leaves out row 830 is not known.
 - **Not the cause.** A missing clamp on windows that don't start at the
   target's corner: the passes all read from the corner (frame capture).
-- **Not tested.** With DLSS or at 21:9.
+- **Not tested then.** DLSS and 21:9: see the entry of 2026-12-23.
 - **Files.** Runtime `libs/video/rsx_d3d12_backend.c`; `src/main.cpp`,
   `src/gt6_debug_export.cpp`; `scripts/test/texture_window_edge.py`;
   `patches/incremental/gt6-scene-wide.patch`.

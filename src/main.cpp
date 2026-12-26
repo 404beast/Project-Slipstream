@@ -1309,12 +1309,11 @@ int main(int argc, char* argv[])
     /* GT6 told 1080p draws its race and menus 1440x1080 and stretches them to
      * 1920. RSX_SCENE_WIDE has the backend draw those surfaces at the window's
      * full size (and antialias them) at 1080p, 1440p and 4K; the SPUs' glow is
-     * added on top. Not in ultrawide, where it is untested. RSX_SCENE_WIDE=0:
-     * 1440x1080 as before. */
+     * added on top. At 21:9 too, where the surfaces are that much wider.
+     * RSX_SCENE_WIDE=0: 1440x1080 as before. */
     if (!strcmp(GT6_TITLE_ID, "BCUS98296") && res >= 1080) {
-        const char* uw = getenv("GT6_ULTRAWIDE");
         const char* nat = getenv("GT6_RENDER_NATIVE");
-        if (!getenv("RSX_SCENE_WIDE") && !(uw && uw[0] && uw[0] != '0') && !(nat && nat[0] == '0'))
+        if (!getenv("RSX_SCENE_WIDE") && !(nat && nat[0] == '0'))
             _putenv_s("RSX_SCENE_WIDE", "1440");
         const char* sw = getenv("RSX_SCENE_WIDE");
         if (res == 1080 && sw && atoi(sw) > 0 && !getenv("RSX_RENDER_HEIGHT"))

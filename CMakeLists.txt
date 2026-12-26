@@ -43,6 +43,8 @@ add_subdirectory(${PS3RECOMP_DIR} ps3recomp EXCLUDE_FROM_ALL)
 # config/targets.json, the same file the scripts use (scripts/target.py).
 set(GT6_TARGET "BCUS98296" CACHE STRING "Title id of the build in input/EMAIN.ELF")
 file(READ "${CMAKE_SOURCE_DIR}/config/targets.json" GT6_TARGETS_JSON)
+# A changed target entry must reconfigure, or an existing build keeps the old values.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/config/targets.json")
 string(JSON GT6_T ERROR_VARIABLE GT6_T_ERR GET "${GT6_TARGETS_JSON}" "${GT6_TARGET}")
 if(GT6_T_ERR)
     message(FATAL_ERROR "GT6_TARGET=${GT6_TARGET} is not in config/targets.json")

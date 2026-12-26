@@ -26,6 +26,22 @@ Status (2026-11-24): steps 1–6 are implemented and verified live on 01.04
 - Remaining: Step 7 (launcher fetch of `nvngx_dlss.dll`, packaging, VirusTotal)
   and Step 8 (full 01.04/2.11 parity acceptance).
 
+## GT6 (2026-12-23): not working yet
+
+Everything above is for GT5. In GT6 DLSS never starts, even with the plug-in: with
+`RSX_SCENE_LOG=1` every race frame says "bypass", because no draw copies a finished
+3D scene to the screen. GT6 draws the race straight into its display buffers.
+Needed, in order:
+
+1. Another trigger: the moment the SPUs fetch the scene for the glow
+   (`sw_scene_copy`), which is before the interface is drawn.
+2. Motion vectors checked against GT6's vertex programs. The code expects clip
+   position from `c[0..3]` and object to world in `c[4..6]`, as in GT5.
+3. Jitter, and the scene drawn with one sample a pixel.
+4. DLAA first, then Super Resolution.
+
+NVIDIA's files are not in `third_party/dlss`, so none of this has been run.
+
 ## Goal
 
 1. **0.2.0:** DLAA (anti-aliasing at native size) and DLSS Super Resolution
