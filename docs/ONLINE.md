@@ -11,7 +11,7 @@ which one a game uses:
 | For | public lobbies that anybody can join | a private group, a local network |
 | To set up in a router | nothing, for anybody | the host opens three ports |
 | Who runs it | one person with a free Cloudflare account ([how](../server/cloud/README.md)) | whoever hosts, on their own PC ([below](#run-a-server)) |
-| Encrypted | yes, except from player to player | no |
+| Encrypted | yes; from player to player when both have a version of 2026-12-27 or later | no |
 | Friends | those who list each other | everybody |
 
 The original servers are never contacted: with online play on, every address
@@ -99,8 +99,11 @@ These work with an `https://` server:
   works only if the service has a relay.
 - Chat is limited to one line a second, after the first ten. Whoever floods the
   service is disconnected.
-- What stays open: races and voice go from PC to PC unencrypted, and somebody who knows both
-  players' addresses and ports could forge a race packet. A ban is by name, so whoever is
+- Races, voice and everything else between two players' PCs are encrypted and signed: nobody on
+  the way can read or change them, and nobody else in the room can pass for one of the two. Both
+  need a version that can. With an older one it is as before, and the log says
+  `player N: reached, not encrypted (an older version)` instead of `reached, encrypted`.
+- What stays open: you have to trust who runs the service. They could hand out false keys. A ban is by name, so whoever is
   banned can come back under a new one. If somebody makes trouble, leave the room, block them,
   and report them in the game.
 
@@ -189,7 +192,7 @@ pattern.
   name into its save and then refuses the Lobby to any other: "You cannot go any
   further without signing in". Going back to the first name helps.
 - Everybody the server knows is on everybody's friends list.
-- Voice goes from player to player, unencrypted, and is never stored.
+- Races and voice go from player to player, on this kind of server unencrypted. Voice is never stored.
 
 ## Try it on one PC
 

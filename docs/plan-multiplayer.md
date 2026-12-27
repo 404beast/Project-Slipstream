@@ -229,13 +229,20 @@ player's number, so it never sees a real one, and a way can change under it.
 1. A STUN server says how the internet sees the game's race socket. The service tells the
    room (`ENDPOINT`, `ROUTE`). Two players behind one router get each other's inner address.
 2. Both ping each other from that socket, which opens both routers. A ping carries a token that
-   only the room was given. Race packets start once a ping was answered. Between two PCs that
-   both say `X-Slipstream-Pair: 1` the token is one those two alone are told (`PSNR_ROUTE_PAIR`),
-   so a third in the room cannot answer for one of them.
+   only the room was given. Race packets start once a ping was answered.
 3. Nothing after 3 seconds: the one with the lower number asks for a relay key, gets a relay
    address and has the service tell it to the other (`REACH_ME_AT`). Only one of the two needs it.
 4. The game's TCP stream to the host goes over the same way, in numbered pieces that are sent
    again until they are answered (`np_stream.c`).
+
+**Encryption** (`np_seal.c`). At each sign-in a PC makes an ECDH key pair (P-256) and sends the
+public half with `X-Slipstream-Public`. If both have one, `ROUTE` carries the other's
+(`PSNR_ROUTE_KEY`), and each packet between the two, pings included, is AES-256-GCM with a key for
+each direction. 26 bytes more a packet: `0xE5 | sender u24 | count u48 | ... | tag [16]`. The
+count is one PC's for all it sends, so no nonce repeats; the last 1984 or more counts are remembered,
+and a packet counts once. From a player with a key nothing unencrypted is taken, and a key that
+is no good means silence. Windows' own CNG does the mathematics. An active service could still
+put itself in between: it hands out the public halves. Self-hosted servers have none of this.
 
 ## Test it
 

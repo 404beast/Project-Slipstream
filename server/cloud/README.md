@@ -152,6 +152,8 @@ Invoke-RestMethod https://slipstream.yourname.workers.dev/admin/status -Headers 
   games that connect players directly. **Hide my internet address** sends that
   player's traffic through the relay instead; without a relay, such a player can
   see lobbies but reach nobody.
+- What players' PCs send each other is encrypted with keys the service does not see: it passes
+  on the public halves only, and those live as long as the connection.
 - A name belongs to the first key that used it. The key is different for every
   server, and is only ever sent encrypted.
 - Limits against spam: chat, mail, gifts, comments and reports 10 at once and one a

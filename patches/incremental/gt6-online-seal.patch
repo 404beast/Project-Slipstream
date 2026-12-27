@@ -1,0 +1,883 @@
+diff --git a/libs/network/np_cloud.c b/libs/network/np_cloud.c
+--- a/libs/network/np_cloud.c
++++ b/libs/network/np_cloud.c
+@@ -8,6 +8,8 @@
+ #include "np_cloud.h"
+ #include "net_guard.h"
+ #include "np_stun.h"       /* np_random */
++#include "np_path.h"
++#include "np_seal.h"
+ 
+ #include <ctype.h>
+ #include <stdio.h>
+@@ -283,7 +285,8 @@ static void add_header(HINTERNET q, const char* name, const char* value)
+ 
+ int np_cloud_connect(const char* name, const uint8_t key[32])
+ {
+-    char host[256], hex[65];
++    char host[256], hex[65], public_hex[2 * NP_SEAL_PUBLIC + 1] = "";
++    uint8_t pub[NP_SEAL_PUBLIC];
+     wchar_t whost[256];
+     uint16_t port;
+     const int tls = net_guard_is_tls(getenv("PSNR_SERVER"));
+@@ -294,6 +297,8 @@ int np_cloud_connect(const char* name, const uint8_t key[32])
+         return -1;
+     }
+     for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", key[i]);
++    if (np_path_new_key(pub)) for (int i = 0; i < NP_SEAL_PUBLIC; i++) sprintf(public_hex + i * 2, "%02x", pub[i]);
++    else printf("[np] no encryption between players on this PC\n");
+     MultiByteToWideChar(CP_UTF8, 0, host, -1, whost, 256);
+     line_close();
+ 
+@@ -308,7 +313,7 @@ int np_cloud_connect(const char* name, const uint8_t key[32])
+         add_header(q, "X-Slipstream-Version", "1");
+         add_header(q, "X-Slipstream-Name", name);
+         add_header(q, "X-Slipstream-Key", hex);
+-        add_header(q, "X-Slipstream-Pair", "1");        /* np_path.c knows PSNR_ROUTE_PAIR */
++        add_header(q, "X-Slipstream-Public", public_hex);      /* none: as a PC of before np_seal.h */
+         add_header(q, "X-Slipstream-Friends", getenv("PS3_NP_FRIENDS"));
+         add_header(q, "X-Slipstream-Blocked", getenv("PS3_NP_BLOCKED"));
+         DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+diff --git a/libs/network/np_path.c b/libs/network/np_path.c
+--- a/libs/network/np_path.c
++++ b/libs/network/np_path.c
+@@ -4,14 +4,16 @@
+  * Two players ping each other from the title's own socket. A ping carries the
+  * sender's number and token, which the service gave only to those in the room,
+  * so a ping from an unexpected address (some routers change the port for every
+- * destination) is still known to be theirs. Where both PCs can, the token is
+- * one those two alone were told, so that a third in the room cannot pass for
+- * either of them. Race packets flow once a ping was
++ * destination) is still known to be theirs. Race packets flow once a ping was
+  * answered: nobody can point this PC's traffic at a stranger by lying about
+  * their address.
++ *
++ * Between two PCs that both can, all of it, pings included, is encrypted and
++ * signed (np_seal.h), and nothing that is not is taken from such a player.
+  */
+ #include "np_path.h"
+ #include "np_cloud.h"
++#include "np_seal.h"
+ #include "np_stream.h"
+ #include "np_stun.h"
+ 
+@@ -62,7 +64,9 @@ static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
+ 
+ static struct peer {
+     uint32_t user, token;
+-    int      pair;               /* the token is ours together: we send it, too */
++    int      sealed;             /* they have a key: never anything unencrypted, either way */
++    uint8_t  pub[NP_SEAL_PUBLIC];
++    np_seal* seal;               /* NULL though sealed: their key is no good, so nothing goes */
+     np_addr  at;                 /* where the service says they are */
+     np_addr  to;                 /* where we send */
+     np_addr  wall;               /* PS3_NET_RELAY=2 */
+@@ -73,6 +77,8 @@ static struct peer {
+     np_addr  told;               /* our relay's address, as they know it */
+ } s_peers[MAX_PEERS];
+ 
++static np_seals* s_keys;
++
+ static np_psnr_p2p_send_fn s_send;
+ static np_psnr_stream_sink_fn s_sink;
+ static void (*s_voice)(uint32_t, const uint8_t*, uint32_t);
+@@ -100,6 +106,10 @@ static uint64_t now_ms(void)
+ #endif
+ }
+ 
++/* How long ago. A packet may be heard between reading the clock and looking at
++ * it: that is no time at all, not 500 million years. */
++static uint64_t ago(uint64_t now, uint64_t then) { return now > then ? now - then : 0; }
++
+ /* "host[:port]" to an address. Asks the system, so not under the lock. */
+ static int resolve(const char* name, uint16_t def, np_addr* out)
+ {
+@@ -168,6 +178,12 @@ static struct peer* find_at(const np_addr* a, int turn)
+     return NULL;
+ }
+ 
++static void forget(struct peer* p)
++{
++    np_seal_release(p->seal);
++    memset(p, 0, sizeof(*p));
++}
++
+ static void look_again(struct peer* p)
+ {
+     p->ok = 0;
+@@ -177,11 +193,20 @@ static void look_again(struct peer* p)
+ 
+ static int send_to(const struct peer* p, const void* buf, uint32_t len)
+ {
++    uint8_t stack[2048], *big = NULL;
++    int ok = 1;
+     if (!s_send || !p->to.port) return 0;
+-    if (p->turn) return np_turn_send(s_send, &p->to, buf, len);
+-    if (S.hide || (S.walled && np_addr_same(&p->to, &p->wall))) return 0;
+-    s_send(buf, len, p->to.ip, p->to.port);
+-    return 1;
++    if (!p->turn && (S.hide || (S.walled && np_addr_same(&p->to, &p->wall)))) return 0;
++    if (p->sealed) {
++        if (len > 0xFFFF || (len + NP_SEAL_MORE > sizeof(stack) && !(big = (uint8_t*)malloc(len + NP_SEAL_MORE)))) return 0;
++        len = np_seal_close(s_keys, p->seal, S.user, buf, len, big ? big : stack);
++        buf = big ? big : stack;
++        ok = len != 0;
++    }
++    if (ok && p->turn) ok = np_turn_send(s_send, &p->to, buf, len);
++    else if (ok) s_send(buf, len, p->to.ip, p->to.port);
++    free(big);
++    return ok;
+ }
+ 
+ static void ping(const struct peer* p, uint8_t kind)
+@@ -190,7 +215,7 @@ static void ping(const struct peer* p, uint8_t kind)
+     memcpy(m, PING_MAGIC, 4);
+     m[4] = kind;
+     psnr_put32(m + 5, S.user);
+-    psnr_put32(m + 9, p->pair ? p->token : S.token);
++    psnr_put32(m + 9, S.token);
+     send_to(p, m, PING_LEN);
+ }
+ 
+@@ -198,8 +223,10 @@ static void ping(const struct peer* p, uint8_t kind)
+ 
+ void np_path_route(const psnr_msg* m)
+ {
+-    /* room u64 | user u32 | flags u8 | ip [4] | port u16 | token u32 */
++    /* room u64 | user u32 | flags u8 | ip [4] | port u16 | token u32 | public key [64] */
+     if (m->len < 23 || !(m->data[12] & PSNR_ROUTE_AT)) return;
++    const uint8_t* pub = m->data[12] & PSNR_ROUTE_KEY ? m->data + 23 : NULL;
++    if (pub && m->len < 23 + NP_SEAL_PUBLIC) return;
+     const uint32_t user = psnr_get32(m->data + 8);
+     np_addr at;
+     memcpy(at.ip, m->data + 13, 4);
+@@ -215,7 +242,14 @@ void np_path_route(const psnr_msg* m)
+     if (p) {
+         p->named = now_ms();
+         p->token = psnr_get32(m->data + 19);
+-        p->pair = (m->data[12] & PSNR_ROUTE_PAIR) != 0;
++        if (pub && (!p->sealed || memcmp(p->pub, pub, NP_SEAL_PUBLIC))) {
++            np_seal_release(p->seal);
++            memcpy(p->pub, pub, NP_SEAL_PUBLIC);
++            p->sealed = 1;
++            p->seal = np_seal_with(s_keys, pub);
++            if (!p->seal) printf("[np] player %u: their key is no good; nothing is sent\n", user);
++            look_again(p);
++        }
+         if (at.port && !np_addr_same(&at, &p->at)) {
+             if (!p->wall.port) p->wall = at;
+             p->at = at;
+@@ -232,7 +266,7 @@ void np_path_left(uint32_t user)
+ {
+     LOCK();
+     for (int i = 0; i < MAX_PEERS; i++)
+-        if (s_peers[i].user && (!user || s_peers[i].user == user)) memset(&s_peers[i], 0, sizeof(s_peers[i]));
++        if (s_peers[i].user && (!user || s_peers[i].user == user)) forget(&s_peers[i]);
+     UNLOCK();
+     np_stream_end(user);
+ }
+@@ -273,6 +307,7 @@ int np_path_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* from_
+     np_addr from;
+     int turn = 0;
+     uint32_t user = 0;
++    struct peer* sealed = NULL;     /* who signed it */
+     memcpy(from.ip, from_ip, 4);
+     from.port = *from_port;
+ 
+@@ -292,11 +327,15 @@ int np_path_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* from_
+         UNLOCK();
+         return 1;
+     }
++    if (np_seal_is(buf, *len)) {
++        sealed = np_seal_from(buf) ? find(np_seal_from(buf)) : NULL;
++        if (!sealed || !sealed->sealed || !np_seal_open(sealed->seal, buf, len)) { UNLOCK(); return 1; }
++    }
+     if (*len == PING_LEN && !memcmp(p, PING_MAGIC, 4)) {
+         const uint8_t kind = p[4];
+         struct peer* q = find(psnr_get32(p + 5));
+         const int wall = q && !turn && S.walled && np_addr_same(&from, &q->wall);
+-        if (q && q->user && q->token && q->token == psnr_get32(p + 9) && (turn || !S.hide) && !wall) {
++        if (q && q->user && (sealed ? q == sealed : !q->sealed) && q->token && q->token == psnr_get32(p + 9) && (turn || !S.hide) && !wall) {
+             const uint64_t now = now_ms();
+             const int same = q->turn == turn && np_addr_same(&q->to, &from);
+             if (!same && !q->ok) {              /* this is the way, then */
+@@ -310,7 +349,7 @@ int np_path_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* from_
+                 if (kind == 1) ping(q, 2);
+                 else if (kind == 2 && !q->ok) {
+                     q->ok = 1;
+-                    printf("[np] player %u: %s\n", q->user, turn ? "through our relay" : "reached");
++                    printf("[np] player %u: %s, %s\n", q->user, turn ? "through our relay" : "reached", sealed ? "encrypted" : "not encrypted (an older version)");
+                 }
+             } else if (kind == 1 && !turn) {    /* they look for a way while ours works: show them this one */
+                 struct peer other = *q;
+@@ -323,7 +362,9 @@ int np_path_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* from_
+         return 1;
+     }
+     struct peer* q = find_at(&from, turn);
++    if (q && q != sealed && (sealed || q->sealed)) q = NULL;    /* only who signed it, and never unsigned from who can sign */
+     if (q) { q->heard = now_ms(); user = q->user; }
++    if (sealed) user = sealed->user;                            /* wherever it came from, it is theirs */
+     UNLOCK();
+     if (!user) {
+         static const uint8_t me[4] = { 127, 0, 0, 1 };
+@@ -397,7 +438,7 @@ static void relay_tick(uint64_t now, int need)
+         S.next_key = np_turn_state() == NP_TURN_FAILED ? now + 30000 : 0;
+         np_turn_stop(s_send);
+     }
+-    if (np_turn_state() != NP_TURN_OFF && !need && now - S.needed > RELAY_IDLE) {
++    if (np_turn_state() != NP_TURN_OFF && !need && ago(now, S.needed) > RELAY_IDLE) {
+         np_turn_stop(s_send);
+         for (int i = 0; i < MAX_PEERS; i++) memset(&s_peers[i].told, 0, sizeof(np_addr));
+     }
+@@ -421,10 +462,10 @@ static void relay_tick(uint64_t now, int need)
+ 
+ void np_path_tick(void)
+ {
+-    const uint64_t now = now_ms();
+     int need = 0;
+     if (!S.on || !s_send) return;
+     LOCK();
++    const uint64_t now = now_ms();      /* after waiting for the lock */
+     if (!S.stun_from) S.stun_from = now;
+     if (S.stun.port && now >= S.next_stun) {
+         uint8_t m[NP_STUN_ASK_LEN];
+@@ -445,13 +486,13 @@ void np_path_tick(void)
+     for (int i = 0; i < MAX_PEERS; i++) {
+         struct peer* p = &s_peers[i];
+         if (!p->user) continue;
+-        if (now - p->named > FORGET_MS && now - p->heard > FORGET_MS) { memset(p, 0, sizeof(*p)); continue; }
+-        if (p->ok && now - p->heard > LOST_MS) {
++        if (ago(now, p->named) > FORGET_MS && ago(now, p->heard) > FORGET_MS) { forget(p); continue; }
++        if (p->ok && ago(now, p->heard) > LOST_MS) {
+             printf("[np] player %u: nothing heard for %d s; looking again\n", p->user, LOST_MS / 1000);
+             look_again(p);
+         }
+         if (S.hide && !p->turn) { p->turn = 1; p->to = p->at; np_turn_allow(&p->at); }
+-        if (!p->ok && !p->turn && S.relay && now - p->since > (S.user < p->user ? RELAY_AFTER : RELAY_BOTH)) {
++        if (!p->ok && !p->turn && S.relay && ago(now, p->since) > (S.user < p->user ? RELAY_AFTER : RELAY_BOTH)) {
+             printf("[np] player %u: no direct way; asking for a relay\n", p->user);
+             p->turn = 1;
+             p->to = p->at;
+@@ -461,7 +502,7 @@ void np_path_tick(void)
+         if (p->turn) np_turn_allow(&p->to);             /* still wanted */
+         if (now >= p->next_ping) {
+             ping(p, 1);
+-            p->next_ping = now + (p->ok ? STEADY_MS : now - p->since < QUICK_FOR ? QUICK_MS : SLOW_MS);
++            p->next_ping = now + (p->ok ? STEADY_MS : ago(now, p->since) < QUICK_FOR ? QUICK_MS : SLOW_MS);
+         }
+     }
+     relay_tick(now, need || (S.hide && S.relay));
+@@ -472,6 +513,15 @@ void np_path_tick(void)
+ 
+ int np_path_on(void) { return S.on; }
+ 
++int np_path_new_key(uint8_t pub[NP_SEAL_PUBLIC])
++{
++    LOCK();
++    for (int i = 0; i < MAX_PEERS; i++) if (s_peers[i].user) forget(&s_peers[i]);
++    const int ok = np_seal_new(&s_keys, pub);
++    UNLOCK();
++    return ok;
++}
++
+ void np_path_begin(uint32_t user, uint32_t token, const uint8_t ip[4], int relay, const char* stun_host, uint16_t stun_port)
+ {
+     const char *hide = getenv("PS3_NET_HIDE"), *force = getenv("PS3_NET_RELAY");
+diff --git a/libs/network/np_path.h b/libs/network/np_path.h
+--- a/libs/network/np_path.h
++++ b/libs/network/np_path.h
+@@ -28,6 +28,9 @@ extern "C" {
+  * sees us. */
+ void np_path_begin(uint32_t user, uint32_t token, const uint8_t ip[4], int relay, const char* stun_host, uint16_t stun_port);
+ void np_path_end(void);
++/* Before signing in: a new key pair, whose public half [64] the service gives to
++ * the others. 0: none, and nothing between players is encrypted. */
++int  np_path_new_key(uint8_t pub[64]);
+ int  np_path_on(void);
+ 
+ /* The title's P2P socket, or NULL. */
+diff --git b/libs/network/np_seal.c b/libs/network/np_seal.c
+new file mode 100644
+--- /dev/null
++++ b/libs/network/np_seal.c
+@@ -0,0 +1,194 @@
++/* ps3recomp - players' packets, encrypted and signed. See np_seal.h. */
++#include "np_seal.h"
++
++#include <stdlib.h>
++#include <string.h>
++
++#define MAGIC 0xE5      /* neither STUN (0x00-0x3F) nor a TURN channel (0x40-0x7F), nor 'N' of ours */
++
++int np_seal_is(const void* buf, uint32_t len) { return len > NP_SEAL_MORE && *(const uint8_t*)buf == MAGIC; }
++uint32_t np_seal_from(const void* buf)
++{
++    const uint8_t* p = (const uint8_t*)buf;
++    return (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
++}
++
++#if defined(_WIN32) && !defined(NP_SEAL_NONE)   /* NP_SEAL_NONE: a PC of before this, for the tests */
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <bcrypt.h>
++#pragma comment(lib, "bcrypt.lib")
++
++#define KEPT   256
++#define WINDOW 2048     /* counts are one PC's to everybody: 15 others take most of them */
++
++struct np_seal {
++    int      made, held;
++    uint8_t  pub[NP_SEAL_PUBLIC];
++    BCRYPT_KEY_HANDLE out, in;
++    uint64_t top, used;
++    uint64_t seen[WINDOW / 64];         /* a ring: bit count % WINDOW */
++};
++struct np_seals {
++    BCRYPT_ALG_HANDLE ecdh, aes;
++    BCRYPT_KEY_HANDLE own;
++    uint8_t  pub[NP_SEAL_PUBLIC];
++    uint64_t count, clock;
++    np_seal  with[KEPT];
++};
++typedef struct { BCRYPT_ECCKEY_BLOB h; uint8_t xy[NP_SEAL_PUBLIC]; } public_blob;
++
++static void drop(np_seal* s)
++{
++    if (s->out) BCryptDestroyKey(s->out);
++    if (s->in) BCryptDestroyKey(s->in);
++    SecureZeroMemory(s, sizeof(*s));
++}
++
++int np_seal_new(np_seals** at, uint8_t pub[NP_SEAL_PUBLIC])
++{
++    np_seals* me = *at;
++    public_blob b;
++    ULONG n;
++    if (!me && !(me = *at = (np_seals*)calloc(1, sizeof(*me)))) return 0;
++    for (int i = 0; i < KEPT; i++) drop(&me->with[i]);
++    if (me->own) BCryptDestroyKey(me->own);
++    me->own = NULL;
++    me->count = 0;
++    if (!me->ecdh && BCryptOpenAlgorithmProvider(&me->ecdh, BCRYPT_ECDH_P256_ALGORITHM, NULL, 0)) { me->ecdh = NULL; return 0; }
++    if (!me->aes) {
++        if (BCryptOpenAlgorithmProvider(&me->aes, BCRYPT_AES_ALGORITHM, NULL, 0)) { me->aes = NULL; return 0; }
++        if (BCryptSetProperty(me->aes, BCRYPT_CHAINING_MODE, (PUCHAR)BCRYPT_CHAIN_MODE_GCM, sizeof(BCRYPT_CHAIN_MODE_GCM), 0)) {
++            BCryptCloseAlgorithmProvider(me->aes, 0);
++            me->aes = NULL;
++            return 0;
++        }
++    }
++    if (BCryptGenerateKeyPair(me->ecdh, &me->own, 256, 0)) { me->own = NULL; return 0; }
++    if (BCryptFinalizeKeyPair(me->own, 0) || BCryptExportKey(me->own, NULL, BCRYPT_ECCPUBLIC_BLOB, (PUCHAR)&b, sizeof(b), &n, 0) || n != sizeof(b)) {
++        BCryptDestroyKey(me->own);
++        me->own = NULL;
++        return 0;
++    }
++    memcpy(me->pub, b.xy, NP_SEAL_PUBLIC);
++    memcpy(pub, b.xy, NP_SEAL_PUBLIC);
++    return 1;
++}
++
++/* One direction's key: SHA-256(1 | secret | label | from | to), the one-step
++ * derivation of NIST SP 800-56C. */
++static BCRYPT_KEY_HANDLE derive(np_seals* me, BCRYPT_SECRET_HANDLE z, const uint8_t* from, const uint8_t* to)
++{
++    static const char label[] = "slipstream players 1";
++    uint8_t one[4] = { 0, 0, 0, 1 }, info[sizeof(label) + 2 * NP_SEAL_PUBLIC], key[32];
++    BCRYPT_KEY_HANDLE k = NULL;
++    ULONG n = 0;
++    memcpy(info, label, sizeof(label));
++    memcpy(info + sizeof(label), from, NP_SEAL_PUBLIC);
++    memcpy(info + sizeof(label) + NP_SEAL_PUBLIC, to, NP_SEAL_PUBLIC);
++    BCryptBuffer b[3] = {
++        { sizeof(BCRYPT_SHA256_ALGORITHM), KDF_HASH_ALGORITHM, (PVOID)BCRYPT_SHA256_ALGORITHM },
++        { sizeof(one), KDF_SECRET_PREPEND, one },
++        { sizeof(info), KDF_SECRET_APPEND, info },
++    };
++    BCryptBufferDesc d = { BCRYPTBUFFER_VERSION, 3, b };
++    if (!BCryptDeriveKey(z, BCRYPT_KDF_HASH, &d, key, sizeof(key), &n, 0) && n == sizeof(key) &&
++        BCryptGenerateSymmetricKey(me->aes, &k, NULL, 0, key, sizeof(key), 0)) k = NULL;
++    SecureZeroMemory(key, sizeof(key));
++    return k;
++}
++
++np_seal* np_seal_with(np_seals* me, const uint8_t pub[NP_SEAL_PUBLIC])
++{
++    np_seal* s = NULL;
++    if (!me || !me->own || !memcmp(pub, me->pub, NP_SEAL_PUBLIC)) return NULL;
++    for (int i = 0; i < KEPT; i++)
++        if (me->with[i].made && !memcmp(me->with[i].pub, pub, NP_SEAL_PUBLIC)) { me->with[i].held++; return &me->with[i]; }
++    for (int i = 0; i < KEPT; i++) {        /* a free one, or the one let go longest ago */
++        np_seal* t = &me->with[i];
++        if (!t->made) { s = t; break; }
++        if (!t->held && (!s || t->used < s->used)) s = t;
++    }
++    if (!s) return NULL;
++    drop(s);
++
++    public_blob b = { { BCRYPT_ECDH_PUBLIC_P256_MAGIC, 32 } };
++    BCRYPT_KEY_HANDLE theirs = NULL;
++    BCRYPT_SECRET_HANDLE z = NULL;
++    memcpy(b.xy, pub, NP_SEAL_PUBLIC);
++    /* Refuses what is no point of the curve. */
++    if (!BCryptImportKeyPair(me->ecdh, NULL, BCRYPT_ECCPUBLIC_BLOB, &theirs, (PUCHAR)&b, sizeof(b), 0) &&
++        !BCryptSecretAgreement(me->own, theirs, &z, 0)) {
++        s->out = derive(me, z, me->pub, pub);
++        s->in = derive(me, z, pub, me->pub);
++    }
++    if (z) BCryptDestroySecret(z);
++    if (theirs) BCryptDestroyKey(theirs);
++    if (!s->out || !s->in) { drop(s); return NULL; }
++    memcpy(s->pub, pub, NP_SEAL_PUBLIC);
++    s->made = s->held = 1;
++    s->used = ++me->clock;
++    return s;
++}
++
++void np_seal_release(np_seal* s) { if (s && s->held) s->held--; }
++
++static int run(BCRYPT_KEY_HANDLE key, int close, const uint8_t* head, const uint8_t* in, uint32_t len, uint8_t* out, uint8_t* tag)
++{
++    BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO a;
++    uint8_t nonce[12] = {0};
++    ULONG n = 0;
++    memcpy(nonce + 6, head + 4, 6);
++    BCRYPT_INIT_AUTH_MODE_INFO(a);
++    a.pbNonce = nonce;
++    a.cbNonce = sizeof(nonce);
++    a.pbAuthData = (PUCHAR)head;
++    a.cbAuthData = NP_SEAL_HEAD;
++    a.pbTag = tag;
++    a.cbTag = 16;
++    return !(close ? BCryptEncrypt(key, (PUCHAR)in, len, &a, NULL, 0, out, len, &n, 0)
++                   : BCryptDecrypt(key, (PUCHAR)in, len, &a, NULL, 0, out, len, &n, 0)) && n == len;
++}
++
++uint32_t np_seal_close(np_seals* me, np_seal* s, uint32_t user, const void* buf, uint32_t len, uint8_t* out)
++{
++    if (!me || !s || !s->made || !len || user >> 24 || me->count >> 48) return 0;
++    const uint64_t c = ++me->count;
++    if (c >> 48) return 0;
++    s->used = ++me->clock;
++    out[0] = MAGIC;
++    for (int i = 0; i < 3; i++) out[1 + i] = (uint8_t)(user >> (16 - 8 * i));
++    for (int i = 0; i < 6; i++) out[4 + i] = (uint8_t)(c >> (40 - 8 * i));
++    if (!run(s->out, 1, out, (const uint8_t*)buf, len, out + NP_SEAL_HEAD, out + NP_SEAL_HEAD + len)) return 0;
++    return len + NP_SEAL_MORE;
++}
++
++int np_seal_open(np_seal* s, void* buf, uint32_t* len)
++{
++    uint8_t *p = (uint8_t*)buf, head[NP_SEAL_HEAD];
++    uint64_t c = 0;
++    if (!s || !s->made || !np_seal_is(buf, *len)) return 0;
++    const uint32_t n = *len - NP_SEAL_MORE;
++    for (int i = 0; i < 6; i++) c = c << 8 | p[4 + i];
++    /* One block of the ring is always ahead, so 64 fewer are remembered. */
++    if (!c || (c <= s->top && (s->top - c >= WINDOW - 64 || s->seen[c / 64 % (WINDOW / 64)] >> (c % 64) & 1))) return 0;
++    memcpy(head, p, sizeof(head));
++    if (!run(s->in, 0, head, p + NP_SEAL_HEAD, n, p + NP_SEAL_HEAD, p + NP_SEAL_HEAD + n)) return 0;
++    if (c > s->top) {       /* only now: a forged count must not push the window on */
++        uint64_t blocks = c / 64 - s->top / 64;
++        if (blocks > WINDOW / 64) blocks = WINDOW / 64;
++        for (uint64_t i = 0; i < blocks; i++) s->seen[(c / 64 - i) % (WINDOW / 64)] = 0;
++        s->top = c;
++    }
++    s->seen[c / 64 % (WINDOW / 64)] |= 1ull << (c % 64);
++    memmove(p, p + NP_SEAL_HEAD, n);
++    *len = n;
++    return 1;
++}
++#else   /* only the Windows port plays online so far */
++int      np_seal_new(np_seals** me, uint8_t pub[NP_SEAL_PUBLIC]) { (void)me; (void)pub; return 0; }
++np_seal* np_seal_with(np_seals* me, const uint8_t pub[NP_SEAL_PUBLIC]) { (void)me; (void)pub; return NULL; }
++void     np_seal_release(np_seal* s) { (void)s; }
++uint32_t np_seal_close(np_seals* me, np_seal* s, uint32_t user, const void* buf, uint32_t len, uint8_t* out) { (void)me; (void)s; (void)user; (void)buf; (void)len; (void)out; return 0; }
++int      np_seal_open(np_seal* s, void* buf, uint32_t* len) { (void)s; (void)buf; (void)len; return 0; }
++#endif
+diff --git b/libs/network/np_seal.h b/libs/network/np_seal.h
+new file mode 100644
+--- /dev/null
++++ b/libs/network/np_seal.h
+@@ -0,0 +1,47 @@
++/*
++ * ps3recomp - what players' PCs send each other, encrypted and signed.
++ *
++ * Each PC makes a key pair (ECDH, P-256) each time it signs in, and the service
++ * passes the public halves on over its own encrypted line. Any two PCs work out
++ * from them two keys, one a direction, that nobody else can: not a third in the
++ * room, and not the service either unless it handed out false public halves.
++ *
++ * A packet: 0xE5 | sender's number, 3 bytes | count, 6 bytes | AES-256-GCM of
++ * the rest | tag [16]. The first ten bytes are signed too. The count never
++ * repeats while a key pair lives, whoever a packet is for, and one that was
++ * seen or is long past is refused. The mathematics is Windows' own (CNG).
++ *
++ * Not thread-safe: np_path.c calls it under its lock.
++ */
++#ifndef PS3RECOMP_NP_SEAL_H
++#define PS3RECOMP_NP_SEAL_H
++
++#include <stdint.h>
++
++#define NP_SEAL_PUBLIC 64
++#define NP_SEAL_HEAD   10
++#define NP_SEAL_MORE   26       /* what a packet grows by */
++
++typedef struct np_seals np_seals;       /* one PC's key pair, and those it met */
++typedef struct np_seal np_seal;         /* one of those */
++
++/* A new key pair; everything from the last one is gone. *me starts as NULL.
++ * 0: this PC can't, and has no public half to show. */
++int np_seal_new(np_seals** me, uint8_t pub[NP_SEAL_PUBLIC]);
++
++/* The keys for the player who showed this public half: the same ones, with
++ * their counts, however often it is asked. NULL: it is no good. Released, they
++ * are kept until the room is needed. */
++np_seal* np_seal_with(np_seals* me, const uint8_t pub[NP_SEAL_PUBLIC]);
++void     np_seal_release(np_seal* s);
++
++/* 1 if it looks like such a packet; whom it says it is from. */
++int      np_seal_is(const void* buf, uint32_t len);
++uint32_t np_seal_from(const void* buf);
++
++/* out: len + NP_SEAL_MORE bytes. The length, or 0. */
++uint32_t np_seal_close(np_seals* me, np_seal* s, uint32_t user, const void* buf, uint32_t len, uint8_t* out);
++/* In place. 0: not theirs, changed on the way, or seen before. */
++int      np_seal_open(np_seal* s, void* buf, uint32_t* len);
++
++#endif
+diff --git a/libs/network/psnr/psnr.h b/libs/network/psnr/psnr.h
+--- a/libs/network/psnr/psnr.h
++++ b/libs/network/psnr/psnr.h
+@@ -76,7 +76,7 @@ enum {
+      *   RELAY_KEY       -                                -> RELAY_KEY_IS: server blob | user blob | secret blob | seconds u32
+      *   REACH_ME_AT     user u32 | ip [4] | port u16     -> OK, ROUTE to that player
+      * and ROUTE with PSNR_ROUTE_AT goes on: ip [4] | port u16 | that player's token u32
+-     * (with PSNR_ROUTE_PAIR: the token of us two, which both send and nobody else is told) */
++     * (with PSNR_ROUTE_KEY then: that player's public key [64], np_seal.h) */
+     PSNR_ENDPOINT          = 0x4A,
+     PSNR_RELAY_KEY         = 0x4B,
+     PSNR_REACH_ME_AT       = 0x4C,
+@@ -111,7 +111,7 @@ enum {
+     PSNR_STREAM_OFFER = 0xA6, PSNR_ROUTE = 0xA7
+ };
+ #define PSNR_ROUTE_AT           2   /* ROUTE flags: that player can be reached here */
+-#define PSNR_ROUTE_PAIR         4   /* ROUTE flags: the token is these two players' own */
++#define PSNR_ROUTE_KEY          8   /* ROUTE flags: all between us two is encrypted. 4 was a token for each pair, now unused */
+ #define PSNR_ENDPOINT_HIDDEN    1   /* ENDPOINT flags: only through a relay, by their own wish */
+ #define PSNR_ROUTE_STREAM_RELAY 1   /* ROUTE flags: streams to that player go through the relay */
+ 
+diff --git a/libs/network/tests/test_np_cloud.c b/libs/network/tests/test_np_cloud.c
+--- a/libs/network/tests/test_np_cloud.c
++++ b/libs/network/tests/test_np_cloud.c
+@@ -11,6 +11,7 @@
+  *   test_np_cloud hash                    the published examples of the hashes
+  *
+  * TEST_LOSS=n: n of 100 packets that go out are lost.
++ * TEST_SEALED=1: nothing a title says or np_path.c says for it may leave readable.
+  */
+ #define _CRT_SECURE_NO_WARNINGS
+ #include "../np_psnr.h"
+@@ -40,6 +41,14 @@ static char s_real[8][32];                     /* where packets truly came from
+ static int p2p_send(const void* buf, uint32_t len, const uint8_t ip[4], uint16_t port)
+ {
+     struct sockaddr_in a = {0};
++    if (getenv("TEST_SEALED")) {
++        const uint8_t* b = (const uint8_t*)buf;
++        for (uint32_t i = 0; i + 16 <= len; i++) {
++            int race = 1, stream = 1;
++            for (int k = 1; k < 16; k++) { race &= b[i + k] == b[i]; stream &= (uint8_t)(b[i + k] - b[i + k - 1]) == 7; }
++            if ((race && len > 500) || stream || !memcmp(b + i, "NPSP", 4) || !memcmp(b + i, "NPST", 4)) { printf("READABLE\n"); fflush(stdout); ExitProcess(9); }
++        }
++    }
+     if (s_loss && rand() % 100 < s_loss) return (int)len;
+     assert(ip[0] != 198);                      /* the made-up addresses never leave */
+     a.sin_family = AF_INET;
+@@ -241,7 +250,8 @@ static int web(const char* path, const char* body, size_t n)
+     int k = snprintf(q, sizeof(q), "%s %s HTTP/1.1\r\nHost: x\r\n%s%s%s%s\r\n", body ? "POST" : "GET", path, s_cookie[0] ? "Cookie: " : "",
+                      s_cookie, s_cookie[0] ? "\r\n" : "", body ? "Transfer-Encoding: chunked\r\n" : "");
+     send(s, q, k, 0);
+-    if (body) {
++    if (body && !n) send(s, "0\r\n\r\n", 5, 0);
++    else if (body) {
+         const size_t half = n / 2;
+         k = snprintf(q, sizeof(q), "%zx\r\n", half); send(s, q, k, 0); send(s, body, (int)half, 0);
+         Sleep(20);
+diff --git a/libs/network/tests/test_np_identity.c b/libs/network/tests/test_np_identity.c
+--- a/libs/network/tests/test_np_identity.c
++++ b/libs/network/tests/test_np_identity.c
+@@ -1,8 +1,8 @@
+ ﻿/*
+  * test_np_identity - the player name np_psnr_setup settles on.
+  *
+- *   clang-cl /I include /Fe:test_np_identity.exe libs/network/tests/test_np_identity.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_stream.c libs/network/np_stun.c ws2_32.lib
+- *   cc -std=gnu17 -I include -o test_np_identity libs/network/tests/test_np_identity.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_stream.c libs/network/np_stun.c
++ *   clang-cl /I include /Fe:test_np_identity.exe libs/network/tests/test_np_identity.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_seal.c libs/network/np_stream.c libs/network/np_stun.c ws2_32.lib
++ *   cc -std=gnu17 -I include -o test_np_identity libs/network/tests/test_np_identity.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_seal.c libs/network/np_stream.c libs/network/np_stun.c
+  */
+ #include "../psnr/psnr.c"
+ #include "../np_psnr.c"
+diff --git a/libs/network/tests/test_np_nat.c b/libs/network/tests/test_np_nat.c
+--- a/libs/network/tests/test_np_nat.c
++++ b/libs/network/tests/test_np_nat.c
+@@ -4,11 +4,12 @@
+  * that never answers to the relay. The socket is a fake sender that records
+  * what goes out.
+  *
+- *   clang-cl /I include /Fe:test_np_nat.exe libs/network/tests/test_np_nat.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_stream.c libs/network/np_stun.c ws2_32.lib
+- *   cc -std=gnu17 -I include -o test_np_nat libs/network/tests/test_np_nat.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_stream.c libs/network/np_stun.c
++ *   clang-cl /I include /Fe:test_np_nat.exe libs/network/tests/test_np_nat.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_seal.c libs/network/np_stream.c libs/network/np_stun.c ws2_32.lib
++ *   cc -std=gnu17 -I include -o test_np_nat libs/network/tests/test_np_nat.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_seal.c libs/network/np_stream.c libs/network/np_stun.c
+  */
+ #include "../psnr/psnr.c"
+ #include "../np_psnr.c"
++#include "../np_seal.h"
+ 
+ #include <assert.h>
+ #ifdef _WIN32
+@@ -235,45 +236,94 @@ int main(void)
+     np_stream_end(0);
+ #endif
+ 
+-    {   /* The service's way: a ping must carry what only we two were told. */
++#ifdef _WIN32
++    {   /* The service's way, with a player who has a key and one of before that. */
+         const uint8_t me[4] = { 198, 51, 100, 1 };
+-        uint8_t r[23] = { 0 }, ping[13];
++        uint8_t r[23 + NP_SEAL_PUBLIC] = { 0 }, ours[NP_SEAL_PUBLIC], b[64], at[4];
++        uint16_t aport;
++        np_seals *them = NULL, *third = NULL;
+         psnr_msg to = { PSNR_ROUTE, 0, r, sizeof(r) };
++        assert(np_path_new_key(ours) && np_seal_new(&them, r + 23));
++        np_seal* us = np_seal_with(them, ours);
+         np_path_begin(40, 0xAAAA, me, 0, "127.0.0.1", 9);
+         r[11] = 41;
+-        r[12] = PSNR_ROUTE_AT | PSNR_ROUTE_PAIR;
++        r[12] = PSNR_ROUTE_AT | PSNR_ROUTE_KEY;
+         memcpy(r + 13, cone, 4);
+         psnr_put16(r + 17, 40001);
+         psnr_put32(r + 19, 0xBBBB);
+         np_path_route(&to);
+-        r[11] = 42;                         /* an older PC: everybody's token */
++        r[11] = 42;
+         r[12] = PSNR_ROUTE_AT;
+         memcpy(r + 13, sym, 4);
+         psnr_put32(r + 19, 0xCCCC);
++        to.len = 23;
+         np_path_route(&to);
+         s_nsent = 0;
+         np_path_tick();
+-        int seen = 0;
++        int sealed = 0, plain = 0;
+         for (int i = 0; i < s_nsent; i++) {
+-            if (s_sent[i].len != 13 || memcmp(s_sent[i].pkt, "NPSP", 4)) continue;
+-            assert(psnr_get32(s_sent[i].pkt + 5) == 40);
+-            assert(psnr_get32(s_sent[i].pkt + 9) == (memcmp(s_sent[i].ip, cone, 4) ? 0xAAAA : 0xBBBB));
+-            seen++;
+-        }
+-        assert(seen == 2);
+-        const uint32_t tries[2] = { 0xAAAA, 0xBBBB };   /* a third in the room knows the first at most */
+-        for (int i = 0; i < 2; i++) {
+-            uint8_t at[4] = { 203, 0, 113, 99 };
+-            uint16_t aport = 6000;
+-            memcpy(ping, "NPSP\x01", 5);
+-            psnr_put32(ping + 5, 41);
+-            psnr_put32(ping + 9, tries[i]);
+-            len = 13;
+-            s_nsent = 0;
+-            assert(np_psnr_p2p_filter(ping, &len, at, &aport) == 1 && s_nsent == i);
++            if (!memcmp(s_sent[i].ip, cone, 4)) {
++                uint32_t n = (uint32_t)s_sent[i].len;
++                assert(np_seal_from(s_sent[i].pkt) == 40 && np_seal_open(us, s_sent[i].pkt, &n) && n == 13 && !memcmp(s_sent[i].pkt, "NPSP\x01", 5));
++                sealed++;
++            }
++            if (!memcmp(s_sent[i].ip, sym, 4)) { assert(!memcmp(s_sent[i].pkt, "NPSP\x01", 5)); plain++; }
+         }
++        assert(sealed == 1 && plain == 1);
++
++#define HEAR(ip, prt, n) (memcpy(at, ip, 4), aport = (prt), len = (n), s_nsent = 0, np_psnr_p2p_filter(b, &len, at, &aport))
++#define PING(kind, tok) (memcpy(b, "NPSP", 4), b[4] = (kind), psnr_put32(b + 5, 41), psnr_put32(b + 9, tok))
++        /* Unsigned, with the right token, from the right place: not from who can sign. */
++        PING(2, 0xBBBB);
++        assert(HEAR(cone, 40001, 13) == 1);
++        np_path_send(41, "race", 4);
++        assert(s_nsent == 0);                                   /* not reached yet: nothing goes */
++        /* A third player, whom the service gave a key too, signs as 41. */
++        uint8_t pub3[NP_SEAL_PUBLIC], in[64];
++        assert(np_seal_new(&third, pub3));
++        PING(2, 0xBBBB);
++        memcpy(in, b, 13);
++        assert(np_seal_close(third, np_seal_with(third, ours), 41, in, 13, b) == 39 && HEAR(cone, 40001, 39) == 1);
++        np_path_send(41, "race", 4);
++        assert(s_nsent == 0);
++        /* They themselves. */
++        assert(np_seal_close(them, us, 41, in, 13, b) == 39);
++        assert(HEAR(cone, 40001, 39) == 1);
++        np_path_send(41, "race", 4);
++        assert(s_nsent == 1 && s_sent[0].len == 4 + NP_SEAL_MORE && memcmp(s_sent[0].pkt + 10, "race", 4));
++        /* Their race packet comes through once, voice does not reach the title, unsigned ones are nobody's. */
++        assert(np_seal_close(them, us, 41, "car", 3, b) == 29);
++        memcpy(in, b, 29);
++        assert(HEAR(cone, 40001, 29) == 0 && len == 3 && !memcmp(b, "car", 3) && np_path_user(at) == 41);
++        memcpy(b, in, 29);
++        assert(HEAR(cone, 40001, 29) == 1);
++        memcpy(b, "car", 3);
++        assert(HEAR(cone, 40001, 3) == 1);
++        s_voice_from = 0;
++        assert(np_seal_close(them, us, 41, "PSVC45678901", 12, b) == 38 && HEAR(cone, 40001, 38) == 1 && s_voice_from == 41);
++        s_voice_from = 0;
++        memcpy(b, "PSVC45678901", 12);
++        assert(HEAR(cone, 40001, 12) == 1 && !s_voice_from);
++        /* The older one: as before, and the service cannot be made to take a key back. */
++        memcpy(b, "car", 3);
++        assert(HEAR(sym, 40001, 3) == 0 && np_path_user(at) == 42);
++        r[11] = 41;
++        np_path_route(&to);
++        memcpy(b, "car", 3);
++        assert(HEAR(cone, 40001, 3) == 1);
++        /* A key that is none: silence, not an open line. */
++        r[11] = 43;
++        r[12] = PSNR_ROUTE_AT | PSNR_ROUTE_KEY;
++        r[16] = 77;
++        memset(r + 23, 0, NP_SEAL_PUBLIC);
++        to.len = sizeof(r);
++        np_path_route(&to);
++        s_nsent = 0;
++        np_path_tick();
++        for (int i = 0; i < s_nsent; i++) assert(s_sent[i].ip[3] != 77);
+         np_path_end();
+     }
++#endif
+ 
+     /* The socket closes: nothing more goes out. */
+     np_psnr_set_p2p_sender(NULL);
+diff --git a/libs/network/tests/test_np_online.c b/libs/network/tests/test_np_online.c
+--- a/libs/network/tests/test_np_online.c
++++ b/libs/network/tests/test_np_online.c
+@@ -6,8 +6,8 @@
+  * psnr client. Needs PSNR_SERVER; Project Slipstream's
+  * scripts/test/online_server.py starts one and runs this.
+  *
+- *   clang-cl /I include /Fe:test_np_online.exe libs/network/tests/test_np_online.c libs/network/sceNpBasic.c libs/network/np_psnr.c libs/network/psnr/psnr.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_stream.c libs/network/np_stun.c ws2_32.lib
+- *   cc -std=gnu17 -I include -o test_np_online libs/network/tests/test_np_online.c libs/network/sceNpBasic.c libs/network/np_psnr.c libs/network/psnr/psnr.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_stream.c libs/network/np_stun.c
++ *   clang-cl /I include /Fe:test_np_online.exe libs/network/tests/test_np_online.c libs/network/sceNpBasic.c libs/network/np_psnr.c libs/network/psnr/psnr.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_seal.c libs/network/np_stream.c libs/network/np_stun.c ws2_32.lib
++ *   cc -std=gnu17 -I include -o test_np_online libs/network/tests/test_np_online.c libs/network/sceNpBasic.c libs/network/np_psnr.c libs/network/psnr/psnr.c libs/network/net_guard.c libs/network/np_cloud.c libs/network/np_path.c libs/network/np_seal.c libs/network/np_stream.c libs/network/np_stun.c
+  */
+ #include "../sceNpMatching2.c"
+ #include "ps3emu/guest_call.h"
+diff --git b/libs/network/tests/test_np_seal.c b/libs/network/tests/test_np_seal.c
+new file mode 100644
+--- /dev/null
++++ b/libs/network/tests/test_np_seal.c
+@@ -0,0 +1,110 @@
++/*
++ * test_np_seal - np_seal.c: three PCs, and all that must not get through.
++ * Build and run from the repo root, on Windows:
++ *
++ *   clang-cl /I include /Fe:test_np_seal.exe libs/network/tests/test_np_seal.c
++ */
++#include "../np_seal.c"
++
++#undef NDEBUG
++#include <assert.h>
++#include <stdio.h>
++
++static uint8_t pub[3][NP_SEAL_PUBLIC];
++static np_seals* pc[3];
++
++static uint32_t from(int i, np_seal* s, const char* what, uint8_t* out) { return np_seal_close(pc[i], s, 100 + (uint32_t)i, what, (uint32_t)strlen(what), out); }
++static int opens(np_seal* s, const uint8_t* p, uint32_t n, const char* what)
++{
++    uint8_t b[256];
++    memcpy(b, p, n);
++    return np_seal_open(s, b, &n) && n == strlen(what) && !memcmp(b, what, n);
++}
++
++int main(void)
++{
++    static uint8_t m[4000][64];
++    uint8_t p[256], q[256], bad[NP_SEAL_PUBLIC];
++    for (int i = 0; i < 3; i++) assert(np_seal_new(&pc[i], pub[i]) == 1);
++    assert(memcmp(pub[0], pub[1], NP_SEAL_PUBLIC));
++    np_seal *ab = np_seal_with(pc[0], pub[1]), *ba = np_seal_with(pc[1], pub[0]);
++    np_seal *cb = np_seal_with(pc[2], pub[1]), *bc = np_seal_with(pc[1], pub[2]), *ac = np_seal_with(pc[0], pub[2]);
++    assert(ab && ba && cb && bc && ac && np_seal_with(pc[0], pub[1]) == ab);
++
++    /* there and back; nothing of it can be read on the way */
++    uint32_t n = from(0, ab, "left, then the hairpin", p);
++    assert(n == 22 + NP_SEAL_MORE && np_seal_is(p, n) && np_seal_from(p) == 100);
++    for (uint32_t i = 0; i + 4 <= n; i++) assert(memcmp(p + i, "left", 4) && memcmp(p + i, "pin", 3));
++    assert(!opens(ab, p, n, "left, then the hairpin"));             /* sent back to who wrote it */
++    assert(!opens(bc, p, n, "left, then the hairpin"));             /* as if a third had written it */
++    for (uint32_t i = 0; i < n; i++)                                /* one bit changed, anywhere */
++        for (int bit = 0; bit < 8; bit++) {
++            memcpy(q, p, n);
++            q[i] ^= (uint8_t)(1 << bit);
++            assert(!opens(ba, q, n, "left, then the hairpin"));
++        }
++    for (uint32_t i = 0; i < n; i++) assert(!opens(ba, p, i, "left, then the hairpin"));    /* cut short */
++    assert(opens(ba, p, n, "left, then the hairpin"));              /* none of which did any harm */
++    assert(!opens(ba, p, n, "left, then the hairpin"));             /* seen already */
++
++    /* a third in the room cannot write as another */
++    n = np_seal_close(pc[2], cb, 100, "I am PC 0", 9, p);
++    assert(n && np_seal_from(p) == 100 && !opens(ba, p, n, "I am PC 0"));
++
++    /* no count twice, whoever it is for */
++    from(0, ab, "x", p);
++    from(0, ac, "x", q);
++    assert(memcmp(p + 4, q + 4, 6));
++
++    /* out of order and late, each once */
++    for (int i = 0; i < 4000; i++) assert(from(0, ab, "packet", m[i]) == 6 + NP_SEAL_MORE);
++    for (int i = 1; i < 1500; i += 2) assert(opens(ba, m[i], 32, "packet"));
++    for (int i = 1498; i >= 0; i -= 2) assert(opens(ba, m[i], 32, "packet"));
++    for (int i = 0; i < 1500; i++) assert(!opens(ba, m[i], 32, "packet"));
++    assert(opens(ba, m[3999], 32, "packet"));
++    assert(!opens(ba, m[1700], 32, "packet") && opens(ba, m[2100], 32, "packet") && !opens(ba, m[2100], 32, "packet"));
++
++    /* let go and met again: what was seen stays seen */
++    np_seal_release(ba);
++    assert(np_seal_with(pc[1], pub[0]) == ba && !opens(ba, m[3999], 32, "packet") && opens(ba, m[3998], 32, "packet"));
++
++    /* keys that are none, and one's own */
++    memset(bad, 0, sizeof(bad));
++    assert(!np_seal_with(pc[0], bad));
++    memcpy(bad, pub[1], sizeof(bad));
++    bad[40] ^= 1;
++    assert(!np_seal_with(pc[0], bad) && !np_seal_with(pc[0], pub[0]));
++
++    /* a new key pair: the old packets are worth nothing */
++    n = from(0, ab, "old", p);
++    assert(np_seal_new(&pc[1], pub[1]) == 1 && !opens(ba, p, n, "old"));
++    ba = np_seal_with(pc[1], pub[0]);
++    assert(ba && !opens(ba, p, n, "old"));
++
++    /* more PCs than are kept: who is held stays */
++    np_seals* other = NULL;
++    for (int i = 0; i < KEPT + 20; i++) {
++        uint8_t k[NP_SEAL_PUBLIC];
++        assert(np_seal_new(&other, k) == 1);
++        np_seal* s = np_seal_with(pc[1], k);
++        assert(s && s != ba);
++        np_seal_release(s);
++    }
++    ab = np_seal_with(pc[0], pub[1]);
++    n = from(0, ab, "still here", p);
++    assert(opens(ba, p, n, "still here"));
++
++    /* what it costs */
++    LARGE_INTEGER f, a, b;
++    static uint8_t race[1000], out[1000 + NP_SEAL_MORE];
++    QueryPerformanceFrequency(&f);
++    QueryPerformanceCounter(&a);
++    for (int i = 0; i < 20000; i++) {
++        n = np_seal_close(pc[0], ab, 100, race, sizeof(race), out);
++        assert(np_seal_open(ba, out, &n));
++    }
++    QueryPerformanceCounter(&b);
++    printf("%.1f us for a packet of 1000 bytes, there and back\n", (double)(b.QuadPart - a.QuadPart) * 1e6 / (double)f.QuadPart / 20000);
++    printf("test_np_seal: all passed\n");
++    return 0;
++}

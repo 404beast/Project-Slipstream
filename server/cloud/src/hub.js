@@ -28,7 +28,7 @@ const FRIEND_CHANGED = 0xA0, MEMBER_JOINED = 0xA1, MEMBER_LEFT = 0xA2, ROOM_DATA
   LOBBY_MEMBER_OUT = 0xAC, LOBBY_MEMBER_DATA = 0xAD, LOBBY_CHAT_MSG = 0xAE, USER_MSG = 0xAF;
 
 const ROUTE_AT = 2;                     // ROUTE flag: this is where that player can be reached
-const ROUTE_PAIR = 4;                   // ROUTE flag: the token is these two players' own, and nobody else has it
+const ROUTE_KEY = 8;                    // ROUTE flag: that player's public key follows, and the two PCs encrypt all between them
 const HIDDEN = 1;                       // ENDPOINT flag: only through the relay, on their own wish
 const FLAG_CLOSED = 0x40000000;
 const NOTHING = new Uint8Array(0);
@@ -37,9 +37,9 @@ const LOBBIES = 4, LOBBY_SLOTS = 64;
 const MAX_PLAYERS = 5000, MAX_ROOMS = 1000, MAX_PER_ADDRESS = 8, MAX_NEW_NAMES = 5;
 const MAX_MESSAGE = 1 << 20;
 // Cloudflare keeps at most 16384 bytes with a connection; these stay below that together.
-const MAX_SHARED = 4096, MAX_OWN = 1024, MAX_SMALL = 512, MAX_NAMES = 90, MAX_PAIRS = 16;
+const MAX_SHARED = 4096, MAX_OWN = 1024, MAX_SMALL = 512, MAX_NAMES = 90;
 const NAME = /^[A-Za-z][A-Za-z0-9_-]{2,15}$/;
-const KEY = /^[0-9a-f]{64}$/;
+const KEY = /^[0-9a-f]{64}$/, PUBLIC = /^[0-9a-f]{128}$/;
 
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const parts4 = ip => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) ? ip.split('.').map(Number) : null;
@@ -282,10 +282,10 @@ export class Hub {
       return refuse(E.LIMIT);
     let id;     // 17 bits: the players' PCs make an address of it (np_psnr.c)
     do id = 1 + this.random() % 0x1FFFE; while (this.players.has(id));
-    // token: with it a player's PC proves to those in the room that a packet is this player's. Everybody in the room
-    // knows it, so where both PCs can (pair), two players get one of their own instead: pairToken.
+    // token: with it a player's PC proves to those in the room that a packet is this player's.
+    // Everybody in the room knows it, so PCs that can go by each other's public key instead (np_seal.c in the runtime).
     const p = this.ready({ ws, id, no, token: this.random() || 1, name: who.name, addr: who.addr, friends: names(who.friends), blocked: names(who.blocked), at: null,
-      room: null, seat: null, desk: null, info: NOTHING, presence: NOTHING, said: '', watches: false, match: null, pair: !!who.pair, pairs: {} });
+      room: null, seat: null, desk: null, info: NOTHING, presence: NOTHING, said: '', watches: false, match: null, pub: PUBLIC.test(who.pub || '') ? Uint8Array.from(who.pub.match(/../g), h => parseInt(h, 16)) : NOTHING });
     this.keep(p);
     const [host, port] = (this.env.STUN || 'stun.cloudflare.com:3478').split(':');
     // HELLO_ACK, then what only this service says: STUN server, player number.
@@ -403,15 +403,8 @@ export class Hub {
 
   /** Tell viewer how to reach p, and how to know that it is p. */
   route(viewer, p, at = this.endpoint(viewer, p)) {
-    const own = viewer.pair && p.pair && p.room.slots <= MAX_PAIRS;     // the game's rooms hold 16; more would be too much to keep
-    this.push(viewer, ROUTE, join(u64(p.room.id), u32(p.id), u8(ROUTE_AT | (own ? ROUTE_PAIR : 0)), at, u32(own ? this.pairToken(viewer, p) : p.token)));
-  }
-
-  /** What only these two know, so that a third in the room cannot pass for one of them. Kept with the one of the lower number. */
-  pairToken(a, b) {
-    const [low, high] = a.id < b.id ? [a, b] : [b, a];
-    if (!low.pairs[high.id]) { low.pairs[high.id] = this.random() || 1; this.keep(low); }
-    return low.pairs[high.id];
+    const both = viewer.pub.length && p.pub.length;
+    this.push(viewer, ROUTE, join(u64(p.room.id), u32(p.id), u8(ROUTE_AT | (both ? ROUTE_KEY : 0)), at, u32(p.token), both ? p.pub : NOTHING));
   }
 
   /** An address a player gives as their own. Who comes from the internet can only name one there: others' PCs send to it. */
@@ -526,9 +519,7 @@ export class Hub {
     const id = p.seat.id;
     room.members.delete(id);
     p.room = p.seat = null;
-    p.pairs = {};
     this.keep(p);
-    this.each(room, q => { if (q.pairs[p.id]) { delete q.pairs[p.id]; this.keep(q); } });
     if (!room.members.size) this.rooms.delete(room.id);
     else {
       if (room.owner === id) {

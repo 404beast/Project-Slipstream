@@ -2,6 +2,32 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-27 - Races and voice between players encrypted and signed; a needless loss of the way fixed
+
+- **Symptom.** With the `https://` service, what went from PC to PC could be read on the way, and
+  whoever knew two players' addresses and ports could forge a packet.
+- **Fix.** Each PC makes a key pair at sign-in, the service passes on the public halves, and all between
+  two players (races, voice, streams, pings, also through a relay) is encrypted and signed with keys only
+  they have: `docs/plan-multiplayer.md`, "Encryption". It replaces the token for each pair of the
+  entry "Online play made safer", which was 32 bits and sent in the clear. An older game still
+  plays with a new one, unencrypted; the log says which it is.
+- **Second fault, found by the test.** `np_path_tick` read the clock and then waited for its lock. A
+  packet heard in between made "how long ago" negative, which is a huge number unsigned: "nothing
+  heard for 20 s" and at once "asking for a relay". Races went without a way for a moment, and a
+  stream could be given up after 15 s. It was there before (the test failed in 5 of 160 meetings); the
+  lock being held a little longer made it more frequent. The clock is read under the lock now, and
+  less than no time counts as none: 240 of 240.
+- **Checked.** `test_np_seal.c` (every bit of a packet changed, cut short, sent twice, late, sent back, by
+  a third; keys that are none), `test_np_nat.c`, `online_cloud.mjs`, `online_cloud_client.mjs`, which now looks
+  at each packet that leaves for something readable (and finds it with an older version) and
+  has an older host and an older guest. 0.8 us for a packet of 1000 bytes, there and back.
+- **Not checked.** A race in the game, two PCs over the internet, Cloudflare's own runtime.
+- **Known limits.** Self-hosted servers: as before, nothing is encrypted. Whoever runs the service
+  could hand out false keys. How many packets go, when, how large and between which addresses stays visible.
+- **Files:** runtime `libs/network/np_seal.c`, `.h` (new), `np_path.c`, `.h`, `np_cloud.c`, `psnr/psnr.h`, tests
+  (`patches/incremental/gt6-online-seal.patch`, main patch refreshed); `server/cloud/src/hub.js`,
+  `worker.js`, `server/cloud/local/local.mjs`; `scripts/test/online_*`; docs.
+
 ## 2026-12-27 - Fixed: a grey screen after the intro texts until Cross is pressed
 
 - **Symptom.** After the copyright and warning texts: plain dark grey, 60 fps, no sound, until

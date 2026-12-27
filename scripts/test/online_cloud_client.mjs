@@ -18,11 +18,12 @@ const arg = (n, other) => { const i = process.argv.indexOf(`--${n}`); return i <
 const runtime = path.resolve(arg('runtime', path.join(ROOT, '../ps3recomp-slipstream')));
 const clang = existsSync('C:/Program Files/LLVM/bin/clang.exe') ? 'C:/Program Files/LLVM/bin/clang.exe' : 'clang';
 const folder = arg('keep') || mkdtempSync(path.join(tmpdir(), 'slipstream-cloud-'));
-const exe = path.join(folder, 'test_np_cloud.exe'), net = path.join(runtime, 'libs/network');
+const exe = path.join(folder, 'test_np_cloud.exe'), before = path.join(folder, 'test_np_cloud_before.exe'), net = path.join(runtime, 'libs/network');
 
-execFileSync(clang, ['-std=gnu17', '-g', '-O1', '-fsanitize=undefined', '-fsanitize-trap=undefined', '-w', '-D_CRT_SECURE_NO_WARNINGS',
-  '-I', path.join(runtime, 'include'), '-o', exe, path.join(net, 'tests/test_np_cloud.c'),
-  ...['np_psnr.c', 'np_cloud.c', 'np_path.c', 'np_stream.c', 'np_stun.c', 'net_guard.c', 'psnr/psnr.c'].map(f => path.join(net, f)), '-lws2_32'], { stdio: 'inherit' });
+// The second as the game was before players' packets were encrypted: the two still meet.
+for (const [to, ...more] of [[exe], [before, '-DNP_SEAL_NONE']]) execFileSync(clang, [...more, '-std=gnu17', '-g', '-O1', '-fsanitize=undefined', '-fsanitize-trap=undefined', '-w', '-D_CRT_SECURE_NO_WARNINGS',
+  '-I', path.join(runtime, 'include'), '-o', to, path.join(net, 'tests/test_np_cloud.c'),
+  ...['np_psnr.c', 'np_cloud.c', 'np_path.c', 'np_seal.c', 'np_stream.c', 'np_stun.c', 'net_guard.c', 'psnr/psnr.c'].map(f => path.join(net, f)), '-lws2_32'], { stdio: 'inherit' });
 
 // --cloudflare FOLDER: against Cloudflare's own runtime, from an `npm install wrangler` in FOLDER.
 const host = arg('cloudflare') ? await cloudflare(arg('cloudflare')) : local, start = host.start;
@@ -30,7 +31,7 @@ process.on('exit', () => host.stop?.());
 const running = new Set();
 function player(service, args, env, key) {
   if (service.test && args[1]) args[1] += `_${service.test}`;          // which object it talks to
-  const p = spawn(exe, args, { env: { ...process.env, PS3_NET_ONLINE: '1', PSNR_SERVER: `http://127.0.0.1:${service.port}`, PS3_NP_PLAYER_KEY: key.repeat(64), ...env } });
+  const p = spawn(env.BEFORE ? before : exe, args, { env: { ...process.env, PS3_NET_ONLINE: '1', PSNR_SERVER: `http://127.0.0.1:${service.port}`, PS3_NP_PLAYER_KEY: key.repeat(64), ...env } });
   running.add(p);
   p.text = '';
   p.stdout.on('data', d => { p.text += d; });
@@ -45,6 +46,7 @@ function player(service, args, env, key) {
 
 let ports = 41000 + process.pid % 500 * 20;
 async function meet(name, { host = {}, guest = {}, options = {}, swap = false }, check) {
+  if (!host.BEFORE && !guest.BEFORE) { host = { ...host, TEST_SEALED: '1' }; guest = { ...guest, TEST_SEALED: '1' }; }
   const s = await start({ port: 0, ...options }), pa = ports++, pb = ports++;
   try {
     // The one with the lower number asks for the relay: let either be the host.
@@ -58,6 +60,8 @@ async function meet(name, { host = {}, guest = {}, options = {}, swap = false },
     await s.refresh?.();
     assert(!s.count.faults, `${name}: the service had errors`);
     const from = p => /FROM (.*)/.exec(p.text)[1].split(/\s+/).map(Number);
+    const old = host.BEFORE || guest.BEFORE;
+    for (const p of [h, g]) assert.match(p.text, old ? /player \d+: .*, not encrypted/ : /player \d+: .*, encrypted/);
     check({ s, h, g, pa, pb, hostSaw: from(h), guestSaw: from(g) });
     console.log(`${name.padEnd(34)} ${/REACHED.*/.exec(g.text)[0].trim()}; ${/STREAM.*/.exec(g.text)[0].trim()}; ` +
       `${s.count.messages} messages; ${s.stand.stats.relayedIn + s.stand.stats.relayedOut} packets relayed ${process.argv.includes("--kinds") ? JSON.stringify(s.count.kinds) : ""}`);
@@ -84,6 +88,8 @@ try {
   const all = await Promise.allSettled([
     web(),
     meet('direct', {}, direct),
+    meet('an older host', { host: { BEFORE: '1' } }, direct),
+    meet('an older guest', { guest: { BEFORE: '1' } }, direct),
     meet('direct, one packet in five lost', { host: { TEST_LOSS: '20' }, guest: { TEST_LOSS: '20' } }, ({ s }) => assert.equal(s.count.messages <= 12, true)),
     meet('the host hides', { host: { PS3_NET_HIDE: '1' } }, r => { relayed(r); assert(!r.guestSaw.includes(r.pa), 'the guest saw where the host is'); }),
     meet('the guest hides', { guest: { PS3_NET_HIDE: '1' } }, r => { relayed(r); assert(!r.hostSaw.includes(r.pb), 'the host saw where the guest is'); }),

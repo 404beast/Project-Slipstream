@@ -206,30 +206,30 @@ async function everything(evict) {
   assert.deepEqual([...(await b.hears(0xAC)).slice(8)], [0, 2]);
 
   // blocking counts for everybody in a room, not its owner alone: inside, players learn each other's address
-  const n = await open('Ned', KEY(7), { ...at(7), 'X-Slipstream-Blocked': 'moe', 'X-Slipstream-Pair': '1' });
+  const n = await open('Ned', KEY(7), { ...at(7), 'X-Slipstream-Blocked': 'moe', 'X-Slipstream-Public': '1'.repeat(128) });
   const hall = (await d.ok(0x10, newRoom(8))).slice(0, 8);
   assert.equal(await found(c), 1);
   await n.ok(0x12, join(hall, blob(enc(''))));
   assert.equal(await found(c), 0);
   await c.no(0x12, join(hall, blob(enc(''))), 4);
 
-  // what proves a packet to be a player's: two PCs that can have a secret of their own, which no third one is told
-  const tokens = async (p, count) => { const all = {}; for (let i = 0; i < count; i++) { const v = await p.hears(0xA7); all[new Reader(v.slice(8, 12)).u32()] = [v[12], String(v.slice(19))]; } return all; };
+  // two PCs that can encrypt what they send each other are told the other's public key, and only those two
+  const PUB = n => String(n).repeat(128), hex = b => Buffer.from(b).toString('hex');
+  const routes = async (p, count) => { const all = {}; for (let i = 0; i < count; i++) { const v = await p.hears(0xA7); all[new Reader(v.slice(8, 12)).u32()] = [v[12], hex(v.slice(23))]; } return all; };
   for (const p of [b, d, n]) p.pushes.length = 0;
-  const o = await open('Otto', KEY(9), { ...at(8), 'X-Slipstream-Pair': '1' }), g = await open('Gil', KEY(9), { ...at(9), 'X-Slipstream-Pair': '1' });
+  const o = await open('Otto', KEY(9), { ...at(8), 'X-Slipstream-Public': PUB(2) }), g = await open('Gil', KEY(9), { ...at(9), 'X-Slipstream-Public': PUB(3) });
+  const odd = await open('Odd', KEY(9), { ...at(10), 'X-Slipstream-Public': PUB('z') });             // no key at all: an older one
   await o.ok(0x12, join(hall, blob(enc(''))));
   await g.ok(0x12, join(hall, blob(enc(''))));
-  const [tn, to, tg, td] = [await tokens(n, 2), await tokens(o, 3), await tokens(g, 3), await tokens(d, 2)];
-  assert.deepEqual([tn[o.id], tn[g.id], to[g.id]], [to[n.id], tg[n.id], tg[o.id]]);
-  assert.equal(new Set([tn[o.id], tn[g.id], to[g.id]].map(x => x[1])).size, 3);
-  assert.deepEqual([tn[o.id][0], td[o.id][0], to[d.id][0]], [6, 2, 2]);   // Lisa's PC is an older one: as before
-  assert(!Object.values(td).some(x => [tn[o.id][1], tn[g.id][1], to[g.id][1]].includes(x[1])));
+  await odd.ok(0x12, join(hall, blob(enc(''))));
+  const [tn, to, tg, td, tx] = [await routes(n, 3), await routes(o, 4), await routes(g, 4), await routes(d, 3), await routes(odd, 4)];
+  assert.deepEqual([tn[o.id], tn[g.id], to[n.id], to[g.id], tg[o.id]], [[10, PUB(2)], [10, PUB(3)], [10, PUB(1)], [10, PUB(3)], [10, PUB(2)]]);
+  assert.deepEqual([td[o.id], to[d.id], to[odd.id], tx[o.id]], Array(4).fill([2, '']));               // Lisa's PC is an older one, too
   await o.ok(0x4A, place(8, 4000, '10.0.0.8'));
-  assert.deepEqual((await tokens(n, 1))[o.id], tn[o.id]);                // still the same one
-  await o.ok(0x13, hall);
-  for (const p of [n, o]) p.pushes.length = 0;
-  await o.ok(0x12, join(hall, blob(enc(''))));
-  assert.notEqual((await tokens(n, 1))[o.id][1], tn[o.id][1]);           // a new one each time they meet
+  assert.deepEqual([(await routes(n, 1))[o.id], (await routes(d, 1))[o.id]], [[10, PUB(2)], [2, '']]);
+  await o.ok(0x4C, join(u32(n.id), ip4('203.0.113.5'), u16(4444)));                                   // also with a relay's address
+  assert.deepEqual((await routes(n, 1))[o.id], [10, PUB(2)]);
+  odd.close();
 
   // nobody has race packets sent to where no player can be
   for (const ip of ['0.0.0.0', '10.0.0.1', '127.0.0.1', '224.0.0.1', '255.255.255.255']) {
@@ -308,7 +308,7 @@ async function everything(evict) {
   await h.ask('ranking.update', { board_id: 77, score: 'fast' }, 403);
   await h.ask('raceumpire.putResult', { world_id: 'w', my_time: 5000 });
   assert.deepEqual(attrs(await b.ask('raceumpire.putResult', { world_id: 'w', my_time: 4000 }), 'raceumpire').map(x => [x.rank, x.user_no]), [['1', String(b.number)], ['2', String(h.number)]]);
-  assert.equal(attrs(await h.ask('profile.getuserstatisticsall'), 'user_statistics')[0].user_count, '8');
+  assert.equal(attrs(await h.ask('profile.getuserstatisticsall'), 'user_statistics')[0].user_count, '9');
   await h.ask('photo.upload', {}, 403);
   assert((await h.ask('__proto__')).includes('<result>0</result>'));
   assert((await h.ask('no.such')).includes('<result>0</result>'));
@@ -373,7 +373,7 @@ async function everything(evict) {
   await d.ok(0x10, join(u8(64), u32(0), blob(new Uint8Array(4096)), blob(new Uint8Array(4096)), blob(new Uint8Array(1024))));    // as much as can
   const many = c => Array.from({ length: 120 }, (_, i) => `${c}${i}`.padEnd(16, 'x')).join();
   const most = async (n, name, ip) => {                                  // two whose every field is full still fit
-    const p = await open(name, KEY(n), { ...at(ip), 'X-Slipstream-Friends': many('f'), 'X-Slipstream-Blocked': many('b'), 'X-Slipstream-Pair': '1' });
+    const p = await open(name, KEY(n), { ...at(ip), 'X-Slipstream-Friends': many('f'), 'X-Slipstream-Blocked': many('b'), 'X-Slipstream-Public': 'a'.repeat(128) });
     await p.ok(0x41, join(u64(3), blob(new Uint8Array(1024))));
     await p.ok(0x46, blob(new Uint8Array(1024)));
     await p.ok(0x49, blob(new Uint8Array(512)));
