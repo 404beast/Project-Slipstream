@@ -17,8 +17,9 @@
  * Keys, through cellPad's g_pad_extra_hook (port 0, over a controller too):
  *   throttle / brake / steer (W S A D): in a race the game's accelerate and
  *            brake (Cross and Square, or R2 and L2 under Modern controls)
- *            and the left stick, steering eased in over GT6_KBM_STEER_MS
- *            (default 110, 0 instant); in menus the d-pad. A key still held
+ *            and the left stick, at once: the game eases the wheels itself.
+ *            GT6_KBM_STEER_MS=<ms> eases the stick as well (110 before,
+ *            which came on top); in menus the d-pad. A key still held
  *            when a menu opens does nothing there until it is let go
  *   look (I K J L): the right stick
  *   Escape: Start in a race (pause, and again to resume), Circle elsewhere
@@ -118,7 +119,7 @@ bool s_race_known;   /* the port can tell a race (GT6_SCREEN_ROLES); else the ke
 int s_race_ms = 15000;
 std::atomic<uint64_t> s_drove_at{0};
 double s_scale = 1.0;
-int s_steer_ms = 110;
+int s_steer_ms = 0;
 int s_drive[GT6_DRIVE_KEYS];
 
 /* Mouse: the last position in 1/16 game pixels, and whether known. */
