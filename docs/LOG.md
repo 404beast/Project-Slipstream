@@ -2,6 +2,33 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-27 - Fixed: a grey screen after the intro texts until Cross is pressed
+
+- **Symptom.** After the copyright and warning texts: plain dark grey, 60 fps, no sound, until
+  Cross was pressed. It is the opening movie. Two faults, one behind the other.
+- **Cause 1, no picture (developer build only).** No FFmpeg in `third_party/ffmpeg`, so every
+  picture came out black, and video black (16) is shown as grey. The only sign was
+  `[cellVdec] Open(codec 1) -> ..., no decoder: black pictures`. `docs/DEV_SETUP.md` did not name
+  the step. Players' builds fetch the files.
+- **Cause 2, the movie stands still at a random point (every build with the decoder).** With
+  pictures it stopped after 106 to 1434 of them, sound going on, and never reached the menu. The
+  decoder threads call the game on a small stack of their own. A callback made from inside another
+  one (here 0x00B7BA80 inside the demuxer's 0x007FE610) started at the top of that stack again
+  and wrote over the outer one's frames. The player had just taken a picture from the demuxer; its
+  address became 0, and it offered that empty picture for ever.
+- **Fix.** The nested callback continues below the current stack pointer, as on a game thread
+  (`ppu_guest_call_sp`). `PPU_CB_NEST=0`: as before. The setup guide names
+  `scripts/get_ffmpeg.ps1`, and CMake warns when the files are missing.
+- **How found.** Traces of GetAu, ReleaseAu and DecodeAu, then a probe that reported a callback
+  stack already in use. First suspicion, a lost wake-up between the threads, was wrong.
+- **Checked.** Before: it stood still in all 5 runs left alone past its first 80 s or traced.
+  After: twice played to the end with nothing pressed, and My Home came by itself (between 140
+  and 180 s after the start); Cross at 25 s still skips it. `scripts/test/callback_nesting.py` passes, and fails on the old code.
+- **Not checked.** The sound by ear; other movies in the game; whether a few black dots in the
+  darkest parts of the picture are in the movie itself.
+- **Files:** `CMakeLists.txt`, `docs/DEV_SETUP.md`, `scripts/test/callback_nesting.py`, runtime
+  `runtime/ppu/ppu_loader.cpp` (`patches/incremental/gt6-callback-nesting.patch`).
+
 ## 2026-12-27 - Online play made safer against strangers and troublemakers
 
 - **Symptom.** None seen; found by reading the online code of the game and of both servers.

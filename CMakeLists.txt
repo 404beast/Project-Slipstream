@@ -761,6 +761,10 @@ if(WIN32)
             "Xbox ones. Run scripts/get_sdl2.ps1 to fetch it.")
     endif()
     file(GLOB GT6_FFMPEG_DLLS "${GT6_FFMPEG_DIR}/bin/*.dll")
+    if(NOT GT6_FFMPEG_DLLS OR NOT PS3RECOMP_FFMPEG_INCLUDE)
+        message(WARNING "No FFmpeg: the opening movie will be an empty grey screen without sound "
+            "until Cross is pressed. Run scripts/get_ffmpeg.ps1 to fetch it.")
+    endif()
     foreach(dll ${GT6_FFMPEG_DLLS})
         get_filename_component(dll_name "${dll}" NAME)
         add_custom_command(TARGET gt6 POST_BUILD

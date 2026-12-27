@@ -70438,10 +70438,10 @@ index acbaf126..b09e0ac4 100644
  }
  
 diff --git a/runtime/ppu/ppu_loader.cpp b/runtime/ppu/ppu_loader.cpp
-index e73a1512..01a6913d 100644
+index e73a1512..8ab81573 100644
 --- a/runtime/ppu/ppu_loader.cpp
 +++ b/runtime/ppu/ppu_loader.cpp
-@@ -1,3870 +1,4731 @@
+@@ -1,3870 +1,4738 @@
 -/*
 - * ps3recomp - PPU runtime loader
 - *
@@ -78696,18 +78696,25 @@ index e73a1512..01a6913d 100644
 + * the stack whose vtable another thread's callback frames had replaced, and
 + * stopped in a run of "bctr to NULL" calls. On the console a callback runs on
 + * the calling thread's own stack, so do that:
-+ *   - a host thread that set one (codec threads) keeps it;
++ *   - a host thread that set one (codec threads) starts there;
 + *   - a guest thread continues below its current stack pointer, past the
 + *     ABI's 288-byte protected area;
 + *   - a host-only thread gets a 64 KB stack of its own, once.
++ * A callback made from inside another one on a codec thread also continues
++ * below the current stack pointer. It used to start at the top again and wrote
++ * over the outer one's frames: GT6's movie player lost the address of a picture
++ * it had just taken from the demuxer, and the opening movie stood still at a
++ * random point. PPU_CB_NEST=0 restores that.
 + * PPU_CB_SHARED_STACK=1 restores the shared address. */
 +extern "C" uint32_t ppu_alloc_scratch_stack(uint32_t size);
 +static uint32_t ppu_guest_call_sp(void)
 +{
-+    if (s_guest_cb_sp) return s_guest_cb_sp;
++    static int nest = -1;
++    if (nest < 0) { const char* e = getenv("PPU_CB_NEST"); nest = !(e && e[0] == '0'); }
++    if (s_guest_cb_sp && !(nest && g_active_ctx)) return s_guest_cb_sp;
 +    static int shared = -1;
 +    if (shared < 0) shared = getenv("PPU_CB_SHARED_STACK") ? 1 : 0;
-+    if (shared) return 0xCFFE0000u;
++    if (shared) return s_guest_cb_sp ? s_guest_cb_sp : 0xCFFE0000u;
 +    ppu_context* a = g_active_ctx;
 +    if (a) {
 +        uint32_t sp = (uint32_t)a->gpr[1];
