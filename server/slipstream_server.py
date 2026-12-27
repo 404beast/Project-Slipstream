@@ -46,6 +46,10 @@ SILENT_S = 90               # the client says something every 20 s
 MAX_BODY = 4 << 20          # a web request
 MAX_PLAYERS, MAX_ROOMS, MAX_PER_ADDRESS = 1000, 500, 128
 MAX_STREAMS = 64            # writers, two for each relayed stream
+MAX_WEB_PER_ADDRESS = 64    # web requests under way at once
+MAX_NEW_NAMES = 20          # a day, for one address
+# What everybody in a room gets sent has to stay small, or one player makes the answers of all others too long to send.
+MAX_SHARED, MAX_OWN, MAX_SMALL, MAX_SAID = 4096, 1024, 512, 4096
 SESSION_S = 24 * 3600
 LOBBIES, LOBBY_SLOTS = 4, 64
 
@@ -96,7 +100,12 @@ class Reader:
     def u16(self): return int.from_bytes(self.take(2), "big")
     def u32(self): return int.from_bytes(self.take(4), "big")
     def u64(self): return int.from_bytes(self.take(8), "big")
-    def blob(self): return self.take(self.u16())
+    def blob(self, most=0xFFFF):
+        b = self.take(self.u16())
+        if len(b) > most:
+            raise Refused(E_BAD_REQUEST)
+        return b
+
     def left(self): return len(self.d) - self.p
 
 
@@ -108,8 +117,47 @@ def name16(s): return s.encode("ascii").ljust(16, b"\0")
 def text(b): return b.split(b"\0", 1)[0].decode("ascii", "replace")
 
 
+def clean(s, keep=""):
+    """What players send, for a log: a control character could rewrite the window it is shown in, or fake a line."""
+    return "".join(c if " " <= c <= "~" or c in keep else c.encode("unicode_escape").decode() for c in str(s))
+
+
 def log(*a):
-    print(time.strftime("%H:%M:%S"), *a, flush=True)
+    print(time.strftime("%H:%M:%S"), *map(clean, a), flush=True)
+
+
+def home(addr):
+    """One home's address: IPv4 as it is, of IPv6 the half a home is given, which can use all the rest."""
+    a = ipaddress.ip_address(addr.split("%")[0])
+    if a.version == 4:
+        return str(a)
+    return str(a.ipv4_mapped or ipaddress.ip_network((int(a) >> 64 << 64, 64)))
+
+
+class Bucket:
+    """So many at once, and so many a second after that."""
+    def __init__(self, most, rate):
+        self.most = self.has = most
+        self.rate, self.at = rate, time.monotonic()
+
+    def take(self, n=1):
+        now = time.monotonic()
+        self.has = min(self.most, self.has + (now - self.at) * self.rate) - n
+        self.at = now
+        return self.has >= 0
+
+    def idle(self): return self.has + (time.monotonic() - self.at) * self.rate >= self.most
+
+
+class NoDoctype(ElementTree.TreeBuilder):
+    """The game never sends a DOCTYPE. In one, a few bytes can define gigabytes. Asked of the parser, not looked for
+    in the bytes: those can be in any encoding."""
+    def doctype(self, name, public, system):
+        raise ElementTree.ParseError("a DOCTYPE")
+
+
+def parse(body):
+    return ElementTree.fromstring(body, ElementTree.XMLParser(target=NoDoctype()))
 
 
 # --------------------------------------------------------------------------- storage
@@ -118,6 +166,7 @@ class Store:
     def __init__(self, folder):
         os.makedirs(folder, exist_ok=True)
         self.folder = folder
+        self.made = {}          # (address, day) -> new names
         self.db = sqlite3.connect(os.path.join(folder, "server.db"), isolation_level=None)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS player(no INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE,
@@ -128,13 +177,19 @@ class Store:
                 comment BLOB, at INTEGER, PRIMARY KEY(board, name));
         """)
 
-    def claim(self, name, key):
+    def claim(self, name, key, addr=None):
         """The player's number, or None when the name is another PC's. A name
         used without a key is open to all until a key claims it."""
         digest = hashlib.sha256(key).digest() if any(key) else None
         row = self.db.execute("SELECT no, key FROM player WHERE name=?", (name,)).fetchone()
         now = int(time.time())
         if not row:
+            if addr:
+                at = home(addr), now // 86400
+                if self.made.get(at, 0) >= MAX_NEW_NAMES:
+                    raise Refused(E_LIMIT)
+                self.made = {k: v for k, v in self.made.items() if k[1] == at[1]}
+                self.made[at] = self.made.get(at, 0) + 1
             return self.db.execute("INSERT INTO player(name, key, seen) VALUES(?,?,?)",
                                    (name, digest, now)).lastrowid
         if row[1] is not None and not (digest and hmac.compare_digest(row[1], digest)):
@@ -187,12 +242,22 @@ class Player:
         self.presence = b""      # what the title says this player is doing
         self.watches = False     # wants to hear when a friend comes, goes or does something else
         self.heard = time.monotonic()
+        self.slow = Bucket(240, 8)      # anything at all
+        self.talk = Bucket(10, 1)       # what others get to read
+
+    def speak(self, n=1):
+        if not self.talk.take(n):
+            raise Refused(E_LIMIT)
 
     def send(self, kind, body, req=None):
         """A reply carries the request's number, a push (0xAx) none."""
         if req is not None:
             body = u32(req) + body
-        if len(body) > 0xFFFF or self.w.is_closing():
+        if len(body) > 0xFFFF:
+            if req is None:
+                return
+            kind, body = ERROR, u32(req) + u32(E_LIMIT)     # or the game waits for an answer for ever
+        if self.w.is_closing():
             return
         # Someone who stopped reading must not fill our memory.
         if self.w.transport.get_write_buffer_size() > 1 << 20:
@@ -242,6 +307,7 @@ class Room(Group):
     def __init__(self, number, slots, flags, ext, internal, password):
         super().__init__(number, slots)
         self.flags, self.ext, self.internal, self.password = flags, ext, internal, password
+        self.kicked = set()      # names; they stay out
 
 
 def private(ip):
@@ -286,7 +352,7 @@ class Rooms:
                 kind, n = struct.unpack(">BH", await asyncio.wait_for(reader.readexactly(3), wait))
                 data = await asyncio.wait_for(reader.readexactly(n), wait)
                 p.heard = time.monotonic()
-                if n < 4:
+                if n < 4 or not p.slow.take():
                     break
                 req = int.from_bytes(data[:4], "big")
                 try:
@@ -322,7 +388,7 @@ class Rooms:
         key = r.take(32) if r.left() >= 32 else bytes(32)
         if p.id or not NAME.match(name):
             raise Refused(E_BAD_REQUEST)
-        if self.store.claim(name, key) is None:
+        if self.store.claim(name, key, p.addr) is None:
             raise Refused(E_NAME_TAKEN)
         for old in list(self.players.values()):
             if old.name.lower() == name.lower():
@@ -373,7 +439,9 @@ class Rooms:
         if not p or p.token != token:
             return
         if data[4] == 1 and len(data) >= 17:
-            p.udp, p.local_ip = addr[:2], str(ipaddress.ip_address(data[13:17]))
+            near = str(ipaddress.ip_address(data[13:17]))
+            # Only an address inside a home: others in it send their race packets there.
+            p.udp, p.local_ip = addr[:2], near if private(near) or near == p.addr else None
             self.udp.sendto(b"PSNR\x81" + ipaddress.ip_address(addr[0]).packed[-4:] + u16(addr[1]), addr)
         elif data[4] == 3 and self.relay and len(data) >= 17:
             to = self.players.get(int.from_bytes(data[13:17], "big"))
@@ -463,7 +531,7 @@ class Rooms:
 
     def create(self, p, r):
         slots, flags = r.u8(), r.u32()
-        ext, internal, mine = r.blob(), r.blob(), r.blob()
+        ext, internal, mine = r.blob(MAX_SHARED), r.blob(MAX_SHARED), r.blob(MAX_OWN)
         if not 1 <= slots <= 64:
             raise Refused(E_BAD_REQUEST)
         if len(self.rooms) >= MAX_ROOMS:
@@ -479,14 +547,15 @@ class Rooms:
 
     def join(self, p, r):
         room = self.rooms.get(r.u64())
-        mine = r.blob()
+        mine = r.blob(MAX_OWN)
         if not room:
             raise Refused(E_NOT_FOUND)
         if p.room is room:
             raise Refused(E_BAD_REQUEST)
-        if room.flags & FLAG_CLOSED:
+        if room.flags & FLAG_CLOSED or p.name.lower() in room.kicked:
             raise Refused(E_NOT_OWNER)
         if room.password and not hmac.compare_digest(room.password, r.take(8) if r.left() >= 8 else bytes(8)):
+            p.slow.take(9)          # guessing gets slow
             raise Refused(E_BAD_PASSWORD)
         if len(room.members) >= room.slots:
             raise Refused(E_ROOM_FULL)
@@ -532,7 +601,7 @@ class Rooms:
 
     def set_room_data(self, p, r):
         room = self.in_room(p, r, owner=True)
-        which, data = r.u8(), r.blob()
+        which, data = r.u8(), r.blob(MAX_SHARED)
         if which == 0:
             room.ext = data
         elif which == 1:
@@ -546,7 +615,7 @@ class Rooms:
 
     def set_member_data(self, p, r):
         room = self.in_room(p, r)
-        m, data = room.members.get(r.u16()), r.blob()
+        m, data = room.members.get(r.u16()), r.blob(MAX_OWN)
         if not m:
             raise Refused(E_NOT_FOUND)
         if m.player is not p and room.of(p).id != room.owner:
@@ -557,9 +626,11 @@ class Rooms:
 
     def say(self, p, group, r, kind, echo=False):
         """echo: the sender hears it too. The title shows its own chat only when it comes back."""
-        to, words, me = r.u16(), r.blob(), group.of(p)
+        to, words, me = r.u16(), r.blob(MAX_SAID), group.of(p)
         if to and to not in group.members:
             raise Refused(E_NOT_FOUND)
+        if kind != ROOM_MSG:        # that one is the game's own
+            p.speak()
         group.push(kind, u16(me.id) + u16(to) + blob(words), to=to, skip=None if to or echo else p)
         return OK, b""
 
@@ -571,6 +642,7 @@ class Rooms:
         m = room.members.get(r.u16())
         if not m or m.player is p:
             raise Refused(E_NOT_FOUND)
+        room.kicked.add(m.player.name.lower())
         m.player.send(KICKED, u64(room.id))
         self.leave_room(m.player)
         return OK, b""
@@ -610,7 +682,7 @@ class Rooms:
             lobby.push(LOBBY_MEMBER_OUT, u16(m.id))
 
     def join_lobby(self, p, r):
-        lobby, data = self.lobbies.get(r.u64()), r.blob()
+        lobby, data = self.lobbies.get(r.u64()), r.blob(MAX_OWN)
         if not lobby:
             raise Refused(E_NOT_FOUND)
         self.leave_group(p)
@@ -634,14 +706,14 @@ class Rooms:
     def lobby_data(self, p, r):
         lobby = self.in_lobby(p, r)
         m = lobby.of(p)
-        m.data = r.blob()
+        m.data = r.blob(MAX_OWN)
         lobby.push(LOBBY_MEMBER_DATA, u16(m.id) + blob(m.data))
         return OK, b""
 
     def lobby_chat(self, p, r): return self.say(p, self.in_lobby(p, r), r, LOBBY_CHAT_MSG)
 
     def set_user_info(self, p, r):
-        p.info = r.blob()
+        p.info = r.blob(MAX_OWN)
         return OK, b""
 
     def send_to_user(self, p, r):
@@ -650,9 +722,10 @@ class Rooms:
         everybody who is not in a room with the sender (an invitation)."""
         name, words = text(r.take(16)).lower(), r.blob()
         to = next((q for q in self.players.values() if q.name.lower() == name), None)
-        if len(words) > 512:
+        if len(words) > MAX_SMALL:
             raise Refused(E_BAD_REQUEST)
         if not name:
+            p.speak(3)
             beside = {m.player for g in self.rooms.values() if any(m.player is p for m in g.members.values())
                       for m in g.members.values()} | {p}
             for q in self.players.values():
@@ -661,6 +734,8 @@ class Rooms:
             return OK, b""
         if not to:
             raise Refused(E_NOT_FOUND)
+        if not p.room or to.room is not p.room:     # in a room it is how the host's game sends its settings
+            p.speak()
         to.send(USER_MSG, name16(p.name) + blob(words))
         return OK, b""
 
@@ -684,7 +759,7 @@ class Rooms:
 
     def set_presence(self, p, r):
         said = r.blob()
-        if len(said) > 512:
+        if len(said) > MAX_SMALL:
             raise Refused(E_BAD_REQUEST)
         if said != p.presence:
             p.presence = said
@@ -738,6 +813,7 @@ class Request:
         self.headers, self.body = headers, body
         self.command, self.params = None, {}
         self.player = None
+        self.addr = ""
         self.cookies = []       # to set
 
 
@@ -747,13 +823,38 @@ class Web:
         self.trace = False      # log what each request and reply says (never tickets)
         self.sessions = {}      # cookie -> (name, number, expires)
         self.unknown = os.path.join(store.folder, "unknown_requests.log")
-        self.services = Services(store, self.room_of)
+        self.services = Services(store, self.room_of, self.seat_of)
+        self.busy, self.rates = {}, {}      # address -> requests under way, and how many it may still make
 
     def room_of(self, number):
         room = self.rooms.rooms.get(number)
         return (len(room.members), room.slots) if room else None
 
+    def seat_of(self, number, name):
+        """What a player is in a room: "owner", "member" or None."""
+        room = self.rooms.rooms.get(number)
+        m = room and next((m for m in room.members.values() if m.player.name.lower() == name.lower()), None)
+        return m and ("owner" if m.id == room.owner else "member")
+
+    def let_in(self, addr):
+        if len(self.rates) > 1000:
+            self.rates = {k: v for k, v in self.rates.items() if not v.idle()}
+        return self.rates.setdefault(addr, Bucket(600, 40)).take() and self.busy.get(addr, 0) < MAX_WEB_PER_ADDRESS
+
     async def serve(self, reader, writer):
+        addr = home((writer.get_extra_info("peername") or ("0.0.0.0",))[0])
+        if not self.let_in(addr):
+            writer.close()
+            return
+        self.busy[addr] = self.busy.get(addr, 0) + 1
+        try:
+            await self.one(reader, writer, addr)
+        finally:
+            self.busy[addr] -= 1
+            if not self.busy[addr]:
+                del self.busy[addr]
+
+    async def one(self, reader, writer, addr):
         try:
             q, status, body, kind = None, 400, b"", "text/xml"
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 15)
@@ -767,15 +868,17 @@ class Web:
                 status = 413
             else:
                 q = Request(method, target, headers, data)
+                q.addr = addr
                 status, body, kind = self.answer(q)
             log(f"web {status} {method} {target if self.trace else urlsplit(target).path} {q and q.command or ''}")
             said = headers.get("x-gt-log", "")
             if said.startswith("ADHOC"):        # the game's own report of an error in one of its menus
-                log(f"  a game menu failed: {said[:600]!r}")
+                log(f"  a game menu failed: {said[:600]}")
             if self.trace and q:
                 sent = b"(ticket)" if b"SLPT" in data else data[:4000]
                 log("  headers " + " | ".join(f"{k}: {v}" for k, v in headers.items() if k != "cookie"))
-                log(f"  sent    {sent.decode('utf-8', 'backslashreplace')}\n  replied {body[:4000].decode('utf-8', 'backslashreplace')}")
+                log(f"  sent    {sent.decode('utf-8', 'backslashreplace')}")
+                log(f"  replied {body[:4000].decode('utf-8', 'backslashreplace')}")
             extra = "".join(f"Set-Cookie: {c}\r\n" for c in (q.cookies if q else ()))
             writer.write(f"HTTP/1.1 {status} {'OK' if status == 200 else 'Error'}\r\nContent-Type: {kind}\r\n"
                          f"Content-Length: {len(body)}\r\n{extra}Connection: close\r\n\r\n".encode("latin-1")
@@ -870,12 +973,16 @@ class Web:
             self.note(q)
             return 403, b"", "text/plain"
         name = text(t[8:24])
-        number = self.store.claim(name, t[56:88]) if NAME.match(name) else None
+        try:
+            number = self.store.claim(name, t[56:88], q.addr) if NAME.match(name) else None
+        except Refused:
+            log(f"refused {name}: too many new names from {q.addr} today")
+            return 403, b"", "text/plain"
         if number is None:
             log(f"refused {name!r}: the name is another player's")
             return 403, b"", "text/plain"
         now = time.time()
-        self.sessions = {k: v for k, v in self.sessions.items() if v[2] > now}
+        self.sessions = {k: v for k, v in self.sessions.items() if v[2] > now and v[1] != number}
         token = secrets.token_hex(16)
         self.sessions[token] = (name, number, now + SESSION_S)
         q.cookies.append(f"slipstream={token}; Path=/")
@@ -887,9 +994,8 @@ class Web:
         if q.player is None and path != "/ap/locale/":      # asked before signing in
             return 403, b"", "text/plain"
         try:
-            # expat: no external entities; an internal-entity bomb needs a DOCTYPE
-            root = None if b"<!DOCTYPE" in q.body else ElementTree.fromstring(q.body)
-        except ElementTree.ParseError:
+            root = parse(q.body)
+        except (ElementTree.ParseError, ValueError, LookupError):
             root = None
         if root is not None:
             q.command = root.findtext("command")
@@ -911,7 +1017,8 @@ class Web:
         if os.path.exists(self.unknown) and os.path.getsize(self.unknown) > 8 << 20:
             return
         with open(self.unknown, "a", encoding="utf-8") as f:
-            f.write(f"{stamp()} {q.method} {q.path} {q.command or ''}\n{body.decode('utf-8', 'backslashreplace')}\n\n")
+            f.write(f"{stamp()} {clean(q.method)} {clean(q.path)} {clean(q.command or '')}\n"
+                    f"{clean(body.decode('utf-8', 'backslashreplace'), keep=chr(10) + chr(9))}\n\n")
 
 
 # --------------------------------------------------------------------------- main
@@ -927,7 +1034,7 @@ async def start(host="0.0.0.0", port=ROOM_PORT, web_port=WEB_PORT, data="server_
     asyncio.get_running_loop().set_exception_handler(on_fault)
     store = Store(data)
     rooms = Rooms(store, relay, public_address)
-    web = Web(store, rooms)
+    web = rooms.web = Web(store, rooms)
     web.trace = trace
     tcp = await asyncio.start_server(rooms.serve, host, port)
     port = tcp.sockets[0].getsockname()[1]

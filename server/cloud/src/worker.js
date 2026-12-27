@@ -39,7 +39,8 @@ export class SlipstreamHub {
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
     this.hub.enter(server, { name: h.get('X-Slipstream-Name'), key: h.get('X-Slipstream-Key'), addr: h.get('CF-Connecting-IP') || '',
-      friends: h.get('X-Slipstream-Friends'), blocked: h.get('X-Slipstream-Blocked') });
+      friends: h.get('X-Slipstream-Friends'), blocked: h.get('X-Slipstream-Blocked'),
+      pair: h.get('X-Slipstream-Pair') === '1' });
     return new Response(null, { status: 101, webSocket: client });
   }
 

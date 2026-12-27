@@ -1,0 +1,450 @@
+diff --git a/libs/network/np_cloud.c b/libs/network/np_cloud.c
+--- a/libs/network/np_cloud.c
++++ b/libs/network/np_cloud.c
+@@ -308,6 +308,7 @@ int np_cloud_connect(const char* name, const uint8_t key[32])
+         add_header(q, "X-Slipstream-Version", "1");
+         add_header(q, "X-Slipstream-Name", name);
+         add_header(q, "X-Slipstream-Key", hex);
++        add_header(q, "X-Slipstream-Pair", "1");        /* np_path.c knows PSNR_ROUTE_PAIR */
+         add_header(q, "X-Slipstream-Friends", getenv("PS3_NP_FRIENDS"));
+         add_header(q, "X-Slipstream-Blocked", getenv("PS3_NP_BLOCKED"));
+         DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+diff --git a/libs/network/np_path.c b/libs/network/np_path.c
+--- a/libs/network/np_path.c
++++ b/libs/network/np_path.c
+@@ -4,7 +4,9 @@
+  * Two players ping each other from the title's own socket. A ping carries the
+  * sender's number and token, which the service gave only to those in the room,
+  * so a ping from an unexpected address (some routers change the port for every
+- * destination) is still known to be theirs. Race packets flow once a ping was
++ * destination) is still known to be theirs. Where both PCs can, the token is
++ * one those two alone were told, so that a third in the room cannot pass for
++ * either of them. Race packets flow once a ping was
+  * answered: nobody can point this PC's traffic at a stranger by lying about
+  * their address.
+  */
+@@ -60,6 +62,7 @@ static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
+ 
+ static struct peer {
+     uint32_t user, token;
++    int      pair;               /* the token is ours together: we send it, too */
+     np_addr  at;                 /* where the service says they are */
+     np_addr  to;                 /* where we send */
+     np_addr  wall;               /* PS3_NET_RELAY=2 */
+@@ -187,7 +190,7 @@ static void ping(const struct peer* p, uint8_t kind)
+     memcpy(m, PING_MAGIC, 4);
+     m[4] = kind;
+     psnr_put32(m + 5, S.user);
+-    psnr_put32(m + 9, S.token);
++    psnr_put32(m + 9, p->pair ? p->token : S.token);
+     send_to(p, m, PING_LEN);
+ }
+ 
+@@ -212,6 +215,7 @@ void np_path_route(const psnr_msg* m)
+     if (p) {
+         p->named = now_ms();
+         p->token = psnr_get32(m->data + 19);
++        p->pair = (m->data[12] & PSNR_ROUTE_PAIR) != 0;
+         if (at.port && !np_addr_same(&at, &p->at)) {
+             if (!p->wall.port) p->wall = at;
+             p->at = at;
+diff --git a/libs/network/np_psnr.c b/libs/network/np_psnr.c
+--- a/libs/network/np_psnr.c
++++ b/libs/network/np_psnr.c
+@@ -440,6 +440,20 @@ int np_psnr_voice_send(uint32_t user, const void* data, uint32_t len)
+     return 1;
+ }
+ 
++static int from_server(const uint8_t ip[4], uint16_t port)
++{
++    uint8_t sip[4];
++    uint16_t sport = 0;
++    int ok = 0;
++    LOCK();
++    if (s_client) {
++        psnr_server_addr(s_client, sip, &sport);
++        ok = port == sport && !memcmp(ip, sip, 4);
++    }
++    UNLOCK();
++    return ok;
++}
++
+ int np_psnr_p2p_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* from_port)
+ {
+     uint8_t ip[4];
+@@ -451,6 +465,9 @@ int np_psnr_p2p_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* f
+ 
+     if (np_path_on() || np_cloud_enabled()) return np_path_filter(buf, len, from_ip, from_port);
+     if (!psnr_is_control(buf, *len)) {
++        /* The port is open to the whole internet. By address alone: a player's
++         * router may give each destination another port. */
++        if (!np_psnr_may_hear(from_ip)) return 1;
+         LOCK();
+         struct peer* p = peer_at(from_ip, *from_port);
+         if (p) p->heard_at = nat_now_ms();   /* the direct path works */
+@@ -461,6 +478,8 @@ int np_psnr_p2p_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* f
+         return 1;
+     }
+     if (psnr_relay_unwrap(buf, *len, &from, &payload, &plen)) {
++        /* It names whom it is from, so only the server's word counts. */
++        if (!from_server(from_ip, *from_port)) return 1;
+         /* The peer's datagram, through the relay: the title gets it as if
+          * it came from the peer's usual address. */
+         LOCK();
+@@ -480,7 +499,7 @@ int np_psnr_p2p_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* f
+         return drop;
+     }
+     if (psnr_probe_reply(buf, *len, ip, &port)) {
+-        if (!s_probed) {
++        if (!s_probed && from_server(from_ip, *from_port)) {
+             s_probed = 1;
+             s_next_probe = nat_now_ms() + REPROBE_MS;
+             printf("[psnr] P2P socket seen at %u.%u.%u.%u:%u\n", ip[0], ip[1], ip[2], ip[3], port);
+@@ -521,7 +540,15 @@ void np_psnr_meet(uint32_t user, uint8_t ip[4], uint16_t* port)
+     if (np_path_on()) np_path_address(user, ip, port);     /* the service says separately where they are */
+     else np_psnr_punch(user, ip, *port);
+ }
+-void np_psnr_left(uint32_t user) { if (np_path_on()) np_path_left(user); }
++void np_psnr_left(uint32_t user)
++{
++    if (np_path_on()) { np_path_left(user); return; }
++    if (!user) return;      /* we left; the next room's players may be in the list already */
++    LOCK();
++    struct peer* p = peer_by_user(user);
++    if (p) memset(p, 0, sizeof(*p));
++    UNLOCK();
++}
+ 
+ static int     s_web_known;
+ static uint8_t s_web_ip[4];
+@@ -563,6 +590,12 @@ int np_psnr_may_reach(const uint8_t ip[4], uint16_t port)
+     return ok;
+ }
+ 
++int np_psnr_may_hear(const uint8_t ip[4])
++{
++    if (np_path_on() || np_cloud_enabled()) return ip[0] == 127;
++    return np_psnr_may_reach(ip, 0);
++}
++
+ int np_psnr_p2p_route(const void* buf, uint32_t len, const uint8_t ip[4], uint16_t port)
+ {
+     uint8_t stack[1536], *pkt = stack, sip[4];
+diff --git a/libs/network/np_psnr.h b/libs/network/np_psnr.h
+--- a/libs/network/np_psnr.h
++++ b/libs/network/np_psnr.h
+@@ -124,6 +124,10 @@ int  np_psnr_server_ip(uint8_t ip[4]);
+  * for its original server's name with its own packets, past gethostbyname),
+  * and none of those may leave. */
+ int  np_psnr_may_reach(const uint8_t ip[4], uint16_t port);
++/* 1 if the title may take a direct connection from there: the player's own
++ * network, the server or a player. In cloud mode, this PC only: there the
++ * players' streams come through np_stream.h. */
++int  np_psnr_may_hear(const uint8_t ip[4]);
+ 
+ /* The relay (psnr docs/api.md, "Relay"), when psnr runs with -relay.
+  * - A peer that never answered our punches gets our datagrams through the
+diff --git a/libs/network/np_stream.c b/libs/network/np_stream.c
+--- a/libs/network/np_stream.c
++++ b/libs/network/np_stream.c
+@@ -28,11 +28,12 @@ enum { OPEN = 1, DATA, END, ACK };
+ #define AGAIN_MS 250
+ #define GIVE_UP_MS 15000
+ #define MOST     16
++#define FROM_ONE 4           /* of those, opened by one player: the rest is for the others */
+ 
+ typedef struct { uint8_t kind; uint16_t n; uint8_t d[PART]; } part;
+ typedef struct stream {
+     uint32_t user, id;
+-    int      used, dead;
++    int      used, dead, theirs;    /* theirs: they opened it */
+     SOCKET   fd;                    /* our end; the title has the other */
+     part     out[WINDOW];           /* out[number % WINDOW] */
+     uint32_t first, next, sent;     /* unanswered from, first free, first not sent yet */
+@@ -210,9 +211,10 @@ void np_stream_input(uint32_t user, const void* buf, uint32_t len)
+     stream* s = NULL;
+     for (int i = 0; i < MOST && !s; i++) if (s_all[i].used && s_all[i].user == user && s_all[i].id == id) s = &s_all[i];
+     if (!s && kind == OPEN && number == 0) {
+-        fd = make(user, id, &s);
+-        if (s) s->want = 1;
+-        if (s) emit(s, ACK, 1, NULL, 0);
++        int have = 0;
++        for (int i = 0; i < MOST; i++) have += s_all[i].used && s_all[i].theirs && s_all[i].user == user;
++        if (have < FROM_ONE) fd = make(user, id, &s);
++        if (s) { s->want = 1; s->theirs = 1; emit(s, ACK, 1, NULL, 0); }
+     } else if (!s) {
+         /* Already over here: let their last parts go. */
+         if (kind == END) { stream gone = {0}; gone.user = user; gone.id = id; emit(&gone, ACK, number + 1, NULL, 0); }
+diff --git a/libs/network/psnr/psnr.h b/libs/network/psnr/psnr.h
+--- a/libs/network/psnr/psnr.h
++++ b/libs/network/psnr/psnr.h
+@@ -75,7 +75,8 @@ enum {
+      *   ENDPOINT        ip [4] | port u16 | the same on its own network | flags u8  -> OK, ROUTE to the room
+      *   RELAY_KEY       -                                -> RELAY_KEY_IS: server blob | user blob | secret blob | seconds u32
+      *   REACH_ME_AT     user u32 | ip [4] | port u16     -> OK, ROUTE to that player
+-     * and ROUTE with PSNR_ROUTE_AT goes on: ip [4] | port u16 | that player's token u32 */
++     * and ROUTE with PSNR_ROUTE_AT goes on: ip [4] | port u16 | that player's token u32
++     * (with PSNR_ROUTE_PAIR: the token of us two, which both send and nobody else is told) */
+     PSNR_ENDPOINT          = 0x4A,
+     PSNR_RELAY_KEY         = 0x4B,
+     PSNR_REACH_ME_AT       = 0x4C,
+@@ -110,6 +111,7 @@ enum {
+     PSNR_STREAM_OFFER = 0xA6, PSNR_ROUTE = 0xA7
+ };
+ #define PSNR_ROUTE_AT           2   /* ROUTE flags: that player can be reached here */
++#define PSNR_ROUTE_PAIR         4   /* ROUTE flags: the token is these two players' own */
+ #define PSNR_ENDPOINT_HIDDEN    1   /* ENDPOINT flags: only through a relay, by their own wish */
+ #define PSNR_ROUTE_STREAM_RELAY 1   /* ROUTE flags: streams to that player go through the relay */
+ 
+diff --git a/libs/network/sceNpMatching2.c b/libs/network/sceNpMatching2.c
+--- a/libs/network/sceNpMatching2.c
++++ b/libs/network/sceNpMatching2.c
+@@ -594,9 +594,11 @@ static int parse_joined(m2_room* r, const psnr_msg* m)
+     r->max = p[12];
+     r->flags = psnr_get32(p + 13);
+     p += 17;
++    if (end - p < 2) return -1;
+     u16 l = psnr_get16(p); p += 2;
+     if (p + l > end) return -1;
+     attrs_unpack(&r->ext, p, l); p += l;
++    if (end - p < 2) return -1;
+     l = psnr_get16(p); p += 2;
+     if (p + l > end) return -1;
+     attrs_unpack(&r->in_attrs, p, l); p += l;
+diff --git a/libs/network/sysNet.c b/libs/network/sysNet.c
+--- a/libs/network/sysNet.c
++++ b/libs/network/sysNet.c
+@@ -467,6 +467,7 @@ int32_t sys_net_bnet_accept(int32_t s, sys_net_sockaddr* addr, uint32_t* addrlen
+ 
+     host_socket_t fd = HOST_INVALID_SOCKET;
+     int relayed = 0;
++again:
+     if (s_sockets[s].p2p && s_sockets[s].stream && !s_sockets[s].nonblocking) {
+         /* A blocking accept on the P2P listener: a stream through the relay
+          * never reaches the host listener, so wait for either. Simpsons
+@@ -504,6 +505,14 @@ int32_t sys_net_bnet_accept(int32_t s, sys_net_sockaddr* addr, uint32_t* addrlen
+     if (fd == HOST_INVALID_SOCKET) {
+         fd = accept(s_sockets[s].host_fd, (struct sockaddr*)&a, &len);
+         if (fd == HOST_INVALID_SOCKET) return host_fail();
++        if (s_sockets[s].p2p && !np_psnr_may_hear((const uint8_t*)&a.sin_addr)) {
++            /* The listener is open to whoever finds the port. */
++            host_closesocket(fd);
++            fd = HOST_INVALID_SOCKET;
++            len = sizeof(a);
++            if (!s_sockets[s].nonblocking) goto again;
++            return fail(SYS_NET_EWOULDBLOCK);
++        }
+     }
+ 
+     int slot = alloc_slot(fd);
+diff --git a/libs/network/tests/test_np_matching2.c b/libs/network/tests/test_np_matching2.c
+--- a/libs/network/tests/test_np_matching2.c
++++ b/libs/network/tests/test_np_matching2.c
+@@ -129,6 +129,17 @@ int main(void)
+     u8 packed[32];
+     u32 pl = attrs_pack(&mine, packed);
+     w = psnr_put16(w, (u16)pl); memcpy(w, packed, pl); w += pl;
++
++    /* Cut short anywhere, it is refused without reading past its end: each
++     * piece is a block of its own, for the address sanitizer. */
++    for (u32 n = 0; n < (u32)(w - r); n++) {
++        u8* cut = (u8*)malloc(n ? n : 1);
++        memcpy(cut, r, n);
++        psnr_msg m = { PSNR_ROOM_JOINED, 1, cut, n };
++        m2_room room;
++        assert(parse_joined(&room, &m) != 0);
++        free(cut);
++    }
+     reply(PSNR_ROOM_JOINED, r, (u32)(w - r));
+ 
+     assert(s_cb[2] == 0x0101 && s_cb[4] == 0);    /* CreateJoinRoom, no error */
+diff --git a/libs/network/tests/test_np_nat.c b/libs/network/tests/test_np_nat.c
+--- a/libs/network/tests/test_np_nat.c
++++ b/libs/network/tests/test_np_nat.c
+@@ -44,6 +44,10 @@ static int count_to(const uint8_t ip[4], uint16_t port, uint8_t type)
+ static uint32_t s_voice_from, s_voice_len;
+ static void on_voice(uint32_t user, const uint8_t* d, uint32_t len) { (void)d; s_voice_from = user; s_voice_len = len; }
+ 
++static int s_streams;
++static int  stream_out(uint32_t u, const void* b, uint32_t n) { (void)u; (void)b; (void)n; return 1; }
++static void stream_in(uint32_t u, int64_t fd) { (void)u; (void)fd; s_streams++; }
++
+ int main(void)
+ {
+     /* A connected client, as psnr_connect would leave it, with the relay on. */
+@@ -81,6 +85,12 @@ int main(void)
+     uint16_t fport = 36100;
+     uint32_t len = 11;
+     memcpy(buf, "PSNR\x81\xcb\x00\x71\x07\x9c\x41", 11);
++    {   /* ... but only from psnr itself */
++        uint8_t other[4] = { 203, 0, 113, 99 };
++        uint16_t oport = 36100, wrong = 36101;
++        assert(np_psnr_p2p_filter(buf, &len, other, &oport) == 1 && !s_probed);
++        assert(np_psnr_p2p_filter(buf, &len, from, &wrong) == 1 && !s_probed);
++    }
+     assert(np_psnr_p2p_filter(buf, &len, from, &fport) == 1 && s_probed);
+     sleep_ms(PROBE_MS + 50);
+     nat_tick();
+@@ -111,6 +121,13 @@ int main(void)
+     memcpy(buf, "game", 4);
+     assert(np_psnr_p2p_filter(buf, &len, (uint8_t*)cone, &p) == 0 && len == 4);
+ 
++    {   /* From a stranger it never reaches the title; from home it does. */
++        uint8_t who[4] = { 203, 0, 113, 99 }, lan[4] = { 192, 168, 0, 9 }, self[4] = { 127, 0, 0, 1 };
++        assert(np_psnr_p2p_filter(buf, &len, who, &p) == 1);
++        assert(np_psnr_p2p_filter(buf, &len, lan, &p) == 0 && np_psnr_p2p_filter(buf, &len, self, &p) == 0);
++        assert(!np_psnr_may_hear(who) && np_psnr_may_hear(cone) && np_psnr_may_hear(lan));
++    }
++
+     /* Three seconds of silence from the other peer: its datagrams go through
+      * the relay, the cone peer's stay direct. */
+     assert(!np_psnr_p2p_route("x", 1, sym, 50000));
+@@ -136,6 +153,14 @@ int main(void)
+     assert(np_psnr_p2p_filter(buf, &len, got, &gport) == 0);
+     assert(len == 3 && !memcmp(buf, "hey", 3) && !memcmp(got, sym, 4) && gport == 50000);
+ 
++    {   /* Nobody but psnr may say "this is from player 11". */
++        uint8_t who[4] = { 198, 51, 100, 9 };
++        uint16_t wport = 40001;
++        len = 12;
++        memcpy(buf, "PSNR\x03\x00\x00\x00\x0b" "hey", 12);
++        assert(np_psnr_p2p_filter(buf, &len, who, &wport) == 1 && !memcmp(who, cone, 4));
++    }
++
+     /* Voice goes the way the race packets go, and never reaches the title. */
+     np_psnr_on_voice(on_voice);
+     assert(np_psnr_voice_send(11, "PSVC45678901", 12) == 1);
+@@ -148,6 +173,8 @@ int main(void)
+     assert(np_psnr_voice_send(99, "PSVC45678901", 12) == 0 && np_psnr_voice_send(0, "PSVC45678901", 12) == 0 && s_nsent == last);
+     len = 9 + 12;
+     memcpy(buf, "PSNR\x03\x00\x00\x00\x0b" "PSVC45678901", 21);
++    memcpy(got, srv, 4);
++    gport = 36100;
+     assert(np_psnr_p2p_filter(buf, &len, got, &gport) == 1 && s_voice_from == 11 && s_voice_len == 12);
+     len = 12;
+     memcpy(buf, "PSVC45678901", 12);
+@@ -161,6 +188,8 @@ int main(void)
+     /* A relayed datagram from someone we don't know is dropped. */
+     len = 12;
+     memcpy(buf, "PSNR\x03\x00\x00\x00\x63" "who", 12);
++    memcpy(got, srv, 4);
++    gport = 36100;
+     assert(np_psnr_p2p_filter(buf, &len, got, &gport) == 1);
+ 
+     /* ROUTE: streams to user 11 go through the relay; to 9 they don't. */
+@@ -176,6 +205,76 @@ int main(void)
+         assert(!np_psnr_may_reach(dns, 53) && !np_psnr_may_reach(dns, 3658) && !np_psnr_may_reach(lan, 53));
+     }
+ 
++    /* Who left or was thrown out is a stranger again; the others are not. */
++    np_psnr_left(0);
++    assert(np_psnr_may_hear(sym) && np_psnr_may_reach(sym, 50000));
++    np_psnr_left(11);
++    assert(!np_psnr_may_hear(sym) && !np_psnr_may_reach(sym, 50000) && np_psnr_may_hear(cone));
++
++#ifdef _WIN32
++    /* One player opening streams without end leaves room for the others. */
++    np_stream_setup(stream_out, stream_in);
++    for (uint32_t i = 1; i <= 8; i++) {
++        uint8_t open[13];
++        memcpy(open, NP_STREAM_MAGIC, 4);
++        psnr_put32(open + 4, i);
++        open[8] = 1;
++        psnr_put32(open + 9, 0);
++        np_stream_input(21, open, 13);
++        np_stream_input(21, open, 13);      /* said twice: still one */
++    }
++    assert(s_streams == 4);
++    {
++        uint8_t open[13] = { 0 };
++        memcpy(open, NP_STREAM_MAGIC, 4);
++        open[7] = 1;
++        open[8] = 1;
++        np_stream_input(22, open, 13);
++        assert(s_streams == 5);
++    }
++    np_stream_end(0);
++#endif
++
++    {   /* The service's way: a ping must carry what only we two were told. */
++        const uint8_t me[4] = { 198, 51, 100, 1 };
++        uint8_t r[23] = { 0 }, ping[13];
++        psnr_msg to = { PSNR_ROUTE, 0, r, sizeof(r) };
++        np_path_begin(40, 0xAAAA, me, 0, "127.0.0.1", 9);
++        r[11] = 41;
++        r[12] = PSNR_ROUTE_AT | PSNR_ROUTE_PAIR;
++        memcpy(r + 13, cone, 4);
++        psnr_put16(r + 17, 40001);
++        psnr_put32(r + 19, 0xBBBB);
++        np_path_route(&to);
++        r[11] = 42;                         /* an older PC: everybody's token */
++        r[12] = PSNR_ROUTE_AT;
++        memcpy(r + 13, sym, 4);
++        psnr_put32(r + 19, 0xCCCC);
++        np_path_route(&to);
++        s_nsent = 0;
++        np_path_tick();
++        int seen = 0;
++        for (int i = 0; i < s_nsent; i++) {
++            if (s_sent[i].len != 13 || memcmp(s_sent[i].pkt, "NPSP", 4)) continue;
++            assert(psnr_get32(s_sent[i].pkt + 5) == 40);
++            assert(psnr_get32(s_sent[i].pkt + 9) == (memcmp(s_sent[i].ip, cone, 4) ? 0xAAAA : 0xBBBB));
++            seen++;
++        }
++        assert(seen == 2);
++        const uint32_t tries[2] = { 0xAAAA, 0xBBBB };   /* a third in the room knows the first at most */
++        for (int i = 0; i < 2; i++) {
++            uint8_t at[4] = { 203, 0, 113, 99 };
++            uint16_t aport = 6000;
++            memcpy(ping, "NPSP\x01", 5);
++            psnr_put32(ping + 5, 41);
++            psnr_put32(ping + 9, tries[i]);
++            len = 13;
++            s_nsent = 0;
++            assert(np_psnr_p2p_filter(ping, &len, at, &aport) == 1 && s_nsent == i);
++        }
++        np_path_end();
++    }
++
+     /* The socket closes: nothing more goes out. */
+     np_psnr_set_p2p_sender(NULL);
+     int before = s_nsent;
+diff --git a/libs/network/tests/test_sys_net.c b/libs/network/tests/test_sys_net.c
+--- a/libs/network/tests/test_sys_net.c
++++ b/libs/network/tests/test_sys_net.c
+@@ -43,6 +43,8 @@ int     np_psnr_p2p_route(const void* b, uint32_t l, const uint8_t ip[4], uint16
+ static int s_have_server;
+ int     np_psnr_server_ip(uint8_t ip[4]) { static const uint8_t w[4] = { 192, 0, 2, 7 }; memcpy(ip, w, 4); return s_have_server; }
+ int     np_psnr_may_reach(const uint8_t ip[4], uint16_t p) { return p != 53 && net_guard_local(ip); }
++static int s_strangers;     /* as if this PC's own connections came from the internet */
++int     np_psnr_may_hear(const uint8_t ip[4]) { return !s_strangers && net_guard_local(ip); }
+ int64_t np_psnr_stream_connect(const uint8_t ip[4], uint16_t p) { (void)ip; (void)p; return -2; }
+ 
+ static struct { uint32_t nid; void (*fn)(ppu_context*); } s_reg[64];
+@@ -254,6 +256,26 @@ int main(void)
+     assert(in >= 0 && vm_read16(ADDR_B + 2) == 36659 && vm_read16(ADDR_B + 8) == 36659);
+     s_p2p_port = 36658;
+ 
++    /* The listener's port is open to everybody: who is no player is turned
++     * away, and the title never sees them. */
++    {
++        int32_t x = C3("socket", SYS_NET_AF_INET, 10, 0);
++        s_strangers = 1;
++        assert(C3("connect", x, ADDR_A, 16) == 0);
++        vm_write32(OPT, 1);
++        assert(C5("setsockopt", l1, SYS_NET_SOL_SOCKET, SYS_NET_SO_NBIO, OPT, 4) == 0);
++        vm_write32(POLLFD, (uint32_t)l1);
++        vm_write16(POLLFD + 4, SYS_NET_POLLIN);
++        C3("socketpoll", POLLFD, 1, 1000);
++        vm_write32(LEN, 16);
++        assert((uint32_t)C3("accept", l1, ADDR_B, LEN) == 0x80010223u);       /* EWOULDBLOCK */
++        assert(call("recv", x, BUF, 64, 0, 0, 0) <= 0);                       /* closed on them */
++        s_strangers = 0;
++        vm_write32(OPT, 0);
++        assert(C5("setsockopt", l1, SYS_NET_SOL_SOCKET, SYS_NET_SO_NBIO, OPT, 4) == 0);
++        assert(C1("socketclose", x) == 0);
++    }
++
+     /* A stream a peer opened through psnr's relay arrives as a connected host
+      * socket: the P2P listener turns readable, and accept hands it out as the
+      * peer connecting from its P2P port. */

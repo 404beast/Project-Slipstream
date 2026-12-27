@@ -97,7 +97,7 @@ def error(answer):
 def new_room(slots, password=b""): return bytes([slots]) + S.u32(0) + S.blob(b"") * 3 + password
 
 
-async def services(port, homer, folder):
+async def services(port, homer, folder, web):
     """Every service, as the game asks it: two players and what they can and can't do to each other."""
     _, _, marge = await http(port, "POST", "/ap/ticket/login/0/", ticket("marge", KEY_B))
 
@@ -193,6 +193,20 @@ async def services(port, homer, folder):
     assert (await ask(marge, "itembox.receive", itembox_id=gift)).find("item").get("type") == "2"
     await ask(marge, "itembox.receive", 404, itembox_id=gift)
 
+    # one player can't fill another's boxes, whatever they send
+    await ask(homer, "itembox.send", 403, receiver="marge", type="2", stats="x" * (257 << 10))
+    talk = web.services.talk
+    for i in range(60):
+        talk.clear()
+        await ask(homer, "mail.send", to="marge", subject="", body=f"m{i}")
+    assert [m.get("body") for m in await ask(marge, "mail.getlist", mail_id="0") if m.get("from") == "homer"] == [f"m{i}" for i in range(10, 60)]
+    for i in range(21):
+        talk.clear()
+        await ask(homer, "itembox.send", 403 if i == 20 else 200, receiver="marge", type="2", stats="car")
+    talk.clear()
+    assert [(await http(port, "POST", "/ap/x/", command("mail.send", to="marge", body="x"), homer))[0] for _ in range(12)] == [200] * 10 + [403] * 2
+    talk.clear()
+
     # a lounge and its comment board
     await page("/private_room/homer.xml", 404)
     lounge = await ask(homer, "room.updatePrivateRoom", user_id="marge", stats="open")
@@ -240,7 +254,7 @@ async def services(port, homer, folder):
     await ask(homer, "report.sendreport", user_id="marge", comment="rude\nline")
 
 
-async def web_side(port, folder):
+async def web_side(port, folder, web):
     status, body, _ = await http(port, "GET", "/init/us/serverlist.xml")
     servers = {e.findtext("name"): e for e in ElementTree.fromstring(body).iter("server")}
     assert status == 200 and {"grim_http", "gt5", "gt5p"} <= set(servers)
@@ -262,7 +276,7 @@ async def web_side(port, folder):
     assert (await http(port, "POST", "/ap/ticket/login/0/", ticket("a<b", KEY_B)))[0] == 403
     assert (await http(port, "POST", "/ap/ticket/login/0/", b"junk"))[0] == 403
 
-    await services(port, cookie, folder)
+    await services(port, cookie, folder, web)
 
     status, body, _ = await http(port, "POST", "/ap/nothing/", command("no.such"), cookie)
     assert status == 200 and ElementTree.fromstring(body).findtext("result") == "0"
@@ -271,12 +285,89 @@ async def web_side(port, folder):
     assert (await http(port, "GET", "/../../etc/passwd"))[0] == 404
     bomb = b'<!DOCTYPE a [<!ENTITY b "bbbb">]><grim><command>&b;</command></grim>'
     assert (await http(port, "POST", "/ap/x/", bomb, cookie))[0] == 200     # answered, never expanded
+    for coding in ("utf-8", "utf-16", "cp037"):                              # nor hidden in another encoding
+        try:
+            S.parse(f'<?xml version="1.0" encoding="{coding}"?>'.encode("utf-16" if coding == "utf-16" else "ascii")
+                    + bomb.decode().encode("utf-16-le" if coding == "utf-16" else coding))
+            raise AssertionError(coding)
+        except S.ElementTree.ParseError as e:
+            assert coding == "cp037" or "DOCTYPE" in str(e), (coding, e)
+    assert S.clean("a\x1b[2J\nb\x9b\u202e") == "a\\x1b[2J\\nb\\x9b\\u202e"        # nothing a player sends reaches the window raw
     # Asked before every Online screen: not 0, or the game signs in again.
     status, body, _ = await http(port, "POST", "/ap/misc/extend/", b"", cookie)
     assert status == 200 and b"<result>1</result>" in body
     assert (await http(port, "POST", "/ap/misc/extend/", b""))[0] == 403
     assert (await http(port, "POST", "/ap/ticket/logout/", b"", cookie))[0] == 200
     assert (await http(port, "POST", "/ap/x/", b"", cookie))[0] == 403
+
+
+async def limits(port, rooms, web):
+    """What one player can do to the others by asking too much, or for what is not theirs."""
+    a, b, c = Client(port), Client(port), Client(port)
+    for who, name in ((a, "ann"), (b, "bob"), (c, "cat")):
+        assert (await who.open(name, KEY_B))[0] == S.HELLO_ACK
+    room = (await a.call(S.CREATE_ROOM, new_room(4, b"open sez")))[1][:8]
+    number = int.from_bytes(room, "big")
+    assert [web.seat_of(number, n) for n in ("Ann", "bob")] == ["owner", None] and web.seat_of(999, "ann") is None
+    join = room + S.blob(b"") + b"open sez"
+    assert (await b.call(S.JOIN_ROOM, join))[0] == S.ROOM_JOINED
+    assert (await a.call(S.KICK, room + S.u16(2)))[0] == S.OK
+    assert error(await b.call(S.JOIN_ROOM, join)) == S.E_NOT_OWNER           # thrown out stays out
+
+    # Quick Match: only the owner offers a room, only who is in it opens and closes it
+    q = lambda who, **p: type("Q", (), {"player": who, "params": {"event_id": "4", "room_id": str(number), **p}})()
+    m = web.services
+    m.match_created(q("bob"))
+    assert not m.matching.game(4).rooms
+    m.match_created(q("ann"))
+    m.match_joinable(q("bob", joinable="0"))
+    assert m.matching.game(4).rooms[number][1]
+    m.match_joinable(q("ann", joinable="0"))
+    assert not m.matching.game(4).rooms[number][1]
+    for i in range(1000):
+        m.matching.game(10000 + i)
+    m.match_enter(q("bob", event_id="99"))                                   # asked for once each, they don't block the rest
+    assert len(m.matching.games) < 10
+
+    # too long for everybody else's answers
+    big = bytes([4]) + S.u32(0) + S.blob(bytes(5000)) + S.blob(b"") * 2
+    assert error(await c.call(S.CREATE_ROOM, big)) == S.E_BAD_REQUEST
+    assert error(await a.call(S.SET_ROOM_DATA, room + b"\0" + S.blob(bytes(5000)))) == S.E_BAD_REQUEST
+    pc = rooms.players[c.id]
+    pc.send(S.USERS, bytes(70000), 77)
+    kind, body = await c.frame()
+    assert (kind, body) == (S.ERROR, S.u32(77) + S.u32(S.E_LIMIT))
+
+    # chat, then anything at all
+    lobby = S.u64(1)
+    assert (await c.call(S.JOIN_LOBBY, lobby + S.blob(b"")))[0] == S.LOBBY_JOINED
+    said = [(await c.call(S.LOBBY_CHAT, lobby + S.u16(0) + S.blob(b"spam")))[0] for _ in range(13)]
+    assert said == [S.OK] * 10 + [S.ERROR] * 3
+    for i in range(400):
+        c.w.write(bytes([S.HEARTBEAT]) + S.u16(4) + S.u32(1000 + i))
+    try:
+        while await asyncio.wait_for(c.r.read(4096), 5):
+            pass
+    except ConnectionError:
+        pass
+    await asyncio.sleep(0.1)
+    assert c.id not in rooms.players and (await a.call(S.HEARTBEAT))[0] == S.OK
+
+    # new names from one address in a day; an address of the new kind counts by its home
+    assert S.home("2001:db8:1:2:3::4") == S.home("2001:db8:1:2:ffff::1") != S.home("2001:db8:1:3::4")
+    assert S.home("::ffff:198.51.100.1") == "198.51.100.1"
+    for i in range(S.MAX_NEW_NAMES):
+        rooms.store.claim(f"new{i}", KEY_A, "198.51.100.1")
+    try:
+        rooms.store.claim("onemore", KEY_A, "198.51.100.1")
+        raise AssertionError
+    except S.Refused as e:
+        assert e.code == S.E_LIMIT
+    assert rooms.store.claim("new1", KEY_A, "198.51.100.1") and rooms.store.claim("elsewhere", KEY_A, "198.51.100.2")
+    web.rates["192.0.2.1"] = S.Bucket(2, 0)
+    assert [web.let_in("192.0.2.1") for _ in range(3)] == [True, True, False]
+    for x in (a, b):
+        x.w.close()
 
 
 async def room_side(port, rooms):
@@ -455,8 +546,10 @@ async def main():
                 break
             except OSError:
                 continue
-        await web_side(web.sockets[0].getsockname()[1], folder)
+        side = rooms.web
+        await web_side(web.sockets[0].getsockname()[1], folder, side)
         await room_side(port, rooms)
+        await limits(port, rooms, side)
         rooms.store.forget("homer")                 # the game's side signs in under it with its own key
         await asyncio.sleep(0.2)
         print("the game's room code against the server:", await asyncio.to_thread(game_side, a.runtime, port, folder))

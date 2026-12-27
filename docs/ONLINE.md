@@ -88,15 +88,21 @@ has one.
 These work with an `https://` server:
 
 - **Friends** (`friends = "anna, Ben_22"`): their online names. You are friends once they
-  list you, too. Friends see where you are and can invite you.
+  list you, too. Friends see where you are and can invite you. The service reads the first
+  90 names of this list and of the next.
 - **Blocked players** (`blocked = "..."`): you and they never see each other's lobbies,
-  messages or addresses.
+  messages or addresses. A room is hidden from you, and closed to you, while anybody in it
+  has blocked you or is blocked by you.
 - **Hide my internet address** (`hide_address = true`). Players in one room are connected
   directly, so they could find out each other's address, as in most games of this kind.
   With this on, all your traffic goes through the service's relay: some delay, and it
   works only if the service has a relay.
 - Chat is limited to one line a second, after the first ten. Whoever floods the
   service is disconnected.
+- What stays open: races and voice go from PC to PC unencrypted, and somebody who knows both
+  players' addresses and ports could forge a race packet. A ban is by name, so whoever is
+  banned can come back under a new one. If somebody makes trouble, leave the room, block them,
+  and report them in the game.
 
 ### How few requests it takes
 
@@ -175,6 +181,10 @@ pattern.
 - Players in a room learn each other's IP addresses. That is how a direct
   connection works.
 - The first PC to use a name owns it on that server.
+- **Give the address only to people you know.** The server slows down whoever asks too much, keeps
+  thrown out players out of the room, takes at most 20 new names a day from one address, and limits
+  how much one player can send another. But it has no list of who may come in.
+- Never forward more than the three ports named above.
 - **Choose your online name before you go online for the first time.** GT6 writes the first
   name into its save and then refuses the Lobby to any other: "You cannot go any
   further without signing in". Going back to the first name helps.

@@ -86,7 +86,8 @@ export async function start({ port = 8787, host = '127.0.0.1', file = ':memory:'
       sockets.add(ws);
       if (trace) console.log(new Date().toTimeString().slice(0, 8), ws.name, 'connects');
       hub.enter(ws, { name: ws.name, key: h.get('X-Slipstream-Key'), addr: h.get('CF-Connecting-IP') || socket.remoteAddress.replace('::ffff:', ''),
-        friends: h.get('X-Slipstream-Friends'), blocked: h.get('X-Slipstream-Blocked') });
+        friends: h.get('X-Slipstream-Friends'), blocked: h.get('X-Slipstream-Blocked'),
+        pair: h.get('X-Slipstream-Pair') === '1' });
     });
   });
   await new Promise((ok, bad) => { server.once('error', bad); server.listen(port, host, ok); });

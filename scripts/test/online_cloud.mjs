@@ -205,6 +205,53 @@ async function everything(evict) {
   await d.ok(0x42, u64(2));
   assert.deepEqual([...(await b.hears(0xAC)).slice(8)], [0, 2]);
 
+  // blocking counts for everybody in a room, not its owner alone: inside, players learn each other's address
+  const n = await open('Ned', KEY(7), { ...at(7), 'X-Slipstream-Blocked': 'moe', 'X-Slipstream-Pair': '1' });
+  const hall = (await d.ok(0x10, newRoom(8))).slice(0, 8);
+  assert.equal(await found(c), 1);
+  await n.ok(0x12, join(hall, blob(enc(''))));
+  assert.equal(await found(c), 0);
+  await c.no(0x12, join(hall, blob(enc(''))), 4);
+
+  // what proves a packet to be a player's: two PCs that can have a secret of their own, which no third one is told
+  const tokens = async (p, count) => { const all = {}; for (let i = 0; i < count; i++) { const v = await p.hears(0xA7); all[new Reader(v.slice(8, 12)).u32()] = [v[12], String(v.slice(19))]; } return all; };
+  for (const p of [b, d, n]) p.pushes.length = 0;
+  const o = await open('Otto', KEY(9), { ...at(8), 'X-Slipstream-Pair': '1' }), g = await open('Gil', KEY(9), { ...at(9), 'X-Slipstream-Pair': '1' });
+  await o.ok(0x12, join(hall, blob(enc(''))));
+  await g.ok(0x12, join(hall, blob(enc(''))));
+  const [tn, to, tg, td] = [await tokens(n, 2), await tokens(o, 3), await tokens(g, 3), await tokens(d, 2)];
+  assert.deepEqual([tn[o.id], tn[g.id], to[g.id]], [to[n.id], tg[n.id], tg[o.id]]);
+  assert.equal(new Set([tn[o.id], tn[g.id], to[g.id]].map(x => x[1])).size, 3);
+  assert.deepEqual([tn[o.id][0], td[o.id][0], to[d.id][0]], [6, 2, 2]);   // Lisa's PC is an older one: as before
+  assert(!Object.values(td).some(x => [tn[o.id][1], tn[g.id][1], to[g.id][1]].includes(x[1])));
+  await o.ok(0x4A, place(8, 4000, '10.0.0.8'));
+  assert.deepEqual((await tokens(n, 1))[o.id], tn[o.id]);                // still the same one
+  await o.ok(0x13, hall);
+  for (const p of [n, o]) p.pushes.length = 0;
+  await o.ok(0x12, join(hall, blob(enc(''))));
+  assert.notEqual((await tokens(n, 1))[o.id][1], tn[o.id][1]);           // a new one each time they meet
+
+  // nobody has race packets sent to where no player can be
+  for (const ip of ['0.0.0.0', '10.0.0.1', '127.0.0.1', '224.0.0.1', '255.255.255.255']) {
+    await o.no(0x4A, join(ip4(ip), u16(9), ip4('10.0.0.8'), u16(3658), u8(0)), 1);
+    await o.no(0x4C, join(u32(n.id), ip4(ip), u16(9)), 1);
+  }
+  n.pushes.length = 0;
+  const twin = await open('Twin', KEY(9), at(8));                        // in Otto's house: only an address inside it will do
+  await twin.ok(0x4A, place(8, 4001, '10.0.0.9'));
+  await twin.ok(0x12, join(hall, blob(enc(''))));
+  twin.pushes.length = 0;
+  await o.ok(0x4A, place(8, 4000, '203.0.113.77'));
+  assert.deepEqual([...(await twin.hears(0xA7)).slice(13, 19)], [...join(ip4('198.51.100.8'), u16(4000))]);
+
+  // one player can't fill another's boxes, whatever they send
+  for (let i = 0; i < 60; i++) { await go(1000); await o.ask('mail.send', { to: 'gil', body: `m${i}` }); }
+  assert.deepEqual(attrs(await g.ask('mail.getlist', { mail_id: 0 }), 'gtmail').map(x => x.body), Array.from({ length: 50 }, (_, i) => `m${i + 10}`));
+  for (let i = 0; i < 21; i++) { await go(1000); await o.ask('itembox.send', { receiver: 'gil', type: 2, stats: 'car' }, i < 20 ? 200 : 403); }
+  for (const p of [n, o, g, twin]) p.close();
+  await d.ok(0x13, hall);
+  await s.idle?.();
+
   // the menus. Homer comes back on the same key
   (await open('homer', KEY(1), at(1))).close();
   const h = await open('Homer', KEY(1), { ...at(1), 'X-Slipstream-Friends': 'marge', 'X-Slipstream-Blocked': 'moe' });
@@ -261,7 +308,7 @@ async function everything(evict) {
   await h.ask('ranking.update', { board_id: 77, score: 'fast' }, 403);
   await h.ask('raceumpire.putResult', { world_id: 'w', my_time: 5000 });
   assert.deepEqual(attrs(await b.ask('raceumpire.putResult', { world_id: 'w', my_time: 4000 }), 'raceumpire').map(x => [x.rank, x.user_no]), [['1', String(b.number)], ['2', String(h.number)]]);
-  assert.equal(attrs(await h.ask('profile.getuserstatisticsall'), 'user_statistics')[0].user_count, '4');
+  assert.equal(attrs(await h.ask('profile.getuserstatisticsall'), 'user_statistics')[0].user_count, '8');
   await h.ask('photo.upload', {}, 403);
   assert((await h.ask('__proto__')).includes('<result>0</result>'));
   assert((await h.ask('no.such')).includes('<result>0</result>'));
@@ -295,10 +342,16 @@ async function everything(evict) {
   await h.ask('matching.setJoinable', { event_id: 800001, room_id: track, joinable: 0 });
   await c.ask('matching.enterGame', event);
   assert.equal((await stand(c)).state, 'matching');
-  assert.deepEqual(attrs(await h.ask('matching.getLobbyStatus'), 'event')[0], { event_id: '800001', room_count: '1', user_count: '2' });
+  const f = await open('Ned', KEY(7), at(7));
+  await f.ask('matching.enterGame', event);
+  assert.equal((await stand(f)).state, 'matching');
+  assert.deepEqual(attrs(await h.ask('matching.getLobbyStatus'), 'event')[0], { event_id: '800001', room_count: '1', user_count: '3' });
   await h.ask('matching.setJoinable', { event_id: 800001, room_id: track, joinable: 1 });
-  assert.equal((await stand(c)).state, 'join');
-  assert.equal(inner(await c.ask('matching.joinGame', event), 'state'), 'nohost');
+  assert.equal((await stand(f)).state, 'join');
+  assert.equal(inner(await f.ask('matching.joinGame', event), 'state'), 'nohost');
+  assert.equal(inner(await c.ask('matching.joinGame', event), 'state'), 'matching');   // Moe is not sent to who blocked him
+  await c.ask('matching.leaveGame', event);
+  f.close();
   // the one chosen to open the room never does
   await b.ask('matching.enterGame', { ...event, event_id: 2 });
   await go(1);
@@ -318,6 +371,20 @@ async function everything(evict) {
   assert.deepEqual([(await d.call(0x41, new Uint8Array(3)))[0], (await d.call(0x77))[0]], [ERROR, ERROR]);
   await d.no(0x10, newRoom(16, { ext: 'x'.repeat(5000) }), 1);           // more than can be kept
   await d.ok(0x10, join(u8(64), u32(0), blob(new Uint8Array(4096)), blob(new Uint8Array(4096)), blob(new Uint8Array(1024))));    // as much as can
+  const many = c => Array.from({ length: 120 }, (_, i) => `${c}${i}`.padEnd(16, 'x')).join();
+  const most = async (n, name, ip) => {                                  // two whose every field is full still fit
+    const p = await open(name, KEY(n), { ...at(ip), 'X-Slipstream-Friends': many('f'), 'X-Slipstream-Blocked': many('b'), 'X-Slipstream-Pair': '1' });
+    await p.ok(0x41, join(u64(3), blob(new Uint8Array(1024))));
+    await p.ok(0x46, blob(new Uint8Array(1024)));
+    await p.ok(0x49, blob(new Uint8Array(512)));
+    await p.ok(0x4A, place(ip, 60000, '192.168.100.100'));
+    return p;
+  };
+  const full = [];
+  for (let i = 0; i < 16; i++) full.push(await most(9, `Full${i}`, 100 + i));
+  const packed = (await full[0].ok(0x10, join(u8(16), u32(0), blob(new Uint8Array(4096)), blob(new Uint8Array(4096)), blob(new Uint8Array(1024)), enc('open sez')))).slice(0, 8);
+  for (const p of full.slice(1)) await p.ok(0x12, join(packed, blob(new Uint8Array(1024)), enc('open sez')));
+  for (const p of full) { assert.equal((await p.call(0x02))[0], OK); p.close(); }
   for (let i = 0; i < 140; i++) d.send(chunk(ROOMS, frame(0x02, u32(5000 + i))));
   await d.until(() => d.closed !== null ? true : undefined);
   assert.equal(d.closed, 1008);
@@ -328,6 +395,14 @@ async function everything(evict) {
   const flat = [];
   for (let i = 0; i < 7; i++) flat.push(refusal(await open(`Extra${i}`, KEY(8), at(50))));
   assert.deepEqual(flat.map(f => f[0] === 0x81), [true, true, true, true, true, false, false]);        // names made from one address in a day
+
+  const six = n => ({ 'CF-Connecting-IP': `2001:db8:0:7:${n}::1` });      // one home's addresses of the new kind
+  const house = [];
+  for (let i = 0; i < 6; i++) house.push(refusal(await open(`Six${i}`, KEY(8), six(i))));
+  assert.deepEqual(house.map(f => f[0] === 0x81), [true, true, true, true, true, false]);
+  assert.equal((await open('Six9', KEY(8), { 'CF-Connecting-IP': '2001:db8:0:8::1' })).hi[0], 0x81);
+  if (s.set) await s.set({ evict: true }); else s.evict = true;           // nor does a pause start the count over
+  assert.deepEqual(refusal(await open('Extra9', KEY(8), at(50))), [ERROR, 6]);
 
   // whoever runs it
   const admin = async what => (await fetch(`http://127.0.0.1:${s.port}/admin/${what}`, { headers: { ...s.headers, Authorization: 'Bearer correct horse battery' } })).json();

@@ -2,6 +2,49 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-27 - Online play made safer against strangers and troublemakers
+
+- **Symptom.** None seen; found by reading the online code of the game and of both servers.
+- **Causes and fixes, game side** (runtime `libs/network/`):
+  - With a self-hosted server, the race port gave the game packets from anybody on the
+    internet, and believed "relayed from player X" and the server's own answers from anybody.
+    Now only players, the server and the home network are heard, and only the server relays.
+  - The port for streams took connections from anybody. The same rule; with the `https://`
+    service, this PC only, because players' streams come another way there.
+  - Everybody in a room was told each player's one token, so a member could pass for another.
+    Two PCs that both can now get a token of their own (`PSNR_ROUTE_PAIR`). An older game or
+    service still works with the old one, without this protection.
+  - One player could take all 16 stream places: 4 at most now.
+  - A `ROOM_JOINED` cut short was read past its end (address sanitizer shows it on the old code).
+  - With a self-hosted server, who had left or was thrown out was still a known player.
+- **Both servers:** one player could push all mail out of another's box or fill their gift box
+  (now 50 messages and 20 gifts from one sender); mail, gifts, comments and reports count as
+  chat; guessing room passwords gets slow; an answer too long for its length field is an error
+  instead of nothing (Python) or a broken line (Cloudflare).
+- **Cloudflare service:** blocking looked at the room's owner only, so a blocked player could
+  still be in a room with the one who blocked them and learn their address; Quick Match sent
+  them there, and the old test expected it. Addresses a player gives as their own must be possible on
+  the internet. IPv6 counts by /64. The count of new names survives a pause.
+- **Python server:** limits on messages, web requests and new names; thrown out players stay out;
+  only a room's owner offers it in Quick Match, only who is in it opens and closes it; sizes
+  limited as on Cloudflare (one large room emptied everybody's room list); a DOCTYPE is
+  refused by the XML parser, not by looking for it, which UTF-16 got past; control characters from
+  players no longer reach the console and logs; one web session for each name.
+- **Failed attempt.** The pair tokens first made what is kept with a connection up to 17172
+  bytes; Cloudflare takes 16384 and the player would have been dropped. Now only in rooms of up
+  to 16, and 90 friends and 90 blocked names instead of 100. The test fills everything once.
+- **Checked.** `online_server.py`, `online_cloud.mjs`, `online_cloud_client.mjs`,
+  `test_np_nat.c`, `test_sys_net.c`, `test_np_matching2.c` (address sanitizer), each with new checks.
+- **Not checked.** The game itself with these changes, two PCs over the internet, Cloudflare's own
+  runtime (`--cloudflare`). The live service has the fixes only after `npx wrangler deploy`.
+- **Known limits.** Race and voice packets are not encrypted, and are known only by the address
+  they come from. The Python server is not encrypted at all. Bans are by name. How the game itself
+  reads what other players send was not examined.
+- **Files:** runtime `libs/network/` (`patches/incremental/gt6-online-guard.patch`, main patch
+  refreshed); `server/slipstream_server.py`, `services.py`, `matching.py`; `server/cloud/src/hub.js`,
+  `services.js`, `worker.js`, `server/cloud/local/local.mjs`; the tests; `docs/ONLINE.md`,
+  `docs/plan-multiplayer.md`, `server/cloud/README.md`.
+
 ## 2026-12-27 - Fixed: the game froze after a number of races, no thread could be made any more
 
 - **Symptom.** B licence test: the car hit a wall, the picture stopped for good. About 50

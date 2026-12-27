@@ -28,6 +28,7 @@ const FRIEND_CHANGED = 0xA0, MEMBER_JOINED = 0xA1, MEMBER_LEFT = 0xA2, ROOM_DATA
   LOBBY_MEMBER_OUT = 0xAC, LOBBY_MEMBER_DATA = 0xAD, LOBBY_CHAT_MSG = 0xAE, USER_MSG = 0xAF;
 
 const ROUTE_AT = 2;                     // ROUTE flag: this is where that player can be reached
+const ROUTE_PAIR = 4;                   // ROUTE flag: the token is these two players' own, and nobody else has it
 const HIDDEN = 1;                       // ENDPOINT flag: only through the relay, on their own wish
 const FLAG_CLOSED = 0x40000000;
 const NOTHING = new Uint8Array(0);
@@ -36,11 +37,28 @@ const LOBBIES = 4, LOBBY_SLOTS = 64;
 const MAX_PLAYERS = 5000, MAX_ROOMS = 1000, MAX_PER_ADDRESS = 8, MAX_NEW_NAMES = 5;
 const MAX_MESSAGE = 1 << 20;
 // Cloudflare keeps at most 16384 bytes with a connection; these stay below that together.
-const MAX_SHARED = 4096, MAX_OWN = 1024, MAX_SMALL = 512, MAX_NAMES = 100;
+const MAX_SHARED = 4096, MAX_OWN = 1024, MAX_SMALL = 512, MAX_NAMES = 90, MAX_PAIRS = 16;
 const NAME = /^[A-Za-z][A-Za-z0-9_-]{2,15}$/;
 const KEY = /^[0-9a-f]{64}$/;
 
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+const parts4 = ip => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) ? ip.split('.').map(Number) : null;
+/** An address one home has: IPv4 as it is, of IPv6 the half that is given to a home, which can use all the rest. */
+export function home(addr) {
+  const v4 = /^(?:::ffff:)?(\d+(?:\.\d+){3})$/i.exec(addr);
+  if (v4 || !addr.includes(':')) return v4 ? v4[1] : addr;
+  const [a, b] = addr.toLowerCase().split('::').map(s => s ? s.split(':') : []);
+  const all = b ? [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b] : a;
+  return all.slice(0, 4).map(h => h.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+}
+/** 'world' an address on the internet, 'near' one inside a home or a PC, '' one that is no single PC's. */
+export function kindOf(ip) {
+  const p = parts4(ip);
+  if (!p || p.some(n => n > 255) || p[0] === 0 || p[0] >= 224) return '';
+  const [a, b] = p;
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || (a === 169 && b === 254) ||
+    (a === 100 && b >= 64 && b < 128) || (a === 198 && (b & 0xFE) === 18) ? 'near' : 'world';
+}
 const names = s => (s || '').split(',').map(n => n.trim().toLowerCase()).filter(n => NAME.test(n)).slice(0, MAX_NAMES);
 
 /** So many at once, and so many a second after that. */
@@ -77,7 +95,7 @@ class Match {
       this.hub.note(p, NOTE_MATCH, blob(Buffer8(event)), u16(left), u16(again), Buffer8(body));
     };
     for (const p of this.waiting(event)) {      // a room with a place for them?
-      const room = this.rooms(event).find(r => r.match.open &&
+      const room = this.rooms(event).find(r => r.match.open && !this.hub.shuns(r, p) &&
         Math.max(r.members.size, r.match.sent.length + 1) < Math.min(r.slots, p.match.most));
       if (!room) continue;
       room.match.sent.push(p.id);
@@ -173,7 +191,6 @@ export class Hub {
     this.rooms = new Map();     // id -> room
     this.lobbies = new Map(Array.from({ length: LOBBIES }, (_, i) => [i + 1, { id: i + 1, slots: LOBBY_SLOTS, members: new Map() }]));
     this.out = new Map();       // player -> chunks to send when this message is done
-    this.newNames = new Map();  // address -> [names made today, since]
     this.asked = 0;             // messages that came in since this object was built, for /admin/status
     this.match = new Match(this);
     this.services = new Services(this.sql, this, clock);
@@ -261,13 +278,14 @@ export class Hub {
     if (typeof no !== 'number') return refuse(no.refused);
     const old = this.byName(who.name);      // the same PC back after a dropped line
     if (old) this.drop(old, 1000, 'signed in again');
-    if (this.players.size >= MAX_PLAYERS || [...this.players.values()].filter(p => p.addr === who.addr).length >= MAX_PER_ADDRESS)
+    if (this.players.size >= MAX_PLAYERS || [...this.players.values()].filter(p => home(p.addr) === home(who.addr)).length >= MAX_PER_ADDRESS)
       return refuse(E.LIMIT);
     let id;     // 17 bits: the players' PCs make an address of it (np_psnr.c)
     do id = 1 + this.random() % 0x1FFFE; while (this.players.has(id));
-    // token: with it a player's PC proves to those in the room that a packet is this player's.
+    // token: with it a player's PC proves to those in the room that a packet is this player's. Everybody in the room
+    // knows it, so where both PCs can (pair), two players get one of their own instead: pairToken.
     const p = this.ready({ ws, id, no, token: this.random() || 1, name: who.name, addr: who.addr, friends: names(who.friends), blocked: names(who.blocked), at: null,
-      room: null, seat: null, desk: null, info: NOTHING, presence: NOTHING, said: '', watches: false, match: null });
+      room: null, seat: null, desk: null, info: NOTHING, presence: NOTHING, said: '', watches: false, match: null, pair: !!who.pair, pairs: {} });
     this.keep(p);
     const [host, port] = (this.env.STUN || 'stun.cloudflare.com:3478').split(':');
     // HELLO_ACK, then what only this service says: STUN server, player number.
@@ -285,14 +303,15 @@ export class Hub {
     if (row) {
       if (row.key !== key) return { refused: E.NAME_TAKEN };
       // A row a day, not one a sign-in. The game compares names letter by letter, so how it writes its own is how it is.
+      if (row.seen !== day) this.sql.exec('DELETE FROM newname WHERE day<?', day);
       if (row.seen !== day || row.name !== name) this.sql.exec('UPDATE player SET seen=?, name=? WHERE no=?', day, name, row.no);
       return row.no;
     }
-    const made = this.newNames.get(addr);
-    const n = made && made[1] === day ? made[0] : 0;
-    if (n >= MAX_NEW_NAMES) return { refused: E.LIMIT };
-    if (this.newNames.size > 10000) this.newNames.clear();
-    this.newNames.set(addr, [n + 1, day]);
+    // In the database, or every pause would start it over. Gone the next day.
+    const from = home(addr);
+    if (this.services.row('SELECT n FROM newname WHERE addr=? AND day=?', from, day)?.n >= MAX_NEW_NAMES) return { refused: E.LIMIT };
+    this.sql.exec('DELETE FROM newname WHERE day<?', day);
+    this.sql.exec('INSERT INTO newname VALUES(?,?,1) ON CONFLICT(addr, day) DO UPDATE SET n=n+1', from, day);
     this.services.tidy();
     return this.sql.exec('INSERT INTO player(name, key, seen) VALUES(?,?,?) RETURNING no', name, key, day).toArray()[0].no;
   }
@@ -352,6 +371,12 @@ export class Hub {
       type2 = ERROR;
       answer = u32(e.code);
     }
+    if (answer.length > 65531) {        // longer than a frame can say: everything after it would be read wrongly
+      if (type === JOIN_ROOM) this.leaveRoom(p);
+      if (type === JOIN_LOBBY) this.leaveLobby(p);
+      type2 = ERROR;
+      answer = u32(E.LIMIT);
+    }
     this.push(p, type2, join(u32(req), answer));
   }
 
@@ -378,11 +403,24 @@ export class Hub {
 
   /** Tell viewer how to reach p, and how to know that it is p. */
   route(viewer, p, at = this.endpoint(viewer, p)) {
-    this.push(viewer, ROUTE, join(u64(p.room.id), u32(p.id), u8(ROUTE_AT), at, u32(p.token)));
+    const own = viewer.pair && p.pair && p.room.slots <= MAX_PAIRS;     // the game's rooms hold 16; more would be too much to keep
+    this.push(viewer, ROUTE, join(u64(p.room.id), u32(p.id), u8(ROUTE_AT | (own ? ROUTE_PAIR : 0)), at, u32(own ? this.pairToken(viewer, p) : p.token)));
   }
+
+  /** What only these two know, so that a third in the room cannot pass for one of them. Kept with the one of the lower number. */
+  pairToken(a, b) {
+    const [low, high] = a.id < b.id ? [a, b] : [b, a];
+    if (!low.pairs[high.id]) { low.pairs[high.id] = this.random() || 1; this.keep(low); }
+    return low.pairs[high.id];
+  }
+
+  /** An address a player gives as their own. Who comes from the internet can only name one there: others' PCs send to it. */
+  mayBeAt(p, ip) { const kind = kindOf(ip); return kind === 'world' || (kind === 'near' && kindOf(home(p.addr)) === 'near'); }
 
   setEndpoint(p, r) {
     const at = { ip: r.take(4).join('.'), port: r.u16(), near: r.take(4).join('.'), nearPort: r.u16(), flags: r.u8() };
+    if (!this.mayBeAt(p, at.ip)) throw new Refused(E.BAD_REQUEST);
+    if (kindOf(at.near) !== 'near') { at.near = at.ip; at.nearPort = at.port; }
     p.at = at;
     this.keep(p);
     if (p.room) for (const m of p.room.members.values()) if (m.p !== p) {
@@ -396,6 +434,7 @@ export class Hub {
   reachMeAt(p, r) {
     const to = this.players.get(r.u32()), at = r.take(6);
     if (!to || !p.room || to.room !== p.room) throw new Refused(E.NOT_FOUND);
+    if (!this.mayBeAt(p, at.subarray(0, 4).join('.'))) throw new Refused(E.BAD_REQUEST);
     this.route(to, p, at);
     return [OK, NOTHING];
   }
@@ -466,9 +505,8 @@ export class Hub {
     const room = this.rooms.get(r.u64()), mine = r.blob(MAX_OWN), password = r.left() >= 8 ? r.take(8) : new Uint8Array(8);
     if (!room) throw new Refused(E.NOT_FOUND);
     if (p.room === room) throw new Refused(E.BAD_REQUEST);
-    const owner = room.members.get(room.owner).p;
-    if (room.flags & FLAG_CLOSED || room.kicked.includes(p.no) || this.apart(owner, p)) throw new Refused(E.NOT_OWNER);
-    if (room.password && !same(room.password, password)) throw new Refused(E.BAD_PASSWORD);
+    if (room.flags & FLAG_CLOSED || room.kicked.includes(p.no) || this.shuns(room, p)) throw new Refused(E.NOT_OWNER);
+    if (room.password && !same(room.password, password)) { p.slow.take(5); throw new Refused(E.BAD_PASSWORD); }      // guessing gets slow
     if (room.members.size >= room.slots) throw new Refused(E.ROOM_FULL);
     this.leaveRoom(p);
     const me = room.members.get(this.sit(room, p, 'seat', mine));
@@ -488,7 +526,9 @@ export class Hub {
     const id = p.seat.id;
     room.members.delete(id);
     p.room = p.seat = null;
+    p.pairs = {};
     this.keep(p);
+    this.each(room, q => { if (q.pairs[p.id]) { delete q.pairs[p.id]; this.keep(q); } });
     if (!room.members.size) this.rooms.delete(room.id);
     else {
       if (room.owner === id) {
@@ -561,7 +601,7 @@ export class Hub {
 
   search(p, r) {
     const start = r.u16(), most = r.u16(), entries = [];
-    const rooms = [...this.rooms.values()].filter(room => !this.apart(room.members.get(room.owner).p, p));
+    const rooms = [...this.rooms.values()].filter(room => !this.shuns(room, p));
     let size = 0;
     for (const room of rooms.slice(start, start + most)) {
       const e = join(u64(room.id), name16(room.members.get(room.owner).p.name), u8(room.members.size), u8(room.slots), u32(room.flags), blob(room.ext));
@@ -610,6 +650,8 @@ export class Hub {
   // ---- players among themselves. Friends are two who both listed the other; one who blocks another is not seen by them.
 
   apart(a, b) { return a.blocked.includes(b.name.toLowerCase()) || b.blocked.includes(a.name.toLowerCase()); }
+  /** Somebody in there and p have nothing to do with each other: inside, each would learn the other's address. */
+  shuns(room, p) { return [...room.members.values()].some(m => m.p !== p && this.apart(m.p, p)); }
   blockedBy(name, who) { return !!this.byName(name)?.blocked.includes(who.toLowerCase()); }
   areFriends(a, b) { return a !== b && a.friends.includes(b.name.toLowerCase()) && b.friends.includes(a.name.toLowerCase()) && !this.apart(a, b); }
 

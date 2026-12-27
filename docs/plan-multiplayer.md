@@ -229,7 +229,9 @@ player's number, so it never sees a real one, and a way can change under it.
 1. A STUN server says how the internet sees the game's race socket. The service tells the
    room (`ENDPOINT`, `ROUTE`). Two players behind one router get each other's inner address.
 2. Both ping each other from that socket, which opens both routers. A ping carries a token that
-   only the room was given. Race packets start once a ping was answered.
+   only the room was given. Race packets start once a ping was answered. Between two PCs that
+   both say `X-Slipstream-Pair: 1` the token is one those two alone are told (`PSNR_ROUTE_PAIR`),
+   so a third in the room cannot answer for one of them.
 3. Nothing after 3 seconds: the one with the lower number asks for a relay key, gets a relay
    address and has the service tell it to the other (`REACH_ME_AT`). Only one of the two needs it.
 4. The game's TCP stream to the host goes over the same way, in numbered pieces that are sent

@@ -15331,10 +15331,10 @@ index 00000000..57450d52
 +#endif
 diff --git a/libs/network/np_cloud.c b/libs/network/np_cloud.c
 new file mode 100644
-index 00000000..26ef2d31
+index 00000000..dea41c5c
 --- /dev/null
 +++ b/libs/network/np_cloud.c
-@@ -0,0 +1,902 @@
+@@ -0,0 +1,903 @@
 +/*
 + * ps3recomp - the line to the online service on Cloudflare. See np_cloud.h.
 + *
@@ -15645,6 +15645,7 @@ index 00000000..26ef2d31
 +        add_header(q, "X-Slipstream-Version", "1");
 +        add_header(q, "X-Slipstream-Name", name);
 +        add_header(q, "X-Slipstream-Key", hex);
++        add_header(q, "X-Slipstream-Pair", "1");        /* np_path.c knows PSNR_ROUTE_PAIR */
 +        add_header(q, "X-Slipstream-Friends", getenv("PS3_NP_FRIENDS"));
 +        add_header(q, "X-Slipstream-Blocked", getenv("PS3_NP_BLOCKED"));
 +        DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
@@ -16296,17 +16297,19 @@ index 00000000..96250f5b
 +#endif
 diff --git a/libs/network/np_path.c b/libs/network/np_path.c
 new file mode 100644
-index 00000000..b48f353f
+index 00000000..6900b6a5
 --- /dev/null
 +++ b/libs/network/np_path.c
-@@ -0,0 +1,513 @@
+@@ -0,0 +1,517 @@
 +/*
 + * ps3recomp - the ways between players. See np_path.h.
 + *
 + * Two players ping each other from the title's own socket. A ping carries the
 + * sender's number and token, which the service gave only to those in the room,
 + * so a ping from an unexpected address (some routers change the port for every
-+ * destination) is still known to be theirs. Race packets flow once a ping was
++ * destination) is still known to be theirs. Where both PCs can, the token is
++ * one those two alone were told, so that a third in the room cannot pass for
++ * either of them. Race packets flow once a ping was
 + * answered: nobody can point this PC's traffic at a stranger by lying about
 + * their address.
 + */
@@ -16362,6 +16365,7 @@ index 00000000..b48f353f
 +
 +static struct peer {
 +    uint32_t user, token;
++    int      pair;               /* the token is ours together: we send it, too */
 +    np_addr  at;                 /* where the service says they are */
 +    np_addr  to;                 /* where we send */
 +    np_addr  wall;               /* PS3_NET_RELAY=2 */
@@ -16489,7 +16493,7 @@ index 00000000..b48f353f
 +    memcpy(m, PING_MAGIC, 4);
 +    m[4] = kind;
 +    psnr_put32(m + 5, S.user);
-+    psnr_put32(m + 9, S.token);
++    psnr_put32(m + 9, p->pair ? p->token : S.token);
 +    send_to(p, m, PING_LEN);
 +}
 +
@@ -16514,6 +16518,7 @@ index 00000000..b48f353f
 +    if (p) {
 +        p->named = now_ms();
 +        p->token = psnr_get32(m->data + 19);
++        p->pair = (m->data[12] & PSNR_ROUTE_PAIR) != 0;
 +        if (at.port && !np_addr_same(&at, &p->at)) {
 +            if (!p->wall.port) p->wall = at;
 +            p->at = at;
@@ -16872,7 +16877,7 @@ index 00000000..36174530
 +#endif
 +#endif
 diff --git a/libs/network/np_psnr.c b/libs/network/np_psnr.c
-index 8adba0ba..5ecb805a 100644
+index 8adba0ba..a17b052b 100644
 --- a/libs/network/np_psnr.c
 +++ b/libs/network/np_psnr.c
 @@ -2,6 +2,10 @@
@@ -17181,7 +17186,7 @@ index 8adba0ba..5ecb805a 100644
      s_probed = 0;
      s_next_probe = 0;
  }
-@@ -247,6 +410,34 @@ void np_psnr_set_p2p_sender(np_psnr_p2p_send_fn fn)
+@@ -247,6 +410,48 @@ void np_psnr_set_p2p_sender(np_psnr_p2p_send_fn fn)
  void np_psnr_set_stream_sink(np_psnr_stream_sink_fn fn)
  {
      s_stream_sink = fn;
@@ -17213,15 +17218,32 @@ index 8adba0ba..5ecb805a 100644
 +    if (!port || !send) return 0;
 +    if (!np_psnr_p2p_route(data, len, ip, port)) send(data, len, ip, port);
 +    return 1;
++}
++
++static int from_server(const uint8_t ip[4], uint16_t port)
++{
++    uint8_t sip[4];
++    uint16_t sport = 0;
++    int ok = 0;
++    LOCK();
++    if (s_client) {
++        psnr_server_addr(s_client, sip, &sport);
++        ok = port == sport && !memcmp(ip, sip, 4);
++    }
++    UNLOCK();
++    return ok;
  }
  
  int np_psnr_p2p_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* from_port)
-@@ -258,12 +449,16 @@ int np_psnr_p2p_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* f
+@@ -258,14 +463,23 @@ int np_psnr_p2p_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* f
      size_t plen;
      int drop = 1;
  
 +    if (np_path_on() || np_cloud_enabled()) return np_path_filter(buf, len, from_ip, from_port);
      if (!psnr_is_control(buf, *len)) {
++        /* The port is open to the whole internet. By address alone: a player's
++         * router may give each destination another port. */
++        if (!np_psnr_may_hear(from_ip)) return 1;
          LOCK();
          struct peer* p = peer_at(from_ip, *from_port);
          if (p) p->heard_at = nat_now_ms();   /* the direct path works */
@@ -17233,8 +17255,12 @@ index 8adba0ba..5ecb805a 100644
 +        return 1;
      }
      if (psnr_relay_unwrap(buf, *len, &from, &payload, &plen)) {
++        /* It names whom it is from, so only the server's word counts. */
++        if (!from_server(from_ip, *from_port)) return 1;
          /* The peer's datagram, through the relay: the title gets it as if
-@@ -278,6 +473,10 @@ int np_psnr_p2p_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* f
+          * it came from the peer's usual address. */
+         LOCK();
+@@ -278,10 +492,14 @@ int np_psnr_p2p_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* f
              drop = 0;
          }
          UNLOCK();
@@ -17245,26 +17271,15 @@ index 8adba0ba..5ecb805a 100644
          return drop;
      }
      if (psnr_probe_reply(buf, *len, ip, &port)) {
-@@ -299,34 +498,80 @@ void np_psnr_punch(uint32_t user, const uint8_t ip[4], uint16_t port)
+-        if (!s_probed) {
++        if (!s_probed && from_server(from_ip, *from_port)) {
+             s_probed = 1;
+             s_next_probe = nat_now_ms() + REPROBE_MS;
+             printf("[psnr] P2P socket seen at %u.%u.%u.%u:%u\n", ip[0], ip[1], ip[2], ip[3], port);
+@@ -299,34 +517,94 @@ void np_psnr_punch(uint32_t user, const uint8_t ip[4], uint16_t port)
  {
      if (user == s_user_id || !port) return;
      LOCK();
--    struct peer* p = peer_by_user(user);
--    if (!p) p = peer_by_user(0);
--    if (p) {
--        int known = p->user == user && p->port == port && !memcmp(p->ip, ip, 4);
--        if (!known) {
--            int relay_stream = p->user == user ? p->relay_stream : 0;
--            memset(p, 0, sizeof(*p));
--            p->user = user;
--            memcpy(p->ip, ip, 4);
--            p->port = port;
--            p->relay_stream = relay_stream;
--        }
--        if (!p->punches_left) {
--            p->punches_left = PUNCHES;
--            p->next_punch = 0;
--        }
 +    struct peer* p = peer_slot(user);
 +    if (p->port != port || memcmp(p->ip, ip, 4)) {
 +        int relay_stream = p->relay_stream;
@@ -17288,7 +17303,30 @@ index 8adba0ba..5ecb805a 100644
 +    if (np_path_on()) np_path_address(user, ip, port);     /* the service says separately where they are */
 +    else np_psnr_punch(user, ip, *port);
 +}
-+void np_psnr_left(uint32_t user) { if (np_path_on()) np_path_left(user); }
++void np_psnr_left(uint32_t user)
++{
++    if (np_path_on()) { np_path_left(user); return; }
++    if (!user) return;      /* we left; the next room's players may be in the list already */
++    LOCK();
+     struct peer* p = peer_by_user(user);
+-    if (!p) p = peer_by_user(0);
+-    if (p) {
+-        int known = p->user == user && p->port == port && !memcmp(p->ip, ip, 4);
+-        if (!known) {
+-            int relay_stream = p->user == user ? p->relay_stream : 0;
+-            memset(p, 0, sizeof(*p));
+-            p->user = user;
+-            memcpy(p->ip, ip, 4);
+-            p->port = port;
+-            p->relay_stream = relay_stream;
+-        }
+-        if (!p->punches_left) {
+-            p->punches_left = PUNCHES;
+-            p->next_punch = 0;
+-        }
++    if (p) memset(p, 0, sizeof(*p));
++    UNLOCK();
++}
 +
 +static int     s_web_known;
 +static uint8_t s_web_ip[4];
@@ -17328,6 +17366,12 @@ index 8adba0ba..5ecb805a 100644
      }
      UNLOCK();
 +    return ok;
++}
++
++int np_psnr_may_hear(const uint8_t ip[4])
++{
++    if (np_path_on() || np_cloud_enabled()) return ip[0] == 127;
++    return np_psnr_may_reach(ip, 0);
  }
  
  int np_psnr_p2p_route(const void* buf, uint32_t len, const uint8_t ip[4], uint16_t port)
@@ -17344,7 +17388,7 @@ index 8adba0ba..5ecb805a 100644
      UNLOCK();
      if (!to || !s_client || !s_p2p_send) return 0;
      if (len + 17 > sizeof(stack) && !(pkt = (uint8_t*)malloc(len + 17))) return 0;
-@@ -339,10 +584,11 @@ int np_psnr_p2p_route(const void* buf, uint32_t len, const uint8_t ip[4], uint16
+@@ -339,10 +617,11 @@ int np_psnr_p2p_route(const void* buf, uint32_t len, const uint8_t ip[4], uint16
  
  int64_t np_psnr_stream_connect(const uint8_t ip[4], uint16_t port)
  {
@@ -17358,7 +17402,7 @@ index 8adba0ba..5ecb805a 100644
      UNLOCK();
      if (!to || !s_client) return -2;
      int64_t fd = psnr_stream_connect(s_client, to, port, STREAM_TIMEOUT_MS);
-@@ -354,16 +600,12 @@ int64_t np_psnr_stream_connect(const uint8_t ip[4], uint16_t port)
+@@ -354,16 +633,12 @@ int64_t np_psnr_stream_connect(const uint8_t ip[4], uint16_t port)
  /* Pushes np_psnr handles itself: ROUTE and STREAM_OFFER. 1 if it took it. */
  static int nat_push(const psnr_msg* m)
  {
@@ -17377,7 +17421,7 @@ index 8adba0ba..5ecb805a 100644
          UNLOCK();
          if (relay) printf("[psnr] streams to user %u go through the relay\n", user);
          return 1;
-@@ -392,6 +634,7 @@ static void nat_tick(void)
+@@ -392,6 +667,7 @@ static void nat_tick(void)
      uint8_t pkt[PSNR_UDP_PROBE_LEN], ip[4];
      uint16_t port;
      uint64_t now = nat_now_ms();
@@ -17385,7 +17429,7 @@ index 8adba0ba..5ecb805a 100644
      if (!s_client || !s_p2p_send) return;
      if (now >= s_next_probe) {
          psnr_probe_packet(s_client, pkt);
-@@ -420,10 +663,10 @@ static void nat_tick(void)
+@@ -420,10 +696,10 @@ static void nat_tick(void)
      UNLOCK();
  }
  
@@ -17398,7 +17442,7 @@ index 8adba0ba..5ecb805a 100644
      nat_tick();
      if (!s_client) return;
  
-@@ -438,6 +681,7 @@ void np_psnr_pump(void)
+@@ -438,6 +714,7 @@ void np_psnr_pump(void)
              printf("[psnr] connection lost\n");
              psnr_close(s_client);
              s_client = NULL;
@@ -17406,7 +17450,7 @@ index 8adba0ba..5ecb805a 100644
              psnr_msg dead;
              memset(&dead, 0, sizeof(dead));
              for (int i = 0; i < PENDING_MAX; i++)
-@@ -466,7 +710,26 @@ void np_psnr_pump(void)
+@@ -466,7 +743,26 @@ void np_psnr_pump(void)
  
          /* Handlers run unlocked: they send follow-up requests. */
          if (m.req && fn) fn(user, &m);
@@ -17434,7 +17478,7 @@ index 8adba0ba..5ecb805a 100644
 +#endif
 +}
 diff --git a/libs/network/np_psnr.h b/libs/network/np_psnr.h
-index 4ff7831f..fe175832 100644
+index 4ff7831f..a2ea4551 100644
 --- a/libs/network/np_psnr.h
 +++ b/libs/network/np_psnr.h
 @@ -5,6 +5,9 @@
@@ -17470,7 +17514,7 @@ index 4ff7831f..fe175832 100644
  /* Called at the start of every np_psnr_pump(), for work that falls due over
   * time rather than on a message (Matching2's deferred signaling). */
  void np_psnr_on_tick(void (*fn)(void));
-@@ -84,10 +96,35 @@ void np_psnr_set_p2p_sender(np_psnr_p2p_send_fn fn);
+@@ -84,10 +96,39 @@ void np_psnr_set_p2p_sender(np_psnr_p2p_send_fn fn);
   * the sender, become the peer's payload and address. */
  int  np_psnr_p2p_filter(void* buf, uint32_t* len, uint8_t from_ip[4], uint16_t* from_port);
  
@@ -17502,16 +17546,20 @@ index 4ff7831f..fe175832 100644
 + * for its original server's name with its own packets, past gethostbyname),
 + * and none of those may leave. */
 +int  np_psnr_may_reach(const uint8_t ip[4], uint16_t port);
++/* 1 if the title may take a direct connection from there: the player's own
++ * network, the server or a player. In cloud mode, this PC only: there the
++ * players' streams come through np_stream.h. */
++int  np_psnr_may_hear(const uint8_t ip[4]);
 +
  /* The relay (psnr docs/api.md, "Relay"), when psnr runs with -relay.
   * - A peer that never answered our punches gets our datagrams through the
   *   relay: np_psnr_p2p_route sends them there and returns 1; 0 means send
 diff --git a/libs/network/np_stream.c b/libs/network/np_stream.c
 new file mode 100644
-index 00000000..9d0c1618
+index 00000000..30b277fe
 --- /dev/null
 +++ b/libs/network/np_stream.c
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,258 @@
 +/*
 + * ps3recomp - streams between players over datagrams. See np_stream.h.
 + *
@@ -17542,11 +17590,12 @@ index 00000000..9d0c1618
 +#define AGAIN_MS 250
 +#define GIVE_UP_MS 15000
 +#define MOST     16
++#define FROM_ONE 4           /* of those, opened by one player: the rest is for the others */
 +
 +typedef struct { uint8_t kind; uint16_t n; uint8_t d[PART]; } part;
 +typedef struct stream {
 +    uint32_t user, id;
-+    int      used, dead;
++    int      used, dead, theirs;    /* theirs: they opened it */
 +    SOCKET   fd;                    /* our end; the title has the other */
 +    part     out[WINDOW];           /* out[number % WINDOW] */
 +    uint32_t first, next, sent;     /* unanswered from, first free, first not sent yet */
@@ -17724,9 +17773,10 @@ index 00000000..9d0c1618
 +    stream* s = NULL;
 +    for (int i = 0; i < MOST && !s; i++) if (s_all[i].used && s_all[i].user == user && s_all[i].id == id) s = &s_all[i];
 +    if (!s && kind == OPEN && number == 0) {
-+        fd = make(user, id, &s);
-+        if (s) s->want = 1;
-+        if (s) emit(s, ACK, 1, NULL, 0);
++        int have = 0;
++        for (int i = 0; i < MOST; i++) have += s_all[i].used && s_all[i].theirs && s_all[i].user == user;
++        if (have < FROM_ONE) fd = make(user, id, &s);
++        if (s) { s->want = 1; s->theirs = 1; emit(s, ACK, 1, NULL, 0); }
 +    } else if (!s) {
 +        /* Already over here: let their last parts go. */
 +        if (kind == END) { stream gone = {0}; gone.user = user; gone.id = id; emit(&gone, ACK, number + 1, NULL, 0); }
@@ -18959,10 +19009,10 @@ index a1ae9433..45de5652 100644
      while (take(c, &m, 0)) psnr_msg_free(&m);
      free(c->rx);
 diff --git a/libs/network/psnr/psnr.h b/libs/network/psnr/psnr.h
-index 61a4f861..b1bae1d7 100644
+index 61a4f861..e75af379 100644
 --- a/libs/network/psnr/psnr.h
 +++ b/libs/network/psnr/psnr.h
-@@ -40,16 +40,85 @@ enum {
+@@ -40,16 +40,87 @@ enum {
      PSNR_ROOM_MSG = 0xA4, PSNR_KICKED = 0xA5,
  
      /* the relay (docs/api.md, "Relay") */
@@ -19001,7 +19051,8 @@ index 61a4f861..b1bae1d7 100644
 +     *   ENDPOINT        ip [4] | port u16 | the same on its own network | flags u8  -> OK, ROUTE to the room
 +     *   RELAY_KEY       -                                -> RELAY_KEY_IS: server blob | user blob | secret blob | seconds u32
 +     *   REACH_ME_AT     user u32 | ip [4] | port u16     -> OK, ROUTE to that player
-+     * and ROUTE with PSNR_ROUTE_AT goes on: ip [4] | port u16 | that player's token u32 */
++     * and ROUTE with PSNR_ROUTE_AT goes on: ip [4] | port u16 | that player's token u32
++     * (with PSNR_ROUTE_PAIR: the token of us two, which both send and nobody else is told) */
 +    PSNR_ENDPOINT          = 0x4A,
 +    PSNR_RELAY_KEY         = 0x4B,
 +    PSNR_REACH_ME_AT       = 0x4C,
@@ -19036,6 +19087,7 @@ index 61a4f861..b1bae1d7 100644
      PSNR_STREAM_OFFER = 0xA6, PSNR_ROUTE = 0xA7
  };
 +#define PSNR_ROUTE_AT           2   /* ROUTE flags: that player can be reached here */
++#define PSNR_ROUTE_PAIR         4   /* ROUTE flags: the token is these two players' own */
 +#define PSNR_ENDPOINT_HIDDEN    1   /* ENDPOINT flags: only through a relay, by their own wish */
  #define PSNR_ROUTE_STREAM_RELAY 1   /* ROUTE flags: streams to that player go through the relay */
  
@@ -19049,7 +19101,7 @@ index 61a4f861..b1bae1d7 100644
  };
  
  typedef struct psnr_client psnr_client;
-@@ -63,6 +132,20 @@ typedef struct {
+@@ -63,6 +134,20 @@ typedef struct {
      uint32_t len;
  } psnr_msg;
  
@@ -19070,7 +19122,7 @@ index 61a4f861..b1bae1d7 100644
  /* Connect and say HELLO. comm_id is the title's NP communication ID
   * ("NPWR00860_00"), online_id the player's name, p2p_port the UDP port the
   * title takes peer traffic on (0 if none). Fills the id the server assigned
-@@ -81,6 +164,9 @@ psnr_client* psnr_connect(const char* host, uint16_t port,
+@@ -81,6 +166,9 @@ psnr_client* psnr_connect(const char* host, uint16_t port,
   *   - Drop anything psnr_is_control() matches before the title sees it. */
  #define PSNR_UDP_PROBE_LEN 17
  #define PSNR_UDP_PUNCH_LEN 9
@@ -19763,7 +19815,7 @@ index 5e3e8de4..aea19771 100644
                                        const char* subject,
                                        const void* data, u32 dataSize);
 diff --git a/libs/network/sceNpMatching2.c b/libs/network/sceNpMatching2.c
-index 6118ab16..498ddcbb 100644
+index 6118ab16..46813157 100644
 --- a/libs/network/sceNpMatching2.c
 +++ b/libs/network/sceNpMatching2.c
 @@ -9,9 +9,10 @@
@@ -20119,7 +20171,19 @@ index 6118ab16..498ddcbb 100644
      *owner = p[28];
      u16 dl = psnr_get16(p + 29);
      p += 31;
-@@ -421,6 +616,22 @@ static m2_member* room_member(m2_room* r, u16 id)
+@@ -399,9 +594,11 @@ static int parse_joined(m2_room* r, const psnr_msg* m)
+     r->max = p[12];
+     r->flags = psnr_get32(p + 13);
+     p += 17;
++    if (end - p < 2) return -1;
+     u16 l = psnr_get16(p); p += 2;
+     if (p + l > end) return -1;
+     attrs_unpack(&r->ext, p, l); p += l;
++    if (end - p < 2) return -1;
+     l = psnr_get16(p); p += 2;
+     if (p + l > end) return -1;
+     attrs_unpack(&r->in_attrs, p, l); p += l;
+@@ -421,6 +618,22 @@ static m2_member* room_member(m2_room* r, u16 id)
      return NULL;
  }
  
@@ -20142,7 +20206,7 @@ index 6118ab16..498ddcbb 100644
  static m2_ctx* ctx_for_room(u64 room_id)
  {
      for (int i = 1; i <= SCE_NP_MATCHING2_CTX_MAX; i++)
-@@ -445,24 +656,25 @@ static void rb_userinfo(rb_t* r, u32 at, const char* online_id)
+@@ -445,24 +658,25 @@ static void rb_userinfo(rb_t* r, u32 at, const char* online_id)
      rb_ptr(r, at + 40, url);
  }
  
@@ -20177,7 +20241,7 @@ index 6118ab16..498ddcbb 100644
      return o;
  }
  
-@@ -476,6 +688,10 @@ static u32 rb_room_internal(rb_t* r, const m2_room* room)
+@@ -476,6 +690,10 @@ static u32 rb_room_internal(rb_t* r, const m2_room* room)
      rb_16(r, o, SERVER_ID);
      rb_32(r, o + 4, WORLD_ID);
      rb_64(r, o + 16, room->id);
@@ -20188,7 +20252,7 @@ index 6118ab16..498ddcbb 100644
      rb_32(r, o + 32, room->max);
      u32 prev = 0, first = 0;
      for (int i = 0; i < room->n; i++) {
-@@ -488,7 +704,7 @@ static u32 rb_room_internal(rb_t* r, const m2_room* room)
+@@ -488,7 +706,7 @@ static u32 rb_room_internal(rb_t* r, const m2_room* room)
      if (first) rb_ptr(r, o + 36, first);
      rb_32(r, o + 40, (u32)room->n);
      rb_32(r, o + 60, room->flags);
@@ -20197,7 +20261,7 @@ index 6118ab16..498ddcbb 100644
      if (n) rb_ptr(r, o + 64, arr);
      rb_32(r, o + 68, n);
      return o;
-@@ -519,21 +735,14 @@ static void room_event(m2_ctx* c, u16 event, rb_t* img)
+@@ -519,21 +737,14 @@ static void room_event(m2_ctx* c, u16 event, rb_t* img)
   * host gives a newcomer a transport channel while handling MemberJoined; told
   * "established" in the same breath, it had no channel for the peer yet, never
   * registered its address, and never answered it ("HOMER IS NOT RESPONDING").
@@ -20224,7 +20288,7 @@ index 6118ab16..498ddcbb 100644
  static void establish_later(m2_ctx* c, u16 member)
  {
      static long delay = -1;
-@@ -541,6 +750,7 @@ static void establish_later(m2_ctx* c, u16 member)
+@@ -541,6 +752,7 @@ static void establish_later(m2_ctx* c, u16 member)
          const char* e = getenv("PS3_NP_SIGNALING_DELAY_MS");
          delay = e ? atol(e) : 1000;
      }
@@ -20232,7 +20296,7 @@ index 6118ab16..498ddcbb 100644
      LOCK();
      for (int i = 0; i < SIG_PENDING_MAX; i++)
          if (!s_sig[i].used) {
-@@ -565,6 +775,7 @@ static void cancel_signal(u16 ctx, u16 member)   /* member 0 = all */
+@@ -565,6 +777,7 @@ static void cancel_signal(u16 ctx, u16 member)   /* member 0 = all */
  
  static void m2_tick(void)
  {
@@ -20240,7 +20304,7 @@ index 6118ab16..498ddcbb 100644
      u64 now = now_ms();
      for (int i = 0; i < SIG_PENDING_MAX; i++) {
          LOCK();
-@@ -598,6 +809,7 @@ static void room_gone(m2_ctx* c)
+@@ -598,6 +811,7 @@ static void room_gone(m2_ctx* c)
      for (int i = 0; i < c->room.n; i++)
          if (c->room.m[i].id != c->room.me) signal_member(c, c->room.m[i].id, SIG_EV_Dead);
      c->room.in = 0;
@@ -20248,7 +20312,7 @@ index 6118ab16..498ddcbb 100644
  }
  
  /* SceNpMatching2RoomDataInternalUpdateInfo                                36 bytes
-@@ -621,20 +833,64 @@ static void internal_updated(m2_ctx* c, int flags_changed, u32 prev_flags, int b
+@@ -621,20 +835,64 @@ static void internal_updated(m2_ctx* c, int flags_changed, u32 prev_flags, int b
          rb_ptr(&img, o + 8, f + 4);
      }
      if (bins_changed) {
@@ -20319,7 +20383,7 @@ index 6118ab16..498ddcbb 100644
      u64 room_id = psnr_get64(m->data);
      LOCK();
      m2_ctx* c = ctx_for_room(room_id);
-@@ -661,19 +917,11 @@ static void on_push(const psnr_msg* m)
+@@ -661,19 +919,11 @@ static void on_push(const psnr_msg* m)
          if (!gm) return;
          printf("[sceNpMatching2] room %llu: %s left\n", (unsigned long long)r->id, gm->online_id);
          cancel_signal(ctx_id(c), gone);
@@ -20341,7 +20405,7 @@ index 6118ab16..498ddcbb 100644
          break;
      }
      case PSNR_ROOM_DATA: {
-@@ -688,29 +936,33 @@ static void on_push(const psnr_msg* m)
+@@ -688,29 +938,33 @@ static void on_push(const psnr_msg* m)
          internal_updated(c, which == 2, prev_flags, which == 1);
          break;
      }
@@ -20397,7 +20461,7 @@ index 6118ab16..498ddcbb 100644
          break;
      }
      case PSNR_KICKED: {
-@@ -733,11 +985,13 @@ static void on_push(const psnr_msg* m)
+@@ -733,11 +987,13 @@ static void on_push(const psnr_msg* m)
  
  static s32 m2_init(void)
  {
@@ -20411,7 +20475,7 @@ index 6118ab16..498ddcbb 100644
      printf("[sceNpMatching2] Init (%s)\n", np_psnr_enabled() ? "online via psnr" : "offline");
      return CELL_OK;
  }
-@@ -754,22 +1008,25 @@ s32 sceNp2Term(void) { return sceNpTerm(); }
+@@ -754,22 +1010,25 @@ s32 sceNp2Term(void) { return sceNpTerm(); }
  
  s32 sceNpMatching2Init(u32 poolSize, s32 threadPriority, s32 threadStackSize)
  {
@@ -20439,7 +20503,7 @@ index 6118ab16..498ddcbb 100644
      (void)npId; (void)passPhrase; (void)option;
      if (!s_init) return (s32)SCE_NP_MATCHING2_ERROR_NOT_INITIALIZED;
      if (!ctxIdOut || !commId) return (s32)SCE_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
-@@ -789,15 +1046,19 @@ s32 sceNpMatching2CreateContext(u32 npId, u32 commId, u32 passPhrase, u32 ctxIdO
+@@ -789,15 +1048,19 @@ s32 sceNpMatching2CreateContext(u32 npId, u32 commId, u32 passPhrase, u32 ctxIdO
  
  s32 sceNpMatching2DestroyContext(u16 ctxId)
  {
@@ -20459,7 +20523,7 @@ index 6118ab16..498ddcbb 100644
      m2_ctx* c = ctx_get(ctxId);
      if (!c) return (s32)SCE_NP_MATCHING2_ERROR_CONTEXT_NOT_FOUND;
      if (np_psnr_connect(c->comm_id) == 0) {
-@@ -815,6 +1076,7 @@ s32 sceNpMatching2ContextStartAsync(u16 ctxId, u32 timeout)   { (void)timeout; r
+@@ -815,6 +1078,7 @@ s32 sceNpMatching2ContextStartAsync(u16 ctxId, u32 timeout)   { (void)timeout; r
  
  s32 sceNpMatching2ContextStop(u16 ctxId)
  {
@@ -20467,7 +20531,7 @@ index 6118ab16..498ddcbb 100644
      m2_ctx* c = ctx_get(ctxId);
      if (!c) return (s32)SCE_NP_MATCHING2_ERROR_CONTEXT_NOT_FOUND;
      c->started = 0;
-@@ -827,6 +1089,7 @@ s32 sceNpMatching2ContextStopAsync(u16 ctxId, u32 timeout) { (void)timeout; retu
+@@ -827,6 +1091,7 @@ s32 sceNpMatching2ContextStopAsync(u16 ctxId, u32 timeout) { (void)timeout; retu
  /* SceNpMatching2RequestOptParam { u32 cbFunc; u32 cbFuncArg; u32 timeout; u16 appReqId; pad } */
  s32 sceNpMatching2SetDefaultRequestOptParam(u16 ctxId, u32 opt)
  {
@@ -20475,7 +20539,7 @@ index 6118ab16..498ddcbb 100644
      m2_ctx* c = ctx_get(ctxId);
      if (!c) return (s32)SCE_NP_MATCHING2_ERROR_CONTEXT_NOT_FOUND;
      if (!opt) return (s32)SCE_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
-@@ -839,6 +1102,7 @@ s32 sceNpMatching2SetDefaultRequestOptParam(u16 ctxId, u32 opt)
+@@ -839,6 +1104,7 @@ s32 sceNpMatching2SetDefaultRequestOptParam(u16 ctxId, u32 opt)
   * exports by their definitions, and a macro hides them from it. */
  s32 sceNpMatching2RegisterContextCallback(u16 ctxId, u32 cb, u32 arg)
  {
@@ -20483,7 +20547,7 @@ index 6118ab16..498ddcbb 100644
      m2_ctx* c = ctx_get(ctxId);
      if (!c) return (s32)SCE_NP_MATCHING2_ERROR_CONTEXT_NOT_FOUND;
      c->ctx_cb = cb; c->ctx_arg = arg;
-@@ -847,6 +1111,7 @@ s32 sceNpMatching2RegisterContextCallback(u16 ctxId, u32 cb, u32 arg)
+@@ -847,6 +1113,7 @@ s32 sceNpMatching2RegisterContextCallback(u16 ctxId, u32 cb, u32 arg)
  
  s32 sceNpMatching2RegisterRoomEventCallback(u16 ctxId, u32 cb, u32 arg)
  {
@@ -20491,7 +20555,7 @@ index 6118ab16..498ddcbb 100644
      m2_ctx* c = ctx_get(ctxId);
      if (!c) return (s32)SCE_NP_MATCHING2_ERROR_CONTEXT_NOT_FOUND;
      c->room_cb = cb; c->room_arg = arg;
-@@ -855,6 +1120,7 @@ s32 sceNpMatching2RegisterRoomEventCallback(u16 ctxId, u32 cb, u32 arg)
+@@ -855,6 +1122,7 @@ s32 sceNpMatching2RegisterRoomEventCallback(u16 ctxId, u32 cb, u32 arg)
  
  s32 sceNpMatching2RegisterRoomMessageCallback(u16 ctxId, u32 cb, u32 arg)
  {
@@ -20499,7 +20563,7 @@ index 6118ab16..498ddcbb 100644
      m2_ctx* c = ctx_get(ctxId);
      if (!c) return (s32)SCE_NP_MATCHING2_ERROR_CONTEXT_NOT_FOUND;
      c->msg_cb = cb; c->msg_arg = arg;
-@@ -863,17 +1129,30 @@ s32 sceNpMatching2RegisterRoomMessageCallback(u16 ctxId, u32 cb, u32 arg)
+@@ -863,17 +1131,30 @@ s32 sceNpMatching2RegisterRoomMessageCallback(u16 ctxId, u32 cb, u32 arg)
  
  s32 sceNpMatching2RegisterSignalingCallback(u16 ctxId, u32 cb, u32 arg)
  {
@@ -20533,7 +20597,7 @@ index 6118ab16..498ddcbb 100644
  
  /* ---------------------------------------------------------------------------
   * Server and world: one of each, answered locally
-@@ -887,6 +1166,7 @@ s32 sceNpMatching2RegisterLobbyMessageCallback(u16 ctxId, u32 cb, u32 arg)
+@@ -887,6 +1168,7 @@ s32 sceNpMatching2RegisterLobbyMessageCallback(u16 ctxId, u32 cb, u32 arg)
  
  s32 sceNpMatching2GetServerIdListLocal(u16 ctxId, u32 serverId, u32 maxNum)
  {
@@ -20541,7 +20605,7 @@ index 6118ab16..498ddcbb 100644
      REQUIRE_STARTED(c, ctxId);
      if (serverId && maxNum) vm_write16(serverId, SERVER_ID);
      return 1;   /* the number of servers */
-@@ -895,6 +1175,7 @@ s32 sceNpMatching2GetServerIdListLocal(u16 ctxId, u32 serverId, u32 maxNum)
+@@ -895,6 +1177,7 @@ s32 sceNpMatching2GetServerIdListLocal(u16 ctxId, u32 serverId, u32 maxNum)
  /* request { u16 serverId } -> SceNpMatching2GetServerInfoResponse { u16 serverId; u8 status; u8 pad } */
  s32 sceNpMatching2GetServerInfo(u16 ctxId, u32 req, u32 opt, u32 reqId)
  {
@@ -20549,7 +20613,7 @@ index 6118ab16..498ddcbb 100644
      REQUIRE_STARTED(c, ctxId);
      (void)req;
      rb_t img = {0};
-@@ -906,6 +1187,7 @@ s32 sceNpMatching2GetServerInfo(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -906,6 +1189,7 @@ s32 sceNpMatching2GetServerInfo(u16 ctxId, u32 req, u32 opt, u32 reqId)
  
  s32 sceNpMatching2CreateServerContext(u16 ctxId, u32 req, u32 opt, u32 reqId)
  {
@@ -20557,7 +20621,7 @@ index 6118ab16..498ddcbb 100644
      REQUIRE_STARTED(c, ctxId);
      (void)req;
      return answer_now(op_new(c, ctxId, EV_CreateServerContext, opt, reqId), 0, NULL);
-@@ -913,6 +1195,7 @@ s32 sceNpMatching2CreateServerContext(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -913,6 +1197,7 @@ s32 sceNpMatching2CreateServerContext(u16 ctxId, u32 req, u32 opt, u32 reqId)
  
  s32 sceNpMatching2DeleteServerContext(u16 ctxId, u32 req, u32 opt, u32 reqId)
  {
@@ -20565,7 +20629,7 @@ index 6118ab16..498ddcbb 100644
      REQUIRE_STARTED(c, ctxId);
      (void)req;
      return answer_now(op_new(c, ctxId, EV_DeleteServerContext, opt, reqId), 0, NULL);
-@@ -923,6 +1206,7 @@ s32 sceNpMatching2DeleteServerContext(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -923,6 +1208,7 @@ s32 sceNpMatching2DeleteServerContext(u16 ctxId, u32 req, u32 opt, u32 reqId)
   *   curNumOfRoom, curNumOfTotalRoomMember, withEntitlementId u8 + pad, entitlementId[32]) */
  s32 sceNpMatching2GetWorldInfoList(u16 ctxId, u32 req, u32 opt, u32 reqId)
  {
@@ -20573,7 +20637,7 @@ index 6118ab16..498ddcbb 100644
      REQUIRE_STARTED(c, ctxId);
      (void)req;
      rb_t img = {0};
-@@ -945,6 +1229,7 @@ static s32 psnr_error_to_m2(const psnr_msg* m)
+@@ -945,6 +1231,7 @@ static s32 psnr_error_to_m2(const psnr_msg* m)
      switch (psnr_get32(m->data)) {
          case PSNR_E_NOT_FOUND:  return (s32)SCE_NP_MATCHING2_SERVER_ERROR_NO_SUCH_ROOM;
          case PSNR_E_ROOM_FULL:  return (s32)SCE_NP_MATCHING2_SERVER_ERROR_ROOM_FULL;
@@ -20581,7 +20645,7 @@ index 6118ab16..498ddcbb 100644
          case PSNR_E_NOT_OWNER:  return (s32)SCE_NP_MATCHING2_SERVER_ERROR_FORBIDDEN;
          default:                return (s32)SCE_NP_MATCHING2_SERVER_ERROR_BAD_REQUEST;
      }
-@@ -963,9 +1248,16 @@ static int int_match(u8 op, u32 have, u32 want)
+@@ -963,9 +1250,16 @@ static int int_match(u8 op, u32 have, u32 want)
      }
  }
  
@@ -20598,7 +20662,7 @@ index 6118ab16..498ddcbb 100644
      m2_op* op = (m2_op*)user;
      if (m->type != PSNR_ROOM_LIST || m->len < 4) {
          answer(op, psnr_error_to_m2(m), NULL);
-@@ -977,7 +1269,7 @@ static void on_search(void* user, const psnr_msg* m)
+@@ -977,7 +1271,7 @@ static void on_search(void* user, const psnr_msg* m)
  
      /* SceNpMatching2SearchRoomResponse { Range { startIndex, total, size }; u32 roomDataExternal } */
      rb_t img = {0};
@@ -20607,7 +20671,7 @@ index 6118ab16..498ddcbb 100644
      u32 matched = 0, listed = 0, prev = 0;
      for (u16 i = 0; i < count && p + 34 <= end; i++) {
          u64 room_id = psnr_get64(p);
-@@ -993,7 +1285,9 @@ static void on_search(void* user, const psnr_msg* m)
+@@ -993,7 +1287,9 @@ static void on_search(void* user, const psnr_msg* m)
          m2_attrs ext;
          attrs_unpack(&ext, ext_p, l);
          if ((flags & op->flag_filter) != (op->flag_attr & op->flag_filter)) continue;
@@ -20618,7 +20682,7 @@ index 6118ab16..498ddcbb 100644
          for (int f = 0; f < op->nifl && ok; f++) {
              const m2_attr* a = attr_find(&ext, op->ifl[f].id);
              ok = a && a->kind == 0 && int_match(op->ifl[f].op, a->num, op->ifl[f].num);
-@@ -1016,6 +1310,8 @@ static void on_search(void* user, const psnr_msg* m)
+@@ -1016,6 +1312,8 @@ static void on_search(void* user, const psnr_msg* m)
          rb_16(&img, rd + 32, (u16)(max > cur ? max - cur : 0));
          rb_16(&img, rd + 34, max);
          rb_16(&img, rd + 38, cur);
@@ -20627,7 +20691,7 @@ index 6118ab16..498ddcbb 100644
          u32 ui = rb_alloc(&img, 44, 4);
          rb_userinfo(&img, ui, owner);
          rb_ptr(&img, rd + 48, ui);
-@@ -1038,13 +1334,16 @@ static void on_search(void* user, const psnr_msg* m)
+@@ -1038,13 +1336,16 @@ static void on_search(void* user, const psnr_msg* m)
          if ((arr = rb_attrs(&img, &want_bin, 1, &n)) != 0) rb_ptr(&img, rd + 80, arr);
          rb_32(&img, rd + 84, n);
  
@@ -20648,7 +20712,7 @@ index 6118ab16..498ddcbb 100644
      printf("[sceNpMatching2] SearchRoom: %u of %u rooms match, %u listed\n", matched, count, listed);
      answer(op, 0, &img);
      free(op);
-@@ -1057,6 +1356,7 @@ static void on_search(void* user, const psnr_msg* m)
+@@ -1057,6 +1358,7 @@ static void on_search(void* user, const psnr_msg* m)
   * IntSearchFilter { u8 op; u8 pad[3]; IntAttr attr }                      12 bytes */
  s32 sceNpMatching2SearchRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
  {
@@ -20656,7 +20720,7 @@ index 6118ab16..498ddcbb 100644
      REQUIRE_STARTED(c, ctxId);
      if (!req) return (s32)SCE_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
      m2_op* op = op_new(c, ctxId, EV_SearchRoom, opt, reqId);
-@@ -1090,6 +1390,7 @@ s32 sceNpMatching2SearchRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -1090,6 +1392,7 @@ s32 sceNpMatching2SearchRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
  /* ROOM_JOINED -> CreateJoinRoom / JoinRoom response { u32 roomDataInternal } */
  static void on_joined(void* user, const psnr_msg* m)
  {
@@ -20664,7 +20728,7 @@ index 6118ab16..498ddcbb 100644
      m2_op* op = (m2_op*)user;
      m2_ctx* c = ctx_get(op->ctx);
      if (!c || m->type != PSNR_ROOM_JOINED || parse_joined(&c->room, m) != 0) {
-@@ -1120,6 +1421,7 @@ static void on_joined(void* user, const psnr_msg* m)
+@@ -1120,6 +1423,7 @@ static void on_joined(void* user, const psnr_msg* m)
   *   92 roomMemberBinAttrInternal* | 96 num | 100 teamId | 104 sigOptParam* */
  s32 sceNpMatching2CreateJoinRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
  {
@@ -20672,7 +20736,7 @@ index 6118ab16..498ddcbb 100644
      REQUIRE_STARTED(c, ctxId);
      if (!req) return (s32)SCE_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
      u8* body = (u8*)malloc(3 * ATTR_MAX * (BIN_MAX + 8) + 32);
-@@ -1130,7 +1432,18 @@ s32 sceNpMatching2CreateJoinRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -1130,7 +1434,18 @@ s32 sceNpMatching2CreateJoinRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
      attrs_read_bin(&in, vm_read32(req + 24), vm_read32(req + 28));
      attrs_read_bin(&mine, vm_read32(req + 92), vm_read32(req + 96));
  
@@ -20692,7 +20756,7 @@ index 6118ab16..498ddcbb 100644
      u8* p = body;
      u32 max = vm_read32(req + 16);
      *p++ = (u8)(max > 255 ? 255 : max);
-@@ -1138,6 +1451,7 @@ s32 sceNpMatching2CreateJoinRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -1138,6 +1453,7 @@ s32 sceNpMatching2CreateJoinRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
      u32 l = attrs_pack(&ext, p + 2); psnr_put16(p, (u16)l); p += 2 + l;
      l = attrs_pack(&in, p + 2);      psnr_put16(p, (u16)l); p += 2 + l;
      l = attrs_pack(&mine, p + 2);    psnr_put16(p, (u16)l); p += 2 + l;
@@ -20700,7 +20764,7 @@ index 6118ab16..498ddcbb 100644
      m2_op* op = op_new(c, ctxId, EV_CreateJoinRoom, opt, reqId);
      u32 sent = np_psnr_request(PSNR_CREATE_ROOM, body, (u32)(p - body), on_joined, op);
      free(body);
-@@ -1149,6 +1463,7 @@ s32 sceNpMatching2CreateJoinRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -1149,6 +1465,7 @@ s32 sceNpMatching2CreateJoinRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
   *   u32 roomMemberBinAttrInternal*; u32 num; PresenceOptionData optData; u8 teamId; ... } */
  s32 sceNpMatching2JoinRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
  {
@@ -20708,7 +20772,7 @@ index 6118ab16..498ddcbb 100644
      REQUIRE_STARTED(c, ctxId);
      if (!req) return (s32)SCE_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
      u8* body = (u8*)malloc(ATTR_MAX * (BIN_MAX + 8) + 16);
-@@ -1156,6 +1471,8 @@ s32 sceNpMatching2JoinRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -1156,6 +1473,8 @@ s32 sceNpMatching2JoinRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
      attrs_read_bin(&mine, vm_read32(req + 16), vm_read32(req + 20));
      u8* p = psnr_put64(body, vm_read64(req));
      u32 l = attrs_pack(&mine, p + 2); psnr_put16(p, (u16)l); p += 2 + l;
@@ -20717,7 +20781,7 @@ index 6118ab16..498ddcbb 100644
      m2_op* op = op_new(c, ctxId, EV_JoinRoom, opt, reqId);
      u32 sent = np_psnr_request(PSNR_JOIN_ROOM, body, (u32)(p - body), on_joined, op);
      free(body);
-@@ -1166,10 +1483,18 @@ s32 sceNpMatching2JoinRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -1166,10 +1485,18 @@ s32 sceNpMatching2JoinRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
  /* Replies that carry nothing back: OK or ERROR. */
  static void on_done(void* user, const psnr_msg* m)
  {
@@ -20736,7 +20800,7 @@ index 6118ab16..498ddcbb 100644
      if (op->event == EV_LeaveRoom && c) {
          /* SceNpMatching2LeaveRoomResponse { u64 roomId } */
          u32 o = rb_alloc(&img, 8, 8);
-@@ -1197,6 +1522,7 @@ static s32 send_simple(m2_ctx* c, u16 ctxId, u16 event, u32 opt, u32 reqId,
+@@ -1197,6 +1524,7 @@ static s32 send_simple(m2_ctx* c, u16 ctxId, u16 event, u32 opt, u32 reqId,
  /* SceNpMatching2LeaveRoomRequest { u64 roomId; PresenceOptionData optData; pad } */
  s32 sceNpMatching2LeaveRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
  {
@@ -20744,7 +20808,7 @@ index 6118ab16..498ddcbb 100644
      REQUIRE_STARTED(c, ctxId);
      if (!req) return (s32)SCE_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
      u8 body[8];
-@@ -1207,6 +1533,7 @@ s32 sceNpMatching2LeaveRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -1207,6 +1535,7 @@ s32 sceNpMatching2LeaveRoom(u16 ctxId, u32 req, u32 opt, u32 reqId)
  /* SceNpMatching2KickoutRoomMemberRequest { u64 roomId; u16 target; u8 blockKickFlag; ... } */
  s32 sceNpMatching2KickoutRoomMember(u16 ctxId, u32 req, u32 opt, u32 reqId)
  {
@@ -20752,7 +20816,7 @@ index 6118ab16..498ddcbb 100644
      REQUIRE_STARTED(c, ctxId);
      if (!req) return (s32)SCE_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
      u8 body[10];
-@@ -1218,6 +1545,7 @@ s32 sceNpMatching2KickoutRoomMember(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -1218,6 +1547,7 @@ s32 sceNpMatching2KickoutRoomMember(u16 ctxId, u32 req, u32 opt, u32 reqId)
   *   searchableBin*, num; binExternal*, num }. Attrs merge into what's there. */
  s32 sceNpMatching2SetRoomDataExternal(u16 ctxId, u32 req, u32 opt, u32 reqId)
  {
@@ -20760,7 +20824,7 @@ index 6118ab16..498ddcbb 100644
      REQUIRE_STARTED(c, ctxId);
      if (!req || !c->room.in) return (s32)SCE_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
      u8* body = (u8*)malloc(ATTR_MAX * (BIN_MAX + 8) + 16);
-@@ -1237,6 +1565,7 @@ s32 sceNpMatching2SetRoomDataExternal(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -1237,6 +1567,7 @@ s32 sceNpMatching2SetRoomDataExternal(u16 ctxId, u32 req, u32 opt, u32 reqId)
   *   the title hears back once, on the last. */
  s32 sceNpMatching2SetRoomDataInternal(u16 ctxId, u32 req, u32 opt, u32 reqId)
  {
@@ -20768,7 +20832,7 @@ index 6118ab16..498ddcbb 100644
      REQUIRE_STARTED(c, ctxId);
      if (!req || !c->room.in) return (s32)SCE_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
      u8* body = (u8*)malloc(ATTR_MAX * (BIN_MAX + 8) + 16);
-@@ -1269,11 +1598,11 @@ s32 sceNpMatching2SetRoomDataInternal(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -1269,11 +1600,11 @@ s32 sceNpMatching2SetRoomDataInternal(u16 ctxId, u32 req, u32 opt, u32 reqId)
  }
  
  /* SceNpMatching2SendRoomMessageRequest { u64 roomId; u8 castType; u8 pad[3];
@@ -20783,7 +20847,7 @@ index 6118ab16..498ddcbb 100644
      if (!req) return (s32)SCE_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
      u64 room = vm_read64(req);
      u8 cast = vm_read8(req + 8);
-@@ -1285,7 +1614,11 @@ s32 sceNpMatching2SendRoomMessage(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -1285,7 +1616,11 @@ s32 sceNpMatching2SendRoomMessage(u16 ctxId, u32 req, u32 opt, u32 reqId)
      else if (cast == CAST_MULTICAST) {
          u32 ids = vm_read32(req + 12), n = vm_read32(req + 16);
          for (u32 i = 0; i < n && nt < MEMBER_MAX && ids; i++) targets[nt++] = vm_read16(ids + i * 2);
@@ -20796,7 +20860,7 @@ index 6118ab16..498ddcbb 100644
  
      u8* body = (u8*)malloc(len + 12);
      s32 r = CELL_OK;
-@@ -1294,17 +1627,39 @@ s32 sceNpMatching2SendRoomMessage(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -1294,17 +1629,39 @@ s32 sceNpMatching2SendRoomMessage(u16 ctxId, u32 req, u32 opt, u32 reqId)
          p = psnr_put16(p, targets[i]);
          p = psnr_put16(p, (u16)len);
          if (len) memcpy(p, vm_ptr8(msg), len);
@@ -20840,7 +20904,7 @@ index 6118ab16..498ddcbb 100644
      (void)ctxId;
      if (!buf) return (s32)SCE_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
      LOCK();
-@@ -1326,6 +1681,7 @@ s32 sceNpMatching2GetEventData(u16 ctxId, u32 eventKey, u32 buf, u32 bufLen)
+@@ -1326,6 +1683,7 @@ s32 sceNpMatching2GetEventData(u16 ctxId, u32 eventKey, u32 buf, u32 bufLen)
  
  s32 sceNpMatching2AbortRequest(u16 ctxId, u32 reqId)
  {
@@ -20848,7 +20912,7 @@ index 6118ab16..498ddcbb 100644
      /* ponytail: the answer still arrives; titles abort on the way out. */
      (void)reqId;
      return ctx_get(ctxId) ? CELL_OK : (s32)SCE_NP_MATCHING2_ERROR_CONTEXT_NOT_FOUND;
-@@ -1338,6 +1694,7 @@ s32 sceNpMatching2AbortRequest(u16 ctxId, u32 reqId)
+@@ -1338,6 +1696,7 @@ s32 sceNpMatching2AbortRequest(u16 ctxId, u32 reqId)
  s32 sceNpMatching2SignalingGetConnectionStatus(u16 ctxId, u64 roomId, u16 memberId,
                                                 u32 connStatus, u32 peerAddr, u32 peerPort)
  {
@@ -20856,7 +20920,7 @@ index 6118ab16..498ddcbb 100644
      m2_ctx* c = ctx_get(ctxId);
      if (!c) return (s32)SCE_NP_MATCHING2_ERROR_CONTEXT_NOT_FOUND;
      m2_member* m = (c->room.in && c->room.id == roomId) ? room_member(&c->room, memberId) : NULL;
-@@ -1349,10 +1706,37 @@ s32 sceNpMatching2SignalingGetConnectionStatus(u16 ctxId, u64 roomId, u16 member
+@@ -1349,10 +1708,37 @@ s32 sceNpMatching2SignalingGetConnectionStatus(u16 ctxId, u64 roomId, u16 member
      return CELL_OK;
  }
  
@@ -20894,7 +20958,7 @@ index 6118ab16..498ddcbb 100644
      REQUIRE_STARTED(c, ctxId);
      rb_t img = {0};
      u32 o = rb_alloc(&img, 24, 8);
-@@ -1364,14 +1748,464 @@ s32 sceNpMatching2SignalingGetPingInfo(u16 ctxId, u32 req, u32 opt, u32 reqId)
+@@ -1364,14 +1750,464 @@ s32 sceNpMatching2SignalingGetPingInfo(u16 ctxId, u32 req, u32 opt, u32 reqId)
  }
  
  /* ---------------------------------------------------------------------------
@@ -21494,7 +21558,7 @@ index ab29a6f5..6281ba7e 100644
  
  /* NP environment */
 diff --git a/libs/network/sysNet.c b/libs/network/sysNet.c
-index 8be6664a..3d995c3c 100644
+index 8be6664a..a8d80e7d 100644
 --- a/libs/network/sysNet.c
 +++ b/libs/network/sysNet.c
 @@ -38,6 +38,7 @@
@@ -21561,15 +21625,16 @@ index 8be6664a..3d995c3c 100644
      int slot = alloc_slot(fd);
      if (slot < 0) {
          host_closesocket(fd);
-@@ -448,6 +466,7 @@ int32_t sys_net_bnet_accept(int32_t s, sys_net_sockaddr* addr, uint32_t* addrlen
+@@ -448,6 +466,8 @@ int32_t sys_net_bnet_accept(int32_t s, sys_net_sockaddr* addr, uint32_t* addrlen
      if (!valid_socket(s)) return fail(SYS_NET_EBADF);
  
      host_socket_t fd = HOST_INVALID_SOCKET;
 +    int relayed = 0;
++again:
      if (s_sockets[s].p2p && s_sockets[s].stream && !s_sockets[s].nonblocking) {
          /* A blocking accept on the P2P listener: a stream through the relay
           * never reaches the host listener, so wait for either. Simpsons
-@@ -466,6 +485,7 @@ int32_t sys_net_bnet_accept(int32_t s, sys_net_sockaddr* addr, uint32_t* addrlen
+@@ -466,6 +486,7 @@ int32_t sys_net_bnet_accept(int32_t s, sys_net_sockaddr* addr, uint32_t* addrlen
           * connecting from its P2P port. */
          RELAYED_LOCK();
          if (s_nrelayed) {
@@ -21577,7 +21642,22 @@ index 8be6664a..3d995c3c 100644
              fd = s_relayed[0].fd;
              memset(&a, 0, sizeof(a));
              a.sin_family = AF_INET;
-@@ -493,6 +513,7 @@ int32_t sys_net_bnet_accept(int32_t s, sys_net_sockaddr* addr, uint32_t* addrlen
+@@ -484,6 +505,14 @@ int32_t sys_net_bnet_accept(int32_t s, sys_net_sockaddr* addr, uint32_t* addrlen
+     if (fd == HOST_INVALID_SOCKET) {
+         fd = accept(s_sockets[s].host_fd, (struct sockaddr*)&a, &len);
+         if (fd == HOST_INVALID_SOCKET) return host_fail();
++        if (s_sockets[s].p2p && !np_psnr_may_hear((const uint8_t*)&a.sin_addr)) {
++            /* The listener is open to whoever finds the port. */
++            host_closesocket(fd);
++            fd = HOST_INVALID_SOCKET;
++            len = sizeof(a);
++            if (!s_sockets[s].nonblocking) goto again;
++            return fail(SYS_NET_EWOULDBLOCK);
++        }
+     }
+ 
+     int slot = alloc_slot(fd);
+@@ -493,6 +522,7 @@ int32_t sys_net_bnet_accept(int32_t s, sys_net_sockaddr* addr, uint32_t* addrlen
      }
      s_sockets[slot].p2p = s_sockets[s].p2p;
      s_sockets[slot].stream = 1;
@@ -21585,7 +21665,7 @@ index 8be6664a..3d995c3c 100644
      if (net_trace()) printf("[sys_net] accept(%d) -> %d\n", s, slot);
      s_sockets[slot].vport = s_sockets[s].vport;
      write_sockaddr(EA(addr), EA(addrlen), &a);
-@@ -504,12 +525,118 @@ int32_t sys_net_bnet_accept(int32_t s, sys_net_sockaddr* addr, uint32_t* addrlen
+@@ -504,12 +534,118 @@ int32_t sys_net_bnet_accept(int32_t s, sys_net_sockaddr* addr, uint32_t* addrlen
      return slot;
  }
  
@@ -21705,7 +21785,7 @@ index 8be6664a..3d995c3c 100644
      if (s_sockets[s].p2p && s_sockets[s].stream && vm_read16(EA(addr) + 8)) {
          /* A stream P2P endpoint is (address, vport): titles put their own
           * constant in sin_port and the peer's P2P port -- what signaling
-@@ -521,6 +648,8 @@ int32_t sys_net_bnet_connect(int32_t s, const sys_net_sockaddr* addr, uint32_t a
+@@ -521,6 +657,8 @@ int32_t sys_net_bnet_connect(int32_t s, const sys_net_sockaddr* addr, uint32_t a
  
      char ip[16];
      printf("[sys_net] connect(%d, %s:%u)\n", s, ip_str(&a.sin_addr, ip), ntohs(a.sin_port));
@@ -21714,7 +21794,7 @@ index 8be6664a..3d995c3c 100644
      if (s_sockets[s].p2p && s_sockets[s].stream) {
          /* A peer that can't take a direct connection (behind its router):
           * the stream goes through psnr's relay, and its socket replaces
-@@ -530,8 +659,11 @@ int32_t sys_net_bnet_connect(int32_t s, const sys_net_sockaddr* addr, uint32_t a
+@@ -530,8 +668,11 @@ int32_t sys_net_bnet_connect(int32_t s, const sys_net_sockaddr* addr, uint32_t a
          if (fd >= 0) {
              host_closesocket(s_sockets[s].host_fd);
              s_sockets[s].host_fd = (host_socket_t)fd;
@@ -21727,7 +21807,7 @@ index 8be6664a..3d995c3c 100644
          }
      }
      if (connect(s_sockets[s].host_fd, (struct sockaddr*)&a, sizeof(a)) == HOST_SOCKET_ERROR) {
-@@ -564,16 +696,16 @@ static int host_recv_flags(int32_t flags)
+@@ -564,16 +705,16 @@ static int host_recv_flags(int32_t flags)
      return f;
  }
  
@@ -21748,7 +21828,7 @@ index 8be6664a..3d995c3c 100644
  {
  #ifdef _WIN32
      int err = n < 0 ? WSAGetLastError() : 0;
-@@ -598,6 +730,12 @@ static void trace(const char* op, int32_t s, int n, const struct sockaddr_in* a)
+@@ -598,6 +739,12 @@ static void trace(const char* op, int32_t s, int n, const struct sockaddr_in* a)
  #endif
      printf("[sys_net %02u:%02u:%02u.%03u] %s(%d) %s:%u -> %d (host error %d)\n", hh, mm, ss, ms,
             op, s, ip, a ? ntohs(a->sin_port) : 0, n, err);
@@ -21761,7 +21841,7 @@ index 8be6664a..3d995c3c 100644
  }
  
  int32_t sys_net_bnet_send(int32_t s, const void* buf, uint32_t len, int32_t flags)
-@@ -605,7 +743,7 @@ int32_t sys_net_bnet_send(int32_t s, const void* buf, uint32_t len, int32_t flag
+@@ -605,7 +752,7 @@ int32_t sys_net_bnet_send(int32_t s, const void* buf, uint32_t len, int32_t flag
      if (!valid_socket(s)) return fail(SYS_NET_EBADF);
      if (would_block(s, flags, POLLOUT)) return fail(SYS_NET_EWOULDBLOCK);
      int n = send(s_sockets[s].host_fd, GUEST_PTR(EA(buf), const char*), (int)len, 0);
@@ -21770,7 +21850,7 @@ index 8be6664a..3d995c3c 100644
      return n == HOST_SOCKET_ERROR ? host_fail() : n;
  }
  
-@@ -616,14 +754,17 @@ int32_t sys_net_bnet_sendto(int32_t s, const void* buf, uint32_t len, int32_t fl
+@@ -616,14 +763,17 @@ int32_t sys_net_bnet_sendto(int32_t s, const void* buf, uint32_t len, int32_t fl
      struct sockaddr_in a;
      if (!valid_socket(s)) return fail(SYS_NET_EBADF);
      if (!to) return sys_net_bnet_send(s, buf, len, flags);   /* connected socket */
@@ -21790,7 +21870,7 @@ index 8be6664a..3d995c3c 100644
      return n == HOST_SOCKET_ERROR ? host_fail() : n;
  }
  
-@@ -632,7 +773,7 @@ int32_t sys_net_bnet_recv(int32_t s, void* buf, uint32_t len, int32_t flags)
+@@ -632,7 +782,7 @@ int32_t sys_net_bnet_recv(int32_t s, void* buf, uint32_t len, int32_t flags)
      if (!valid_socket(s)) return fail(SYS_NET_EBADF);
      if (would_block(s, flags, POLLIN)) return fail(SYS_NET_EWOULDBLOCK);
      int n = recv(s_sockets[s].host_fd, GUEST_PTR(EA(buf), char*), (int)len, host_recv_flags(flags));
@@ -21799,7 +21879,7 @@ index 8be6664a..3d995c3c 100644
      return n == HOST_SOCKET_ERROR ? host_fail() : n;
  }
  
-@@ -642,6 +783,7 @@ int32_t sys_net_bnet_recvfrom(int32_t s, void* buf, uint32_t len, int32_t flags,
+@@ -642,6 +792,7 @@ int32_t sys_net_bnet_recvfrom(int32_t s, void* buf, uint32_t len, int32_t flags,
      struct sockaddr_in a;
      socklen_t alen;
      int n;
@@ -21807,7 +21887,7 @@ index 8be6664a..3d995c3c 100644
      if (!valid_socket(s)) return fail(SYS_NET_EBADF);
  
      /* psnr's own packets (probe replies, peers' punches) are consumed here;
-@@ -650,25 +792,97 @@ int32_t sys_net_bnet_recvfrom(int32_t s, void* buf, uint32_t len, int32_t flags,
+@@ -650,25 +801,97 @@ int32_t sys_net_bnet_recvfrom(int32_t s, void* buf, uint32_t len, int32_t flags,
          if (would_block(s, flags, POLLIN)) return fail(SYS_NET_EWOULDBLOCK);
          memset(&a, 0, sizeof(a));
          alen = sizeof(a);
@@ -21910,7 +21990,7 @@ index 8be6664a..3d995c3c 100644
  /* ---------------------------------------------------------------------------
   * Socket options
   * -----------------------------------------------------------------------*/
-@@ -799,7 +1013,11 @@ int32_t sys_net_bnet_getpeername(int32_t s, sys_net_sockaddr* addr, uint32_t* ad
+@@ -799,7 +1022,11 @@ int32_t sys_net_bnet_getpeername(int32_t s, sys_net_sockaddr* addr, uint32_t* ad
      struct sockaddr_in a;
      socklen_t len = sizeof(a);
      if (!valid_socket(s)) return fail(SYS_NET_EBADF);
@@ -21923,7 +22003,7 @@ index 8be6664a..3d995c3c 100644
          return host_fail();
      write_sockaddr(EA(addr), EA(addrlen), &a);
      return 0;
-@@ -949,6 +1167,23 @@ uint32_t sys_net_bnet_inet_addr(const char* cp)
+@@ -949,6 +1176,23 @@ uint32_t sys_net_bnet_inet_addr(const char* cp)
      return ntohl(a.s_addr);
  }
  
@@ -21947,7 +22027,7 @@ index 8be6664a..3d995c3c 100644
  uint32_t sys_net_bnet_inet_ntoa(uint32_t addr)
  {
      uint32_t ea = scratch(&s_ntoa_ea, 16);
-@@ -967,8 +1202,16 @@ uint32_t sys_net_bnet_gethostbyname(const char* name)
+@@ -967,8 +1211,16 @@ uint32_t sys_net_bnet_gethostbyname(const char* name)
  
      memset(&hints, 0, sizeof(hints));
      hints.ai_family = AF_INET;
@@ -21966,7 +22046,7 @@ index 8be6664a..3d995c3c 100644
          if (scratch(&s_h_errno_ea, 4)) vm_write32(s_h_errno_ea, SYS_NET_HOST_NOT_FOUND);
          return 0;
      }
-@@ -1013,8 +1256,23 @@ static void h_listen(ppu_context* ctx)      { RET_S(sys_net_bnet_listen(S32(3),
+@@ -1013,8 +1265,23 @@ static void h_listen(ppu_context* ctx)      { RET_S(sys_net_bnet_listen(S32(3),
  static void h_accept(ppu_context* ctx)      { RET_S(sys_net_bnet_accept(S32(3), PTR(4), PTR(5))); }
  static void h_connect(ppu_context* ctx)     { RET_S(sys_net_bnet_connect(S32(3), PTR(4), R32(5))); }
  static void h_shutdown(ppu_context* ctx)    { RET_S(sys_net_bnet_shutdown(S32(3), S32(4))); }
@@ -21992,7 +22072,7 @@ index 8be6664a..3d995c3c 100644
  static void h_recv(ppu_context* ctx)        { RET_S(sys_net_bnet_recv(S32(3), PTR(4), R32(5), S32(6))); }
  static void h_recvfrom(ppu_context* ctx)    { RET_S(sys_net_bnet_recvfrom(S32(3), PTR(4), R32(5), S32(6), PTR(7), PTR(8))); }
  static void h_setsockopt(ppu_context* ctx)  { RET_S(sys_net_bnet_setsockopt(S32(3), S32(4), S32(5), PTR(6), R32(7))); }
-@@ -1027,12 +1285,33 @@ static void h_inet_aton(ppu_context* ctx)   { RET_S(sys_net_bnet_inet_aton(PTR(3
+@@ -1027,12 +1294,33 @@ static void h_inet_aton(ppu_context* ctx)   { RET_S(sys_net_bnet_inet_aton(PTR(3
  static void h_inet_addr(ppu_context* ctx)   { RET_U(sys_net_bnet_inet_addr(PTR(3))); }
  static void h_inet_ntoa(ppu_context* ctx)   { RET_U(sys_net_bnet_inet_ntoa(R32(3))); }
  static void h_gethostbyname(ppu_context* ctx) { RET_U(sys_net_bnet_gethostbyname(PTR(3))); }
@@ -22026,7 +22106,7 @@ index 8be6664a..3d995c3c 100644
  void ps3_net_host_register(unsigned int (*guest_alloc)(unsigned int size, unsigned int align))
  {
      static const struct { const char* name; void (*fn)(ppu_context*); } tab[] = {
-@@ -1046,7 +1325,11 @@ void ps3_net_host_register(unsigned int (*guest_alloc)(unsigned int size, unsign
+@@ -1046,7 +1334,11 @@ void ps3_net_host_register(unsigned int (*guest_alloc)(unsigned int size, unsign
          { "getpeername", h_getpeername }, { "socketpoll", h_poll },
          { "socketselect", h_select },     { "inet_aton", h_inet_aton },
          { "inet_addr", h_inet_addr },     { "inet_ntoa", h_inet_ntoa },
@@ -22624,7 +22704,7 @@ index 5242fb29..8c3c97a0 100644
      return 0;
  }
 diff --git a/libs/network/tests/test_np_matching2.c b/libs/network/tests/test_np_matching2.c
-index a1354be2..a470099d 100644
+index a1354be2..c96c5f22 100644
 --- a/libs/network/tests/test_np_matching2.c
 +++ b/libs/network/tests/test_np_matching2.c
 @@ -13,6 +13,7 @@
@@ -22659,7 +22739,25 @@ index a1354be2..a470099d 100644
      assert(s_cb_opd == 0xCB00 && s_cb[2] == 0x0002 && s_cb[6] == 0xA0);
      u32 key = (u32)s_cb[3], size = (u32)s_cb[5];
      assert(sceNpMatching2GetEventData(ctx, key, BUF, 4096) == (s32)size);
-@@ -136,9 +141,10 @@ int main(void)
+@@ -124,6 +129,17 @@ int main(void)
+     u8 packed[32];
+     u32 pl = attrs_pack(&mine, packed);
+     w = psnr_put16(w, (u16)pl); memcpy(w, packed, pl); w += pl;
++
++    /* Cut short anywhere, it is refused without reading past its end: each
++     * piece is a block of its own, for the address sanitizer. */
++    for (u32 n = 0; n < (u32)(w - r); n++) {
++        u8* cut = (u8*)malloc(n ? n : 1);
++        memcpy(cut, r, n);
++        psnr_msg m = { PSNR_ROOM_JOINED, 1, cut, n };
++        m2_room room;
++        assert(parse_joined(&room, &m) != 0);
++        free(cut);
++    }
+     reply(PSNR_ROOM_JOINED, r, (u32)(w - r));
+ 
+     assert(s_cb[2] == 0x0101 && s_cb[4] == 0);    /* CreateJoinRoom, no error */
+@@ -136,9 +152,10 @@ int main(void)
      assert(mem && vm_read32(rd + 44) == mem && vm_read32(rd + 48) == mem);   /* me, owner */
      assert(vm_read16(mem + 56) == 1);              /* memberId */
      assert(!memcmp(vm_base + mem + 4, "homer", 5));  /* userInfo.npId */
@@ -22674,7 +22772,7 @@ index a1354be2..a470099d 100644
  
      /* A second member arrives: a room event, then signaling says it's reachable. */
 diff --git a/libs/network/tests/test_np_nat.c b/libs/network/tests/test_np_nat.c
-index 903f2e2b..d604c6d8 100644
+index 903f2e2b..0a73f17d 100644
 --- a/libs/network/tests/test_np_nat.c
 +++ b/libs/network/tests/test_np_nat.c
 @@ -4,8 +4,8 @@
@@ -22688,17 +22786,48 @@ index 903f2e2b..d604c6d8 100644
   */
  #include "../psnr/psnr.c"
  #include "../np_psnr.c"
-@@ -41,6 +41,9 @@ static int count_to(const uint8_t ip[4], uint16_t port, uint8_t type)
+@@ -41,6 +41,13 @@ static int count_to(const uint8_t ip[4], uint16_t port, uint8_t type)
      return n;
  }
  
 +static uint32_t s_voice_from, s_voice_len;
 +static void on_voice(uint32_t user, const uint8_t* d, uint32_t len) { (void)d; s_voice_from = user; s_voice_len = len; }
 +
++static int s_streams;
++static int  stream_out(uint32_t u, const void* b, uint32_t n) { (void)u; (void)b; (void)n; return 1; }
++static void stream_in(uint32_t u, int64_t fd) { (void)u; (void)fd; s_streams++; }
++
  int main(void)
  {
      /* A connected client, as psnr_connect would leave it, with the relay on. */
-@@ -115,6 +118,10 @@ int main(void)
+@@ -78,6 +85,12 @@ int main(void)
+     uint16_t fport = 36100;
+     uint32_t len = 11;
+     memcpy(buf, "PSNR\x81\xcb\x00\x71\x07\x9c\x41", 11);
++    {   /* ... but only from psnr itself */
++        uint8_t other[4] = { 203, 0, 113, 99 };
++        uint16_t oport = 36100, wrong = 36101;
++        assert(np_psnr_p2p_filter(buf, &len, other, &oport) == 1 && !s_probed);
++        assert(np_psnr_p2p_filter(buf, &len, from, &wrong) == 1 && !s_probed);
++    }
+     assert(np_psnr_p2p_filter(buf, &len, from, &fport) == 1 && s_probed);
+     sleep_ms(PROBE_MS + 50);
+     nat_tick();
+@@ -108,6 +121,13 @@ int main(void)
+     memcpy(buf, "game", 4);
+     assert(np_psnr_p2p_filter(buf, &len, (uint8_t*)cone, &p) == 0 && len == 4);
+ 
++    {   /* From a stranger it never reaches the title; from home it does. */
++        uint8_t who[4] = { 203, 0, 113, 99 }, lan[4] = { 192, 168, 0, 9 }, self[4] = { 127, 0, 0, 1 };
++        assert(np_psnr_p2p_filter(buf, &len, who, &p) == 1);
++        assert(np_psnr_p2p_filter(buf, &len, lan, &p) == 0 && np_psnr_p2p_filter(buf, &len, self, &p) == 0);
++        assert(!np_psnr_may_hear(who) && np_psnr_may_hear(cone) && np_psnr_may_hear(lan));
++    }
++
+     /* Three seconds of silence from the other peer: its datagrams go through
+      * the relay, the cone peer's stay direct. */
+     assert(!np_psnr_p2p_route("x", 1, sym, 50000));
+@@ -115,6 +135,10 @@ int main(void)
      nat_tick();
      assert(np_psnr_p2p_route("hello", 5, sym, 50000) == 1);
      assert(!np_psnr_p2p_route("hello", 5, cone, 40001));
@@ -22709,10 +22838,18 @@ index 903f2e2b..d604c6d8 100644
      int last = s_nsent - 1;
      assert(!memcmp(s_sent[last].ip, srv, 4) && s_sent[last].port == 36100 && s_sent[last].len == 17 + 5);
      assert(!memcmp(s_sent[last].pkt, "PSNR\x03", 5) && psnr_get32(s_sent[last].pkt + 13) == 11);
-@@ -129,6 +136,28 @@ int main(void)
+@@ -129,9 +153,43 @@ int main(void)
      assert(np_psnr_p2p_filter(buf, &len, got, &gport) == 0);
      assert(len == 3 && !memcmp(buf, "hey", 3) && !memcmp(got, sym, 4) && gport == 50000);
  
++    {   /* Nobody but psnr may say "this is from player 11". */
++        uint8_t who[4] = { 198, 51, 100, 9 };
++        uint16_t wport = 40001;
++        len = 12;
++        memcpy(buf, "PSNR\x03\x00\x00\x00\x0b" "hey", 12);
++        assert(np_psnr_p2p_filter(buf, &len, who, &wport) == 1 && !memcmp(who, cone, 4));
++    }
++
 +    /* Voice goes the way the race packets go, and never reaches the title. */
 +    np_psnr_on_voice(on_voice);
 +    assert(np_psnr_voice_send(11, "PSVC45678901", 12) == 1);
@@ -22725,6 +22862,8 @@ index 903f2e2b..d604c6d8 100644
 +    assert(np_psnr_voice_send(99, "PSVC45678901", 12) == 0 && np_psnr_voice_send(0, "PSVC45678901", 12) == 0 && s_nsent == last);
 +    len = 9 + 12;
 +    memcpy(buf, "PSNR\x03\x00\x00\x00\x0b" "PSVC45678901", 21);
++    memcpy(got, srv, 4);
++    gport = 36100;
 +    assert(np_psnr_p2p_filter(buf, &len, got, &gport) == 1 && s_voice_from == 11 && s_voice_len == 12);
 +    len = 12;
 +    memcpy(buf, "PSVC45678901", 12);
@@ -22738,7 +22877,12 @@ index 903f2e2b..d604c6d8 100644
      /* A relayed datagram from someone we don't know is dropped. */
      len = 12;
      memcpy(buf, "PSNR\x03\x00\x00\x00\x63" "who", 12);
-@@ -141,6 +170,12 @@ int main(void)
++    memcpy(got, srv, 4);
++    gport = 36100;
+     assert(np_psnr_p2p_filter(buf, &len, got, &gport) == 1);
+ 
+     /* ROUTE: streams to user 11 go through the relay; to 9 they don't. */
+@@ -141,6 +199,82 @@ int main(void)
      assert(peer_by_user(11)->relay_stream && !peer_by_user(9)->relay_stream);
      assert(np_psnr_stream_connect(cone, 40001) == -2);   /* direct, as usual */
  
@@ -22746,6 +22890,76 @@ index 903f2e2b..d604c6d8 100644
 +        const uint8_t lan[4] = { 192, 168, 0, 9 }, dns[4] = { 8, 8, 8, 8 };
 +        assert(np_psnr_may_reach(srv, 36100) && np_psnr_may_reach(cone, 40001) && np_psnr_may_reach(lan, 3658));
 +        assert(!np_psnr_may_reach(dns, 53) && !np_psnr_may_reach(dns, 3658) && !np_psnr_may_reach(lan, 53));
++    }
++
++    /* Who left or was thrown out is a stranger again; the others are not. */
++    np_psnr_left(0);
++    assert(np_psnr_may_hear(sym) && np_psnr_may_reach(sym, 50000));
++    np_psnr_left(11);
++    assert(!np_psnr_may_hear(sym) && !np_psnr_may_reach(sym, 50000) && np_psnr_may_hear(cone));
++
++#ifdef _WIN32
++    /* One player opening streams without end leaves room for the others. */
++    np_stream_setup(stream_out, stream_in);
++    for (uint32_t i = 1; i <= 8; i++) {
++        uint8_t open[13];
++        memcpy(open, NP_STREAM_MAGIC, 4);
++        psnr_put32(open + 4, i);
++        open[8] = 1;
++        psnr_put32(open + 9, 0);
++        np_stream_input(21, open, 13);
++        np_stream_input(21, open, 13);      /* said twice: still one */
++    }
++    assert(s_streams == 4);
++    {
++        uint8_t open[13] = { 0 };
++        memcpy(open, NP_STREAM_MAGIC, 4);
++        open[7] = 1;
++        open[8] = 1;
++        np_stream_input(22, open, 13);
++        assert(s_streams == 5);
++    }
++    np_stream_end(0);
++#endif
++
++    {   /* The service's way: a ping must carry what only we two were told. */
++        const uint8_t me[4] = { 198, 51, 100, 1 };
++        uint8_t r[23] = { 0 }, ping[13];
++        psnr_msg to = { PSNR_ROUTE, 0, r, sizeof(r) };
++        np_path_begin(40, 0xAAAA, me, 0, "127.0.0.1", 9);
++        r[11] = 41;
++        r[12] = PSNR_ROUTE_AT | PSNR_ROUTE_PAIR;
++        memcpy(r + 13, cone, 4);
++        psnr_put16(r + 17, 40001);
++        psnr_put32(r + 19, 0xBBBB);
++        np_path_route(&to);
++        r[11] = 42;                         /* an older PC: everybody's token */
++        r[12] = PSNR_ROUTE_AT;
++        memcpy(r + 13, sym, 4);
++        psnr_put32(r + 19, 0xCCCC);
++        np_path_route(&to);
++        s_nsent = 0;
++        np_path_tick();
++        int seen = 0;
++        for (int i = 0; i < s_nsent; i++) {
++            if (s_sent[i].len != 13 || memcmp(s_sent[i].pkt, "NPSP", 4)) continue;
++            assert(psnr_get32(s_sent[i].pkt + 5) == 40);
++            assert(psnr_get32(s_sent[i].pkt + 9) == (memcmp(s_sent[i].ip, cone, 4) ? 0xAAAA : 0xBBBB));
++            seen++;
++        }
++        assert(seen == 2);
++        const uint32_t tries[2] = { 0xAAAA, 0xBBBB };   /* a third in the room knows the first at most */
++        for (int i = 0; i < 2; i++) {
++            uint8_t at[4] = { 203, 0, 113, 99 };
++            uint16_t aport = 6000;
++            memcpy(ping, "NPSP\x01", 5);
++            psnr_put32(ping + 5, 41);
++            psnr_put32(ping + 9, tries[i]);
++            len = 13;
++            s_nsent = 0;
++            assert(np_psnr_p2p_filter(ping, &len, at, &aport) == 1 && s_nsent == i);
++        }
++        np_path_end();
 +    }
 +
      /* The socket closes: nothing more goes out. */
@@ -23467,7 +23681,7 @@ index 9656b4eb..dd0dc57d 100644
  int main(void)
  {
 diff --git a/libs/network/tests/test_sys_net.c b/libs/network/tests/test_sys_net.c
-index b11e6740..292ed2fe 100644
+index b11e6740..5cdd1b44 100644
 --- a/libs/network/tests/test_sys_net.c
 +++ b/libs/network/tests/test_sys_net.c
 @@ -6,8 +6,8 @@
@@ -23481,17 +23695,19 @@ index b11e6740..292ed2fe 100644
   */
  
  #include "../sysNet.c"
-@@ -40,6 +40,9 @@ int  np_psnr_p2p_filter(void* buf, uint32_t* len, uint8_t ip[4], uint16_t* port)
+@@ -40,6 +40,11 @@ int  np_psnr_p2p_filter(void* buf, uint32_t* len, uint8_t ip[4], uint16_t* port)
      return *len >= 4 && !memcmp(buf, "PSNR", 4);
  }
  int     np_psnr_p2p_route(const void* b, uint32_t l, const uint8_t ip[4], uint16_t p) { (void)b; (void)l; (void)ip; (void)p; return 0; }
 +static int s_have_server;
 +int     np_psnr_server_ip(uint8_t ip[4]) { static const uint8_t w[4] = { 192, 0, 2, 7 }; memcpy(ip, w, 4); return s_have_server; }
 +int     np_psnr_may_reach(const uint8_t ip[4], uint16_t p) { return p != 53 && net_guard_local(ip); }
++static int s_strangers;     /* as if this PC's own connections came from the internet */
++int     np_psnr_may_hear(const uint8_t ip[4]) { return !s_strangers && net_guard_local(ip); }
  int64_t np_psnr_stream_connect(const uint8_t ip[4], uint16_t p) { (void)ip; (void)p; return -2; }
  
  static struct { uint32_t nid; void (*fn)(ppu_context*); } s_reg[64];
-@@ -64,6 +67,15 @@ static void* late_sink(void* u) { (void)u; usleep(200 * 1000); s_sink(s_late.fd,
+@@ -64,6 +69,15 @@ static void* late_sink(void* u) { (void)u; usleep(200 * 1000); s_sink(s_late.fd,
  static void start_late_sink(void) { pthread_t t; pthread_create(&t, NULL, late_sink, NULL); pthread_detach(t); }
  #endif
  
@@ -23507,7 +23723,34 @@ index b11e6740..292ed2fe 100644
  static unsigned int bump_alloc(unsigned int size, unsigned int align)
  {
      static unsigned int top = 0x80000;
-@@ -269,6 +281,11 @@ int main(void)
+@@ -242,6 +256,26 @@ int main(void)
+     assert(in >= 0 && vm_read16(ADDR_B + 2) == 36659 && vm_read16(ADDR_B + 8) == 36659);
+     s_p2p_port = 36658;
+ 
++    /* The listener's port is open to everybody: who is no player is turned
++     * away, and the title never sees them. */
++    {
++        int32_t x = C3("socket", SYS_NET_AF_INET, 10, 0);
++        s_strangers = 1;
++        assert(C3("connect", x, ADDR_A, 16) == 0);
++        vm_write32(OPT, 1);
++        assert(C5("setsockopt", l1, SYS_NET_SOL_SOCKET, SYS_NET_SO_NBIO, OPT, 4) == 0);
++        vm_write32(POLLFD, (uint32_t)l1);
++        vm_write16(POLLFD + 4, SYS_NET_POLLIN);
++        C3("socketpoll", POLLFD, 1, 1000);
++        vm_write32(LEN, 16);
++        assert((uint32_t)C3("accept", l1, ADDR_B, LEN) == 0x80010223u);       /* EWOULDBLOCK */
++        assert(call("recv", x, BUF, 64, 0, 0, 0) <= 0);                       /* closed on them */
++        s_strangers = 0;
++        vm_write32(OPT, 0);
++        assert(C5("setsockopt", l1, SYS_NET_SOL_SOCKET, SYS_NET_SO_NBIO, OPT, 4) == 0);
++        assert(C1("socketclose", x) == 0);
++    }
++
+     /* A stream a peer opened through psnr's relay arrives as a connected host
+      * socket: the P2P listener turns readable, and accept hands it out as the
+      * peer connecting from its P2P port. */
+@@ -269,6 +303,11 @@ int main(void)
          int32_t rs = C3("accept", l1, ADDR_B, LEN);
          assert(rs >= 0 && vm_read32(ADDR_B + 4) == 0xCB007107u);
          assert(vm_read16(ADDR_B + 2) == 40001 && vm_read16(ADDR_B + 8) == 40001);
@@ -23519,7 +23762,7 @@ index b11e6740..292ed2fe 100644
          send(hc, "setup", 5, 0);
          assert(call("recv", rs, BUF, 64, 0, 0, 0) == 5 && !memcmp(vm_base + BUF, "setup", 5));
          assert(C1("socketclose", rs) == 0);
-@@ -320,6 +337,97 @@ int main(void)
+@@ -320,6 +359,97 @@ int main(void)
      assert(C1("socketclose", in) == 0 && C1("socketclose", out) == 0);
      assert(C1("socketclose", l2) == 0 && C1("socketclose", l1) == 0);
  

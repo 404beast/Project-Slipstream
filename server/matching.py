@@ -40,6 +40,12 @@ class Matching:
     def game(self, event):
         return self.games.setdefault(event, Game())
 
+    def forget_idle(self):
+        for event, g in list(self.games.items()):
+            self.tidy(g)
+            if not g.waiting and not g.rooms:
+                del self.games[event]
+
     def tidy(self, g):
         now = self.clock()
         for e in list(g.waiting.values()):

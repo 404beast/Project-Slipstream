@@ -18,6 +18,9 @@ from matching import Matching
 ONLINE_S = 60               # presence older than this is somebody who left
 MAX_TEXT = 4096
 KEEP = {"mail": 500, "item": 200, "comment": 1000, "thread": 200}  # per player or board; the oldest go first
+FROM_ONE = {"mail": 50, "item": 20}   # of those, from one player to another
+MAX_GIFT = 256 << 10
+MAX_PROFILE = 64 << 10
 LOUNGE_BOARD = 1_000_000_000        # + the owner's number: the comment board of their lounge
 
 
@@ -71,8 +74,9 @@ TABLES = """
 
 
 class Services:
-    def __init__(self, store, room_of=lambda number: None):
-        self.store, self.db = store, store.db
+    def __init__(self, store, room_of=lambda number: None, seat_of=lambda number, name: None):
+        self.store, self.db, self.seat_of = store, store.db, seat_of
+        self.talk = {}          # name -> [left, since]: what others get to read, 10 at once and one a second
         self.matching = Matching(room_of)
         self.db.executescript(TABLES)
         self.presence = {}      # name -> (stats, time)
@@ -145,6 +149,14 @@ class Services:
     def refuse(self, q):
         raise Denied
 
+    def spoken(self, q):
+        t = time.monotonic()
+        left, at = self.talk.get(q.player, (10, t))
+        left = min(10, left + t - at)
+        if left < 1:
+            raise Denied
+        self.talk[q.player] = left - 1, t
+
     def known(self, name):
         row = self.db.execute("SELECT name FROM player WHERE name=?", (name or "",)).fetchone()
         return row and row[0]
@@ -171,8 +183,10 @@ class Services:
         return grim("<profile-list>", *out, "</profile-list>")
 
     def update_profile(self, q):
+        have = dict(self.db.execute("SELECT field, LENGTH(value) FROM profile WHERE name=?", (q.player,)))
         for k, v in q.params.items():
-            if k in PROFILE and len(v) <= MAX_TEXT:
+            if k in PROFILE and len(v) <= MAX_TEXT and sum(have.values()) - have.get(k, 0) + len(v) <= MAX_PROFILE:
+                have[k] = len(v)
                 self.db.execute("REPLACE INTO profile VALUES(?,?,?)", (q.player, k, v))
         return result()
 
@@ -214,11 +228,15 @@ class Services:
                       for i, a, b, s, t, at in rows))
 
     def mail_send(self, q):
+        self.spoken(q)
         to = self.known(q.params.get("to"))
         if not to:
             raise Denied(404)
         self.db.execute("INSERT INTO mail(sender, receiver, subject, body, at) VALUES(?,?,?,?,?)",
                         (q.player, to, q.params.get("subject", "")[:256], q.params.get("body", "")[:MAX_TEXT], now()))
+        # First the sender's own, so that nobody can push others' mail out of a box alone.
+        self.db.execute("DELETE FROM mail WHERE receiver=? AND sender=? AND id NOT IN (SELECT id FROM mail "
+                        "WHERE receiver=? AND sender=? ORDER BY id DESC LIMIT ?)", (to, q.player, to, q.player, FROM_ONE["mail"]))
         self.trim("mail", "receiver", to)
         return result()
 
@@ -239,14 +257,17 @@ class Services:
                 for i, a, b, t, s, c, at in rows]
 
     def item_send(self, q):
+        self.spoken(q)
         to = self.known(q.params.get("receiver"))
         if not to:
             raise Denied(404)
         # A full box refuses: dropping the oldest would lose somebody's car.
-        if self.db.execute("SELECT COUNT(*) FROM item WHERE receiver=?", (to,)).fetchone()[0] >= KEEP["item"]:
+        count = lambda where, *v: self.db.execute(f"SELECT COUNT(*) FROM item WHERE {where}", v).fetchone()[0]
+        if (len(q.params.get("stats", "")) > MAX_GIFT or count("receiver=?", to) >= KEEP["item"]
+                or count("receiver=? AND sender=?", to, q.player) >= FROM_ONE["item"]):
             raise Denied
         self.db.execute("INSERT INTO item(sender, receiver, type, stats, comment, at) VALUES(?,?,?,?,?,?)",
-                        (q.player, to, number(q.params.get("type")), q.params.get("stats", "")[:1 << 20],
+                        (q.player, to, number(q.params.get("type")), q.params.get("stats", ""),
                          q.params.get("comment", "")[:MAX_TEXT], now()))
         return result()
 
@@ -279,6 +300,7 @@ class Services:
                               create_time=stamp(a), update_time=stamp(u)) for i, n, t, a, u, c in rows))
 
     def thread_create(self, q):
+        self.spoken(q)
         board = number(q.params.get("board_id"))
         i = self.db.execute("INSERT INTO thread(board, name, title, at, changed) VALUES(?,?,?,?,?)",
                             (board, q.player, q.params.get("title", "")[:256], now(), now())).lastrowid
@@ -314,6 +336,7 @@ class Services:
     def comment_create(self, q):
         if not q.params.get("comment"):
             raise Denied
+        self.spoken(q)
         return result(self.add_comment(number(q.params.get("board_id")), number(q.params.get("thread_id")),
                                        q.player, q.params["comment"]))
 
@@ -396,6 +419,8 @@ class Services:
         world = q.params.get("world_id", "")[:64]
         old = time.time() - 3600
         self.races = {k: v for k, v in self.races.items() if v["at"] > old}
+        if world not in self.races and len(self.races) >= 1000:
+            raise Denied
         race = self.races.setdefault(world, {"at": 0})
         race["at"] = time.time()
         if len(race) <= 64:
@@ -414,7 +439,9 @@ class Services:
     def event_of(self, q):
         n = number(q.params.get("event_id"))
         if n not in self.matching.games and len(self.matching.games) >= 1000:
-            raise Denied
+            self.matching.forget_idle()
+            if len(self.matching.games) >= 1000:
+                raise Denied
         return n
 
     def match_enter(self, q):
@@ -430,12 +457,14 @@ class Services:
                               grid_order=i) for i, e in enumerate(waiting)))
 
     def match_created(self, q):
-        good = self.matching.created(self.event_of(q), q.player, number(q.params.get("room_id")))
+        room = number(q.params.get("room_id"))
+        good = self.seat_of(room, q.player) == "owner" and self.matching.created(self.event_of(q), q.player, room)
         return grim(element("result", 0), element("state", "create" if good else "error"))
 
     def match_joinable(self, q):
-        self.matching.joinable(self.event_of(q), q.player, number(q.params.get("room_id")),
-                               q.params.get("joinable", "") not in ("", "0", "false"))
+        room = number(q.params.get("room_id"))
+        if self.seat_of(room, q.player):
+            self.matching.joinable(self.event_of(q), q.player, room, q.params.get("joinable", "") not in ("", "0", "false"))
         return result()
 
     def match_leave(self, q):
@@ -455,6 +484,7 @@ class Services:
 
     def report(self, q):
         """A player reported another: for whoever runs the server to read."""
+        self.spoken(q)
         file = os.path.join(self.store.folder, "reports.log")
         if not os.path.exists(file) or os.path.getsize(file) < 8 << 20:
             with open(file, "a", encoding="utf-8") as f:

@@ -154,9 +154,13 @@ Invoke-RestMethod https://slipstream.yourname.workers.dev/admin/status -Headers 
   see lobbies but reach nobody.
 - A name belongs to the first key that used it. The key is different for every
   server, and is only ever sent encrypted.
-- Limits against spam: chat 10 at once and one a second after that; 8 connections
-  and 5 new names a day for one address; whoever floods is disconnected. Blocked
-  players never see each other's lobbies, messages or addresses.
+- Limits against spam: chat, mail, gifts, comments and reports 10 at once and one a
+  second after that; at most 50 messages and 20 gifts from one player waiting with
+  another; 8 connections and 5 new names a day for one address (of IPv6, for one
+  /64); whoever floods is disconnected. Blocked players never see each other's
+  lobbies, messages or addresses, whoever owns the lobby.
+- To count new names, the address they came from is kept with the day. It is deleted
+  the next day, with the first player who signs in.
 
 ## Files
 

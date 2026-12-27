@@ -9,6 +9,7 @@ import * as events from './events.js';
 const MAX_TEXT = 4096;
 const MAX_GIFT = 256 << 10;
 const KEEP = { mail: 200, item: 100, comment: 300, thread: 100 };   // per player or board; the oldest go first
+const FROM_ONE = { mail: 50, item: 20 };                            // of those, from one player to another
 const LOUNGE_BOARD = 1_000_000_000;     // + the owner's number: the comment board of their lounge
 
 export const TABLES = `
@@ -37,6 +38,7 @@ export const TABLES = `
     at INTEGER, PRIMARY KEY(board, name));
   CREATE TABLE IF NOT EXISTS report(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, about TEXT, words TEXT, at INTEGER);
   CREATE TABLE IF NOT EXISTS relay(day INTEGER PRIMARY KEY, n INTEGER);
+  CREATE TABLE IF NOT EXISTS newname(addr TEXT, day INTEGER, n INTEGER, PRIMARY KEY(addr, day));
   CREATE TABLE IF NOT EXISTS unknown(what TEXT PRIMARY KEY, body TEXT, at INTEGER);
 `;
 
@@ -255,12 +257,19 @@ export class Services {
       to_nickname: nick(r.receiver), subject: r.subject, body: r.body, create_time: stamp(r.at) })));
   }
 
+  /** What others get to read counts as chat does. */
+  spoken(q) { if (!q.p.chat.take()) throw new Denied(); }
+
   mailSend(q) {
+    this.spoken(q);
     const to = this.known(q.params.to);
     if (!to) throw new Denied(404);
     if (this.hub.blockedBy(to, q.name)) return result();        // not told
     this.sql.exec('INSERT INTO mail(sender, receiver, subject, body, at) VALUES(?,?,?,?,?)', q.name, to,
       (q.params.subject || '').slice(0, 256), (q.params.body || '').slice(0, MAX_TEXT), this.now());
+    // First the sender's own, so that nobody can push others' mail out of a box alone.
+    this.sql.exec(`DELETE FROM mail WHERE receiver=? AND sender=? AND id<=(SELECT id FROM mail WHERE receiver=? AND sender=?
+      ORDER BY id DESC LIMIT 1 OFFSET ?)`, to, q.name, to, q.name, FROM_ONE.mail);
     this.trim('mail', 'receiver', to);
     this.hub.stale(to, 'mail.');
     return result();
@@ -285,11 +294,13 @@ export class Services {
   }
 
   itemSend(q) {
+    this.spoken(q);
     const to = this.known(q.params.receiver);
     if (!to) throw new Denied(404);
     // A full box refuses: dropping the oldest would lose somebody's car.
     if ((q.params.stats || '').length > MAX_GIFT || this.hub.blockedBy(to, q.name) ||
-        this.row('SELECT COUNT(*) AS n FROM item WHERE receiver=?', to).n >= KEEP.item) throw new Denied();
+        this.row('SELECT COUNT(*) AS n FROM item WHERE receiver=?', to).n >= KEEP.item ||
+        this.row('SELECT COUNT(*) AS n FROM item WHERE receiver=? AND sender=?', to, q.name).n >= FROM_ONE.item) throw new Denied();
     this.sql.exec('INSERT INTO item(sender, receiver, type, stats, comment, at) VALUES(?,?,?,?,?,?)', q.name, to,
       number(q.params.type), q.params.stats || '', (q.params.comment || '').slice(0, MAX_TEXT), this.now());
     this.hub.stale(to, 'itembox.');
@@ -320,6 +331,7 @@ export class Services {
   }
 
   threadCreate(q) {
+    this.spoken(q);
     const board = number(q.params.board_id);
     const { id } = this.row('INSERT INTO thread(board, name, title, at, changed) VALUES(?,?,?,?,?) RETURNING id',
       board, q.name, (q.params.title || '').slice(0, 256), this.now(), this.now());
@@ -355,6 +367,7 @@ export class Services {
 
   commentCreate(q) {
     if (!q.params.comment) throw new Denied();
+    this.spoken(q);
     return result(this.addComment(number(q.params.board_id), number(q.params.thread_id), q.name, q.params.comment));
   }
 
@@ -445,6 +458,7 @@ export class Services {
   // -- the rest
 
   report(q) {     // for whoever runs the service to read: /admin/reports
+    this.spoken(q);
     this.sql.exec('INSERT INTO report(name, about, words, at) VALUES(?,?,?,?)', q.name, (q.params.user_id || '').slice(0, 16),
       (q.params.comment || '').slice(0, 1000), this.now());
     return result();
