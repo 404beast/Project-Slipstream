@@ -2,6 +2,36 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-27 - Fixed: the throttle stayed down after its key was let go; steering keys act at once
+
+- **Symptom.** Racing with the keyboard: keys act late, and the throttle stays fully pressed for
+  about a second after W is let go.
+- **Cause, throttle.** The game reads two words for a button: down or not, and how hard
+  (0-255). With no controller and no `SDL2.dll`, port 0's state was only cleared when the empty
+  controller slot was looked at again, once a second. The first word went at once, the
+  second stayed at 255. So did the brake. Builds with `SDL2.dll`, which the
+  player's build fetches, start from a clean state each time: 0.2.0 built that way
+  lets go after 22 ms.
+- **Cause, steering.** The port eased A and D in over 110 ms, on top of the game, which turns the
+  wheels gradually itself.
+- **Fix.** The slot's state is put to rest at every poll (`pad_poll_xinput`). `GT6_KBM_STEER_MS` is 0 now
+  (110: as before).
+- **Measured** in a London time trial at 1080p, keys posted to the window, values watched in the
+  game's memory, median of 10:
+
+  | | before | now |
+  |---|---|---|
+  | W let go: pressure 0 in the game's pad data | 587 ms | 18 ms |
+  | W let go: throttle in the car closed | about 860 ms | about 290 ms |
+  | D pressed: stick at its end | 112 ms | 11 ms |
+  | D pressed: wheels start to turn / full lock | 45 / 460 ms | 28 / 410 ms |
+
+- **Left as it is.** The game moves its own throttle value over about 0.23 s, both ways, also in 0.2.0.
+  Assumed to be the original's smoothing for buttons; not compared with a PS3 or RPCS3.
+- **Not checked.** A real keyboard; the tests post the keys. The delay from the game to the screen.
+- **Files.** `src/gt6_kbm.cpp`, runtime `libs/input/cellPad.c`
+  (`patches/incremental/gt6-key-release.patch`, main patch refreshed), `scripts/test/pad_release.py`.
+
 ## 2026-12-27 - Known fault, left as it is: "Insufficient free space" when opening Quick Match
 
 - **Symptom.** "Insufficient free space on Hard Disk Drive (HDD). At least 32MB required.

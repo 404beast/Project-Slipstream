@@ -1,0 +1,15 @@
+diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -778,7 +778,10 @@
+     const unsigned long long now = pad_now_ms();
+     for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
+         if (s_pad_empty_until[i] && now < s_pad_empty_until[i]) {
+-            s_host_state[i].connected = 0;
++            /* At rest, not only disconnected: the keyboard and the port's own
++             * keys are added to this state each poll, and what they pressed
++             * last (press_*) stayed until the slot's next look, a second on. */
++            pad_host_release(&s_host_state[i]);
+             continue;
+         }
+         XINPUT_STATE state;
