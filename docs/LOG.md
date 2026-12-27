@@ -29,6 +29,30 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   of this session. Far off, but it would end in the same freeze, now with a line in the log.
 - **Files:** runtime `runtime/syscalls/sys_ppu_thread.c`, `.h`; `scripts/test/thread_slots.py`.
 
+## 2026-12-27 - Fixed: no menu cursor on My Home with a controller
+
+- **Symptom.** On My Home the game's cursor was gone as soon as a controller was used. The
+  mouse brought it back, the next controller press hid it again. After a visit to the
+  Garage it was there.
+- **Cause.** Ours. A page says at `+0x1C8` what it wants: 1 no cursor, 2 a cursor (My Home),
+  0 as it was; the game follows that once, as the page comes on top (`func_005BD8A4`).
+  `cursor_before` hides the cursor when no menu has had the focus for 600 ms, meant for
+  races. My Home is on top for longer than that before its first item has the focus, so
+  it was hidden after the game had shown it. Going from mouse to controller then put back
+  that hidden state.
+- **Fix.** Both places follow the page's own word. Also, when the mouse was over nothing, the
+  first press puts the cursor on the item that is selected again. `GT6_KBM_PAD_CURSOR=0`:
+  as before.
+- **Failed attempts.** For that last part: giving the focus after setting the locks, and
+  moving the cursor with the locks on. The game ignores a move while they are on.
+- **Checked** with a scripted controller (`PAD_LIVE`; it needs `PAD_HOLD` set too) and posted
+  mouse and keys: My Home on arrival, by stick and d-pad, after the mouse, after the arrow
+  keys; the MENU panel, Options, Garage, course choice, race start. No cursor while
+  driving. With the switch off the fault is back. Eight game-free tests pass.
+- **Not checked.** A real controller in hand. The pause menu shows no cursor with a
+  controller; its page says 0, and it was left as it is.
+- **Files:** `src/gt6_kbm.cpp`.
+
 ## 2026-12-27 - Fixed: a DualSense did nothing in a developer build
 
 - **Symptom.** DualSense plugged in by USB, seen by Windows, no input in the game.

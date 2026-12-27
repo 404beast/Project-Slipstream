@@ -47,6 +47,8 @@
  * GT6_KBM_PAN and GT6_KBM_EDGE: scrolling near a screen edge (see pane()).
  * GT6_KBM_TAB=0: a click on the START / MENU tab and Escape on My Home do
  * not open the game's menu.
+ * GT6_KBM_PAD_CURSOR=0: a controller does not get back the cursor of a page
+ * that shows one (My Home), if it was hidden while the page loaded.
  * GT6_KBM_ARROW_STICK=1: the arrow keys push the left stick in menus as well
  * as the d-pad, as they once did (each press then steps twice).
  * GT6_KBM_HIDE_CURSOR=0 leaves the Windows cursor over the picture (it is
@@ -697,6 +699,16 @@ void place(ppu_context* ctx, uint32_t root, float x, float y)
 struct Freed { uint32_t page; uint8_t shown; };
 Freed s_freed[16];
 int s_nfreed;
+/* A page's own word on the cursor, +0x1C8, which the game follows once, as the
+ * page comes on top (func_005BD8A4): 1 hides it, 2 shows it (My Home), 0
+ * leaves it as it was. */
+bool s_pad_cursor = true;
+bool s_cursor_hid;            /* hidden here, for a race or while loading */
+bool page_shows(uint32_t pg, bool was)
+{
+    const uint32_t k = s_pad_cursor ? vm_read32(pg + 0x1C8) : 0;
+    return k == 2 ? true : k == 1 ? false : was;
+}
 Freed* freed(uint32_t pg) { for (int i = 0; i < s_nfreed; i++) if (s_freed[i].page == pg) return &s_freed[i]; return nullptr; }
 
 /* In a list that has slid off the screen: the pre-race and pause menus go
@@ -773,7 +785,7 @@ void relock_page(ppu_context* ctx, uint32_t root, uint32_t pg)
     /* +0x2A8 goes on once the cursor follows a hovered widget and makes the
      * root run its hover handling; a d-pad page starts with it clear. */
     vm_write8(root + 0x2A8, 0);
-    if (!f->shown) guest(ctx, s_show_cursor, root, 0);
+    if (!page_shows(pg, f->shown != 0)) guest(ctx, s_show_cursor, root, 0);
     *f = s_freed[--s_nfreed];
     if (s_trace) fprintf(stderr, "[kbm] page 0x%08X: back to the d-pad\n", pg);
 }
@@ -1379,16 +1391,39 @@ void cursor_before(ppu_context* ctx, uint32_t root)
     if (pg && !(vm_read32(pg + 0x1DC) & kFree) && !vm_read8(root + 0x2A4)) { vm_write8(root + 0x2A4, 1); vm_write8(root + 0x2A5, 1); vm_write8(root + 0x2A6, 1); }
     if (!menu || pg != s_page_was) bring_back(ctx, root);
     static uint64_t gone_at;
-    if (menu) gone_at = 0;
-    else {
+    if (menu) {
+        gone_at = 0;
+        /* A page is up some time before its first widget has the focus, and
+         * was taken for a load: the game does not show the cursor again. */
+        if (s_cursor_hid && !vm_read8(root + 0x2A7) && page_shows(pg, false)) guest(ctx, s_show_cursor, root, 1);
+        s_cursor_hid = false;
+    } else {
         /* Racing, or loading: no cursor. Not at once, as pages change. */
         s_on_nothing = false; hold(ctx, &s_hit, 0); unstill(ctx);
         if (pg && freed(pg)) relock_page(ctx, root, pg);
         if (!gone_at) gone_at = now_ms();
-        else if (now_ms() - gone_at > 600 && vm_read8(root + 0x2A7)) guest(ctx, s_show_cursor, root, 0);
+        else if (now_ms() - gone_at > 600 && vm_read8(root + 0x2A7)) { guest(ctx, s_show_cursor, root, 0); s_cursor_hid = true; }
         return;
     }
-    if (!s_mouse_mode) { s_tab_at = 0; bring_back(ctx, root); unstill(ctx); if (freed(pg)) relock_page(ctx, root, pg); hold(ctx, &s_hit, 0); s_on_nothing = false; return; }
+    if (!s_mouse_mode) { s_tab_at = 0; bring_back(ctx, root); unstill(ctx); 
+        /* The mouse was on nothing: the game moves its cursor only with the
+         * next step, so put it on what is selected again. */
+        static uint64_t back_at;
+        if (freed(pg)) { relock_page(ctx, root, pg); back_at = now_ms(); }
+        const uint32_t w = vm_read32(root + 0x15C);
+        if (s_pad_cursor && now_ms() - back_at < 250 && vm_read8(root + 0x2A7) && pickable(w, pg)) {
+            const float wx = rdf(w + 0x110), wy = rdf(w + 0x114), ww = rdf(w + 0x118), wh = rdf(w + 0x11C), px = rdf(root + 0x29C), py = rdf(root + 0x2A0);
+            const float cx = wx + ww / 2, cy = wy + wh / 2;
+            const bool out = px < wx || py < wy || px > wx + ww || py > wy + wh;
+            if (s_trace && out) fprintf(stderr, "[kbm] cursor %.0f,%.0f put on the selection at %.0f,%.0f\n", px, py, cx, cy);
+            if (out && cx > 0 && cx < 1920 && cy > 0 && cy < 1080) {   /* locked, the game ignores it */
+                vm_write8(root + 0x2A4, 0); vm_write8(root + 0x2A5, 0);
+                place(ctx, root, cx, cy);
+                vm_write8(root + 0x2A4, 1); vm_write8(root + 0x2A5, 1);
+            }
+        }
+        hold(ctx, &s_hit, 0); s_on_nothing = false; return;
+    }
 
     free_page(ctx, root, pg);
     s_free_pg = pg;
@@ -1757,7 +1792,7 @@ void cursor_install()
     if (s_arrow_on) { ppu_register_function(kCursorPart, cursor_part_hook); ppu_register_function(kCursorImage, cursor_image_hook); }
     s_list_count = find_fn(kListCount); s_list_set = find_fn(kListSet); s_list_tell = find_fn(kListTell); s_list_ok = find_fn(kListOk);
     s_grid_set = find_fn(kGridSet); s_grid_tell = find_fn(kGridTell); s_grid_ok = find_fn(kGridOk);
-    s_items_on = env_on("GT6_KBM_ITEMS", true); s_tab_on = env_on("GT6_KBM_TAB", true);
+    s_items_on = env_on("GT6_KBM_ITEMS", true); s_tab_on = env_on("GT6_KBM_TAB", true); s_pad_cursor = env_on("GT6_KBM_PAD_CURSOR", true);
     if (s_items_on && !(s_list_count && s_list_set && s_list_tell && s_list_ok && s_grid_set && s_grid_tell && s_grid_ok)) {
         fprintf(stderr, "[kbm] menu lists: the game's functions are not in this build\n"); s_items_on = false;
     }
