@@ -756,6 +756,9 @@ if(WIN32)
         add_custom_command(TARGET gt6 POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_SOURCE_DIR}/third_party/SDL2.dll" "$<TARGET_FILE_DIR:gt6>/SDL2.dll")
+    elseif(NOT EXISTS "${CMAKE_BINARY_DIR}/SDL2.dll")
+        message(WARNING "No SDL2.dll: PlayStation and Switch controllers will not work, only "
+            "Xbox ones. Run scripts/get_sdl2.ps1 to fetch it.")
     endif()
     file(GLOB GT6_FFMPEG_DLLS "${GT6_FFMPEG_DIR}/bin/*.dll")
     foreach(dll ${GT6_FFMPEG_DLLS})

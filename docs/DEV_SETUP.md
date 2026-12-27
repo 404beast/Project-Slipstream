@@ -23,7 +23,11 @@ git config core.hooksPath .githooks
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python scripts/setup_runtime.py
+powershell -ExecutionPolicy Bypass -File scripts/get_sdl2.ps1
 ```
+
+The last line fetches `SDL2.dll` into `third_party\` and `build\`. Without it only
+Xbox (XInput) controllers work; a DualSense, DualShock 4 or Switch pad does nothing.
 
 Compilers: Visual Studio 2022 Community (C++ workload) and LLVM 18+
 `clang-cl`, both at their default paths (`scripts/build.cmd` expects them).

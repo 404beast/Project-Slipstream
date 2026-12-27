@@ -29,6 +29,22 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
   of this session. Far off, but it would end in the same freeze, now with a line in the log.
 - **Files:** runtime `runtime/syscalls/sys_ppu_thread.c`, `.h`; `scripts/test/thread_slots.py`.
 
+## 2026-12-27 - Fixed: a DualSense did nothing in a developer build
+
+- **Symptom.** DualSense plugged in by USB, seen by Windows, no input in the game.
+- **Cause.** `SDL2.dll` was not beside `build/gt6.exe`, nor in `third_party/`. Windows' XInput
+  only knows Xbox pads; all others are read through SDL. The only sign was a line in the
+  output, and `docs/DEV_SETUP.md` did not name the step. Player packages carry the file.
+- **Fix.** The file is in both places (2.30.9, as `scripts/get_sdl2.ps1` pins). The setup
+  guide names the script, and CMake warns when the file is missing.
+- **Also fixed.** `controls_ports.ps1` and `hotplug.ps1` no longer linked: stubs for
+  `cellOskDialog_host_box_open` and `g_active_ctx`.
+- **Checked.** The game opens the pad: `port 0: DualSense Wireless Controller`. Both scripts,
+  `pad_release.py`, `modern_controls.py` and `issues_89_91.py` pass.
+- **Not checked.** Real button presses in the game; Bluetooth.
+- **Files:** `CMakeLists.txt`, `docs/DEV_SETUP.md`, `scripts/test/controls_polish.c`,
+  `scripts/test/hotplug.c`.
+
 ## 2026-12-27 - Fixed: small copies of the picture over the scene when a car throws up dust or smoke
 
 - **Symptom.** Behind the car, as soon as it slips on sand or grass or hits something hard: a

@@ -11,6 +11,7 @@ uint8_t* vm_base;
 uint32_t ppu_vm_size, g_ww_lo, g_ww_hi;
 uint32_t cellGcm_flip_request_count(void) { return 0; }
 int g_resv_store_active;
+int cellOskDialog_host_box_open(void) { return 0; }
 void ps3_ww_report_inline(uint32_t a, uint64_t v, int w) { CHECK(0); }
 /* The legacy GT5 VM consults reservations even for plain synthetic writes. */
 int spu_coh_is_reserved(uint32_t a) { CHECK(a >= 0x10000 && a < 0x20000); return 0; }
