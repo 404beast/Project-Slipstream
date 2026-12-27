@@ -2,6 +2,35 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-27 - Fixed: small copies of the picture over the scene when a car throws up dust or smoke
+
+- **Symptom.** Behind the car, as soon as it slips on sand or grass or hits something hard: a
+  small copy of the whole picture in the bottom left corner, again inside itself, and smears of map and
+  sky at the top left. Not in the bumper view, where the wheels' dust is not in sight.
+- **Cause.** GT6 draws dust and smoke at a third of the size (480x360, at times 600x450) into a
+  corner of a buffer it also uses for the mirror, the glow and a half-size copy of the
+  scene (0x02200000), then lays that corner over the scene through texture unit 5. The renderer can scale a
+  read to a part of a target for units 0-3 only. Units 4-15 got the whole target, 1920x1080, as if it
+  were the texture: what last frame had left in the rest of the buffer went over the picture.
+- **Fix.** A texture on units 4-15 that is only the top left part of a target reads a texture
+  of that size, filled just before the draw when the target was drawn since (`s_rtwin`). Only
+  for units the program really samples, and never the target the draw writes.
+  `RSX_RT_WIN_HI=0`: as before.
+- **Also takes this path.** A reflection face (258x529 of the sheet of six, 258x3174) read on unit 10.
+- **Checked** at 1080p with 4x antialiasing. Willow Springs, time trial, behind the car, wheels
+  spinning in the sand: before, the copies in nearly every picture; now none in 45 pictures of two
+  drives, one with a roll-over. In frames saved whole the dust lies at the wheels, which it did not
+  before. London, a crash into the barrier: 27 pictures as before, mirror right, no soft frame; no dust
+  was drawn there, so it only shows that nothing else changed. The new test, `rt_used_units.py` and
+  eleven other renderer tests pass; the layer and the main patch rebuild the source exactly.
+- **Not checked.** Tyre smoke on tarmac. The cost of the copy was not measured.
+- **Left as it is.** The same draw compares the dust's depth (unit 4) with the scene's to keep the edges
+  of cars free of it. That surface is still not found on unit 4, so dust is laid on evenly and can
+  overlap an edge by a pixel or two.
+- **Failed attempts.** London, a barrier at 36 mph: not seen. Willow Springs in the bumper view: not seen.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c` (`patches/incremental/gt6-corner-units.patch`, main
+  patch refreshed), `scripts/test/rt_corner_units.py`.
+
 ## 2026-12-27 - Fixed: the throttle stayed down after its key was let go; steering keys act at once
 
 - **Symptom.** Racing with the keyboard: keys act late, and the throttle stays fully pressed for

@@ -1,0 +1,190 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 826a7236..53afd967 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -361,6 +361,7 @@ typedef struct {
+     u32 self_tgt;       /* per unit, 2 bits: the target it reads, 0 = A, 1-3 = MRT 1-3 */
+     u32 inv_epoch;      /* g_rsx_tex_inval when recorded: texture-cache invalidates so far */
+     u8  tex_rtcube;     /* bit i: a cube unit uses s_rtcube[i], whose faces are targets */
++    u16 tex_win;        /* bit i: a unit of 4-15 reads s_rtwin[i], a copy of its part of a target */
+     u16 dz_sel;         /* crossbar selectors for the depth unit, D3D12 order */
+     u8  dz_zb;          /* 1 + the own depth buffer (s_zb) that unit reads, 0 = the depth copy */
+     u8  zonly;          /* depth-only pass: colour target NONE, drawn into its own depth buffer (zb_*) */
+@@ -15751,6 +15752,95 @@ static void rtcube_refresh(int i, int cur_rt, const int* cur_m)
+     s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+ }
+ 
++/* A texture on units 4-15 that is only the top left part of a target. Units 0-3
++ * have a scale per draw for that (rsx_texscale), these have none and read the
++ * whole target as if it were the texture. Gran Turismo 6 draws the dust and
++ * smoke of the tyres at a third of the size into a corner of a buffer it also
++ * uses for the mirror and the glow, and lays it over the scene through unit 5:
++ * as soon as a wheel slipped on sand, or a car hit a wall, last frame's small
++ * copies of the picture lay over it. Such a unit reads a texture of its own
++ * size, filled just before the draw when the target was drawn since.
++ * RSX_RT_WIN_HI=0: the whole target, as before. */
++typedef struct { u32 off, w, h, dxgi; ID3D12Resource* res; u64 used, seq; } RtWin;
++#define RTWIN_MAX 16
++static RtWin s_rtwin[RTWIN_MAX];
++static int rtwin_on(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("RSX_RT_WIN_HI"); on = !(e && e[0] == '0'); }
++    return on;
++}
++/* The host size of a w x h part of a target that holds gw x gh in tw x th
++ * pixels; 0 when it is not a part of it. */
++static int rtwin_size(u32 w, u32 h, u32 gw, u32 gh, u32 tw, u32 th, u32* hw, u32* hh)
++{
++    if (!w || !h || !gw || !gh || w > gw || h > gh || (w == gw && h == gh)) return 0;
++    *hw = (u32)(((u64)w * tw + gw / 2u) / gw);
++    *hh = (u32)(((u64)h * th + gh / 2u) / gh);
++    return *hw && *hh;
++}
++static int rtwin_get(int slot, u32 w, u32 h)
++{
++    const OffRT* r = &s_d3d.off_rt[slot];
++    const u64 now = (u64)s_d3d.frame_count;
++    int at = -1;
++    for (int i = 0; i < RTWIN_MAX; i++) {
++        RtWin* c = &s_rtwin[i];
++        if (c->res && c->off == r->off && c->w == w && c->h == h && c->dxgi == r->dxgi) { c->used = now; return i; }
++        /* A free place, else the one unused for longest; one a batch in flight may name stays. */
++        if (c->res && now - c->used < 8u) continue;
++        if (at < 0 || (s_rtwin[at].res && (!c->res || c->used < s_rtwin[at].used))) at = i;
++    }
++    if (at < 0) return -1;
++    RtWin* c = &s_rtwin[at];
++    if (c->res) { off_rt_defer_release(c->res); c->res = NULL; }
++    D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
++    D3D12_RESOURCE_DESC td = {0};
++    td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
++    td.Width = w; td.Height = h; td.DepthOrArraySize = 1; td.MipLevels = 1;
++    td.Format = (DXGI_FORMAT)r->dxgi; td.SampleDesc.Count = 1;
++    td.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
++    if (FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(
++            s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &td,
++            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL,
++            &IID_ID3D12Resource, (void**)&c->res))) { c->res = NULL; return -1; }
++    c->off = r->off; c->w = w; c->h = h; c->dxgi = r->dxgi; c->used = now; c->seq = 0;
++    static int n;
++    if (n < 8 && ++n)
++        fprintf(stderr, "[RTWIN] units 4-15 read %ux%u of the target at 0x%X (%ux%u) from a copy%c",
++                w, h, r->off, r->w, r->h, 10);
++    return at;
++}
++/* Before the draw that reads it. Returns 1 when it copied. */
++static int rtwin_refresh(int i, int cur_rt, const int* cur_m)
++{
++    RtWin* c = &s_rtwin[i];
++    const int sl = c->res ? off_rt_find(c->off) : -1;
++    if (sl < 0 || sl == cur_rt || sl == cur_m[0] || sl == cur_m[1] || sl == cur_m[2]) return 0;
++    const OffRT* r = &s_d3d.off_rt[sl];
++    if (c->seq == r->drawn_seq && c->seq) return 0;
++    if (r->dxgi != c->dxgi || r->w < c->w || r->h < c->h) return 0;
++    c->seq = r->drawn_seq;
++    off_rt_transition(sl, D3D12_RESOURCE_STATE_COPY_SOURCE);
++    D3D12_RESOURCE_BARRIER b = {0};
++    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++    b.Transition.pResource   = c->res;
++    b.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
++    b.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
++    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
++    D3D12_TEXTURE_COPY_LOCATION dst = {0}, src = {0};
++    dst.pResource = c->res; dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++    src.pResource = r->res; src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++    D3D12_BOX box = { 0, 0, 0, c->w, c->h, 1 };
++    DRED_MARK_COPY(s_d3d.cmd_list);
++    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dst, 0, 0, 0, &src, &box);
++    b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
++    b.Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
++    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
++    return 1;
++}
++
+ /* The units a fragment program reads at a level of its own (TXL). */
+ static u32 fp_lod_units(u32 fp)
+ {
+@@ -21423,23 +21513,30 @@ static int rt_used_on(void)
+     if (on < 0) { const char* e = getenv("RSX_RT_USED"); on = !(e && e[0] == '0'); }
+     return on;
+ }
+-static void rt_drop_unused(D3D12DrawRecord* dr)
++/* The units a draw's program reads, looked up once a batch. */
++static u32 rt_units_read(const D3D12DrawRecord* dr)
+ {
+     extern u8* vm_base;
+     extern u32 cellGcmResolveLocated(int local, u32 offset);
+     static struct { u64 batch; u32 fp, mask; } memo[256];
+-    if (!rt_used_on() || !dr->fp_addr || !vm_base) return;
+-    int u = 0;
+-    while (u < RSX_TEX_UNITS && dr->tex_rt[u] < 0) u++;
+-    if (u == RSX_TEX_UNITS) return;
++    if (!dr->fp_addr || !vm_base) return 0xFFFFu;
+     const u32 k = (dr->fp_addr >> 6 ^ dr->fp_addr >> 14) & 255u;
+     if (memo[k].fp != dr->fp_addr || memo[k].batch != s_d3d.frame_count + 1u) {
+         const u32 off = cellGcmResolveLocated((dr->fp_addr & 3u) == 1, dr->fp_addr & ~3u);
+         memo[k].mask = off == 0xFFFFFFFFu ? 0xFFFFu : rsx_fp_texture_mask(vm_base + off, FP_UCODE_MAX);
+         memo[k].fp = dr->fp_addr; memo[k].batch = s_d3d.frame_count + 1u;
+     }
++    return memo[k].mask;
++}
++static void rt_drop_unused(D3D12DrawRecord* dr)
++{
++    if (!rt_used_on()) return;
++    int u = 0;
++    while (u < RSX_TEX_UNITS && dr->tex_rt[u] < 0) u++;
++    if (u == RSX_TEX_UNITS) return;
++    const u32 read = rt_units_read(dr);
+     for (; u < RSX_TEX_UNITS; u++)
+-        if (!(memo[k].mask >> u & 1u)) dr->tex_rt[u] = -1;
++        if (!(read >> u & 1u)) dr->tex_rt[u] = -1;
+ }
+ static void prepass_pipeline(D3D12DrawRecord* dr, u32 _d)
+ {
+@@ -22271,7 +22368,7 @@ static void render_frame_body_inner(void)
+                           (unsigned)_d, _u, dr->tex[_u].raw, dr->tex[_u].off, dr->tex[_u].w, dr->tex[_u].h, dr->tex[_u].fmt,
+                           dr->tex[_u].local, dr->tex[_u].depth, dr->tex[_u].cube, dr->tex[_u].ctrl1, off_rt_find(dr->tex[_u].raw), s_subvp_n, 10); }
+             if (_u == 0) { dr->tex_sc = 0; dr->tex_dz = 0; dr->tex_disp = 0; dr->dz_sel = 0; dr->dz_zb = 0;
+-                           dr->tex_mip = 0; dr->tex_self = 0; dr->self_tgt = 0; dr->tex_rtcube = 0; dr->tex_shd = 0; dr->tex_x16 = 0; }
++                           dr->tex_mip = 0; dr->tex_self = 0; dr->self_tgt = 0; dr->tex_rtcube = 0; dr->tex_win = 0; dr->tex_shd = 0; dr->tex_x16 = 0; }
+             if (!dr->tex[_u].set) {
+                 if (s_srvc && wslot >= DRAW_SRV_BASE && wslot < SRV_HEAP_SIZE && srvc_on()) {
+                     const SrvSlot* sc = &s_srvc[wslot - DRAW_SRV_BASE];
+@@ -22658,6 +22755,22 @@ static void render_frame_body_inner(void)
+                         continue;
+                     }
+                 }
++                /* Only a part of the target: a copy of that part (s_rtwin). Not the draw's own. */
++                if (rt >= 0 && _u >= 4 && rtwin_on() && !dr->tex[_u].cube && !(dr->tex[_u].fmt & 0x40u) &&
++                    (rt_units_read(dr) >> _u & 1u) && !(dr->rt_off && off_rt_find(dr->rt_off) == rt) &&
++                    !(dr->rt_mrt[0] && off_rt_find(dr->rt_mrt[0]) == rt) && !(dr->rt_mrt[1] && off_rt_find(dr->rt_mrt[1]) == rt) &&
++                    !(dr->rt_mrt[2] && off_rt_find(dr->rt_mrt[2]) == rt)) {
++                    u32 ax = 1, ay = 1, ww = 0, wh = 0;
++                    rsx_aa_factor(s_d3d.off_rt[rt].aa, &ax, &ay);
++                    const int wi = rtwin_size(dr->tex[_u].w, dr->tex[_u].h, rt_gw(rt) * ax, rt_gh(rt) * ay,
++                                              s_d3d.off_rt[rt].w, s_d3d.off_rt[rt].h, &ww, &wh) ? rtwin_get(rt, ww, wh) : -1;
++                    if (wi >= 0) {
++                        dr->tex_win |= (u16)(1u << wi);
++                        srv_write(wslot, s_rtwin[wi].res, (DXGI_FORMAT)s_rtwin[wi].dxgi,
++                                  D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING);
++                        continue;
++                    }
++                }
+                 if (rt >= 0) {
+                     /* Exact aliases also reach this path on high units and
+                      * multisampled targets. GT5's headlamp glass reads the
+@@ -23674,6 +23787,12 @@ static void render_frame_body_inner(void)
+                         if (dr->tex_rtcube & (1u << ci)) rtcube_refresh(ci, cur_rt, cur_m);
+                     D3D_SD_RESET();
+                 }
++                if (dr->tex_win) {
++                    int did = 0;
++                    for (int wi = 0; wi < RTWIN_MAX; wi++)
++                        if (dr->tex_win & (1u << wi)) did |= rtwin_refresh(wi, cur_rt, cur_m);
++                    if (did) { s_dt_why |= 32u; D3D_SD_RESET(); }
++                }
+                 if (dr->tex_self && cur_rt >= 0) {
+                     sd_before_copy();
+                     if (self_read_only_on()) {
