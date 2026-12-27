@@ -1,0 +1,168 @@
+diff --git a/runtime/syscalls/sys_ppu_thread.c b/runtime/syscalls/sys_ppu_thread.c
+--- a/runtime/syscalls/sys_ppu_thread.c
++++ b/runtime/syscalls/sys_ppu_thread.c
+@@ -189,17 +189,32 @@
+     table_lock();
+     info->exit_status = (int64_t)info->ctx.gpr[3];
+ 
+-    if (info->state == PPU_THREAD_STATE_DETACHED) {
+-        /* Detached threads self-clean */
++    if (!info->joinable) {
++        /* Nobody will join it: give the slot back here, as the last thing
++         * done with it. The next create may take it at once. */
++#ifdef _WIN32
++        CloseHandle(info->host_thread);
++        CloseHandle(info->finish_event);
++        info->host_thread = NULL;
++        info->finish_event = NULL;
++#else
++        pthread_mutex_destroy(&info->finish_mutex);
++        pthread_cond_destroy(&info->finish_cond);
++#endif
+         info->state = PPU_THREAD_STATE_FREE;
+-    } else {
+-        info->state = PPU_THREAD_STATE_FINISHED;
+-    }
++        table_unlock();
++        return 0;
++    }
++    info->state = PPU_THREAD_STATE_FINISHED;
++#ifdef _WIN32
++    /* Under the lock: a detach right after it closes the event. */
++    SetEvent(info->finish_event);
++#endif
++    info->host_done = 1;
+     table_unlock();
+ 
+     /* Signal anyone waiting for join */
+ #ifdef _WIN32
+-    SetEvent(info->finish_event);
+     return 0;
+ #else
+     pthread_mutex_lock(&info->finish_mutex);
+@@ -616,6 +631,15 @@
+ #endif
+ }
+ 
++/* A title may retry for ever without a word (GT6 does, every 2 ms). */
++static void note_create_failed(const char* why)
++{
++    static unsigned n;
++    unsigned k = ++n;
++    if ((k & (k - 1)) == 0)
++        fprintf(stderr, "[SYS] sys_ppu_thread_create FAILED (%u times): %s\n", k, why);
++}
++
+ int64_t sys_ppu_thread_create(ppu_context* ctx)
+ {
+     uint32_t tid_out_addr = LV2_ARG_PTR(ctx, 0);
+@@ -623,7 +647,7 @@
+     uint64_t arg          = LV2_ARG_U64(ctx, 2);
+     int32_t  priority     = LV2_ARG_S32(ctx, 3);
+     uint32_t stack_size   = LV2_ARG_U32(ctx, 4);
+-    /* uint64_t flags     = LV2_ARG_U64(ctx, 5); */
++    uint64_t flags        = LV2_ARG_U64(ctx, 5);
+     uint32_t name_addr    = LV2_ARG_PTR(ctx, 6);
+ 
+     if (stack_size == 0) stack_size = VM_PPU_STACK_SIZE;
+@@ -634,6 +658,7 @@
+     int slot = find_free_slot();
+     if (slot < 0) {
+         table_unlock();
++        note_create_failed("all thread slots are taken");
+         return (int64_t)(int32_t)CELL_EAGAIN;
+     }
+ 
+@@ -644,6 +669,7 @@
+     uint32_t stack_addr = vm_stack_allocate(&g_vm_stack_alloc, stack_size);
+     if (stack_addr == 0) {
+         table_unlock();
++        note_create_failed("the stack area is used up");
+         return (int64_t)(int32_t)CELL_ENOMEM;
+     }
+ 
+@@ -660,7 +686,11 @@
+ 
+     t->state      = PPU_THREAD_STATE_RUNNING;
+     t->priority   = priority;
+-    t->joinable   = 1;
++    /* Without the flag nobody joins the thread, and lv2 drops it when it ends.
++     * Kept for a join that never came, GT6's (one or so per track load) filled
++     * the table after about ten loads; it then retried a create for ever, with
++     * a lock held that the render thread wanted. */
++    t->joinable   = (flags & PPU_THREAD_CREATE_JOINABLE) ? 1 : 0;
+     t->stack_addr = stack_addr;
+     t->stack_size = stack_size;
+     t->entry_addr = entry;
+@@ -699,9 +729,9 @@
+         *out = be_id;
+     }
+ 
+-    fprintf(stderr, "[SYS] sys_ppu_thread_create tid=%llu name=\"%s\" entry=0x%08llX arg=0x%llX stack=0x%X at 0x%08X prio=%d\n",
++    fprintf(stderr, "[SYS] sys_ppu_thread_create tid=%llu name=\"%s\" entry=0x%08llX arg=0x%llX stack=0x%X at 0x%08X prio=%d flags=%llu\n",
+             (unsigned long long)thread_id, t->name, (unsigned long long)entry, (unsigned long long)arg,
+-            stack_size, stack_addr, priority);
++            stack_size, stack_addr, priority, (unsigned long long)flags);
+     /* PS3_THREAD_CREATE_BT=1: who creates it (creating thread and its guest
+      * back chain), to tell two runs apart by the thread one of them lacks. */
+     if (getenv("PS3_THREAD_CREATE_BT")) {
+@@ -810,6 +840,7 @@
+         table_unlock();
+         return (int64_t)(int32_t)CELL_EAGAIN;
+     }
++    if (!t->joinable) pthread_detach(t->host_thread);
+ #endif
+ 
+     table_unlock();
+@@ -838,11 +869,9 @@
+     ppu_thread_info* t = find_thread(tid);
+     if (t) {
+         t->exit_status = (int64_t)status;
+-        if (t->state == PPU_THREAD_STATE_DETACHED) {
+-            t->state = PPU_THREAD_STATE_FREE;
+-        } else {
+-            t->state = PPU_THREAD_STATE_FINISHED;
+-        }
++        /* One nobody joins keeps its slot until the host procedure is done
++         * with it, just below: freed here, a new thread could get it first. */
++        if (t->joinable) t->state = PPU_THREAD_STATE_FINISHED;
+ 
+ #ifdef _WIN32
+         SetEvent(t->finish_event);
+@@ -980,7 +1009,12 @@
+         return (int64_t)(int32_t)CELL_ESRCH;
+     }
+ 
+-    if (t->state == PPU_THREAD_STATE_FINISHED) {
++    if (!t->joinable) {
++        table_unlock();
++        return (int64_t)(int32_t)CELL_EINVAL;
++    }
++
++    if (t->state == PPU_THREAD_STATE_FINISHED && t->host_done) {
+         /* Already finished, free it */
+ #ifdef _WIN32
+         CloseHandle(t->host_thread);
+diff --git a/runtime/syscalls/sys_ppu_thread.h b/runtime/syscalls/sys_ppu_thread.h
+--- a/runtime/syscalls/sys_ppu_thread.h
++++ b/runtime/syscalls/sys_ppu_thread.h
+@@ -30,6 +30,9 @@
+ /* Maximum concurrent PPU threads */
+ #define PPU_THREAD_MAX  64
+ 
++/* Bit of sys_ppu_thread_create's flags: someone will join the thread. */
++#define PPU_THREAD_CREATE_JOINABLE  1
++
+ /* Thread states */
+ #define PPU_THREAD_STATE_FREE       0
+ #define PPU_THREAD_STATE_RUNNING    1
+@@ -46,7 +49,8 @@
+     char         name[64];
+     int32_t      priority;
+     int64_t      exit_status;
+-    int          joinable;
++    int          joinable;     /* 0: nobody will join; the slot frees itself */
++    int          host_done;    /* the host procedure is past its last use of this */
+     uint32_t     stack_addr;   /* guest stack base */
+     uint32_t     stack_size;
+     uint64_t     entry_addr;   /* guest entry point */

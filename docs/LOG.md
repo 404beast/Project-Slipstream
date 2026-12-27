@@ -2,6 +2,33 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-27 - Fixed: the game froze after a number of races, no thread could be made any more
+
+- **Symptom.** B licence test: the car hit a wall, the picture stopped for good. About 50
+  minutes into the session. The window still closed normally; no Windows error.
+- **Cause.** Not the wall. `sys_ppu_thread_create` ignored its flags. A thread made without
+  the joinable flag (1) is dropped by lv2 when it ends; ours stayed in the table as
+  finished, waiting for a join that never comes. GT6 makes one (`Z-9YS`) each time it
+  leaves a track, and a few at boot. The table has 64 slots, the game uses about 50. In
+  this session 12 were lost that way (11 `Z-9YS`, 1 `XyGIK`) and all 64 were taken. The game then
+  tried to make its next thread every 2 ms for ever (`func_00A302EC`, thread `ZAb`), and
+  the render thread and thread 32 waited for locks (`0x0159C830`, `0x0159D598`);
+  that `ZAb` holds them is assumed, not shown.
+- **Fix.** The flag is followed: such a thread gives its slot back when it ends. The slot is
+  freed as the last thing done with it; `sys_ppu_thread_exit` freed a detached thread's slot
+  while its host thread was still going to write to it. Detach had the same gap for a
+  thread that was just ending. A create that fails is now logged
+  (`sys_ppu_thread_create FAILED`), and the create line shows the flags.
+- **Checked.** `scripts/test/thread_slots.py`: 3605 threads through 64 slots; the old file fails
+  it. `ppu_join_lifetime.py` passes. In the game: into a London time trial and
+  out again, six times in one run: every `Z-9YS` made on the way out got slot 54, highest
+  slot used 55, no stall. (The key script then lost its place and started a race, which ran.)
+  In the session that froze they took 51 to 55 and 61 to 64, one after the other.
+- **Not checked.** The licence test itself. A session as long as the one that froze.
+- **Known limit.** Guest stacks are never reused: 256 MB in all, 15 MB used by the 479 threads
+  of this session. Far off, but it would end in the same freeze, now with a line in the log.
+- **Files:** runtime `runtime/syscalls/sys_ppu_thread.c`, `.h`; `scripts/test/thread_slots.py`.
+
 ## 2026-12-27 - Fixed: small copies of the picture over the scene when a car throws up dust or smoke
 
 - **Symptom.** Behind the car, as soon as it slips on sand or grass or hits something hard: a
