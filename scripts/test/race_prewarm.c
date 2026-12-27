@@ -49,6 +49,8 @@ static volatile LONG s_spack_active=1;
 static void spack_begin(int scope){(void)scope;}
 static volatile LONG s_device_lost;
 static void pso_wait_notify(void){}
+static u32 samples=1;
+static u32 rsx_msaa_samples(void){return samples;}
 #include "backend.inc"
 
 enum {N=48,SHADERS=3};
@@ -409,6 +411,42 @@ int main(int argc,char** argv){
         _putenv_s("RSX_RACE_SET","");_putenv_s("RSX_RACE_SET_MAX","");
         CHECK(DeleteFileA(s1) && DeleteFileA(s2) && RemoveDirectoryA(sdir));
         puts("PASS: the race set takes recorded races first (newest, draw order), then the index, within RSX_RACE_SET_MAX; RSX_RACE_SET=0 prepares the whole index");
+    }
+
+    /* 14. The antialiasing level changed since the race was recorded (other sample count and root
+     *     signature): the set is converted, from files and from the pack; RSX_PSO_RECIPE_ADAPT=0 refuses it. */
+    {
+        enum {M=12};
+        u64 at4[M],at8[M];D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
+        const unsigned long long rs=s_vp_rs_hash;
+        _putenv_s("RSX_RACE_PREWARM_PACK","");
+        samples=4;s_vp_rs_hash=0x4444;
+        for(u32 i=0;i<M;i++){
+            d=descs[i];d.SampleDesc.Count=i<M-2?4:1;at4[i]=guest_pso_hash(&d);   /* the last two: targets without antialiasing */
+            ID3D12PipelineState* p=NULL;CHECK(SUCCEEDED(create_guest_pso_cached(&d,&p))&&p);p->lpVtbl->Release(p);
+        }
+        pso_warm_clear();
+        s_vp_rs_hash=0x8888;
+        for(u32 i=0;i<M;i++){d=descs[i];d.SampleDesc.Count=i<M-2?8:1;at8[i]=guest_pso_hash(&d);CHECK(at8[i]!=at4[i]);}
+        s_vp_rs_hash=0x4444;DeleteFileA(packp);write_index(at4,M);stored=s_pack_stored;
+        load_race();for(u32 i=0;i<M;i++)CHECK(resident(at4[i]));   /* same level: as recorded */
+        CHECK(!s_recipe_adapted);wait_stored(stored);wait_released();session_end();
+        samples=8;s_vp_rs_hash=0x8888;
+        _putenv_s("RSX_PSO_RECIPE_ADAPT","0");
+        load_race();for(u32 i=0;i<M;i++)CHECK(!resident(at8[i]) && !resident(at4[i]));CHECK(s_race_rejected==M);
+        wait_released();session_end();
+        _putenv_s("RSX_PSO_RECIPE_ADAPT","");
+        load_race();for(u32 i=0;i<M;i++)CHECK(resident(at8[i]) && !resident(at4[i]));   /* from the pack */
+        CHECK(s_race_loaded==M && !s_race_rejected && s_recipe_adapted==M);wait_released();session_end();
+        _putenv_s("RSX_RACE_PREWARM_PACK","0");
+        load_race();for(u32 i=0;i<M;i++)CHECK(resident(at8[i]));CHECK(!s_race_rejected);   /* from the files */
+        wait_released();session_end();
+        samples=1;   /* antialiasing off */
+        load_race();
+        for(u32 i=0;i<M;i++){d=descs[i];d.SampleDesc.Count=1;CHECK(resident(guest_pso_hash(&d)));}
+        wait_released();session_end();
+        s_vp_rs_hash=rs;write_index(hashes,N);
+        puts("PASS: a set recorded at 4x is converted for 8x and for none, from pack and files; RSX_PSO_RECIPE_ADAPT=0 refuses it");
     }
 
     /* Leave a pack of the full set for the Python cross-check. */

@@ -170,6 +170,8 @@
     "description": "US disc, Gran Turismo 6 v01.00 (EMAIN.SELF); bring-up, minimal",
     "title_id": "BCUS98296",
     "exe_name": "gt6",
+    "screen_files": "RaceLoad=PDIPFS/5B/KC,Menu=PDIPFS/5D/C4,Menu=PDIPFS/5V/BC",
+    "scope_labels": "RaceLoad:load,Menu:menu",
     "code_end": "0x00F9AC50",
     "seeds": "config/extra_seeds_bcus98296.json",
     "insn_patches": "config/patches_bcus98296.json",

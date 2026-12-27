@@ -2,6 +2,47 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-28 - Races prepare their shaders on the loading screen; saved ones survive an antialiasing change
+
+- **Symptom.** Many shaders are built while loading and racing, with drops in fps, although the same
+  track was driven before.
+- **Cause 1.** The runtime prepares a race's shaders behind its loading screen, but GT6 had no
+  screen labels, so no race was ever recognised (`race index 0->0`). All setups went
+  to the menu list, which ran over: 19,562 cut to 16,384.
+- **Cause 2.** A saved setup holds the sample count, and its name depends on it. After a change of the
+  antialiasing setting they were refused: 13,188 of 16,384 in one session at 8x.
+- **Fix 1.** `screen_files` and `scope_labels` for BCUS98296: `5B/KC` is read at every race load,
+  `5V/BC` or `5D/C4` on the way out. `GT6_RACE_SCOPE=0`: as before.
+- **Fix 2.** Such a setup gets the current sample count and is prepared under its new name; at the
+  start only the newest 4096, a race load converts its whole list. `RSX_PSO_RECIPE_ADAPT=0`: as before.
+- **Failed attempt.** `5D/C4` alone as the way out. It is not read when a race is left from the
+  starting grid; the race never ended and the next one was not prepared. In all recorded runs `5V/BC`
+  lies between two races in 11 of 11 cases, and never after the load in 471 runs with one race.
+- **Measured.** Sunday Cup, High Speed Ring, learned at 4x, then driven at 2x, 1080p, RTX 3070, three
+  runs each, from 40 s before the driving to its end (30 s):
+
+  | | before | now |
+  |---|---|---|
+  | setups asked for | 743, 624, 610 | 340, 287, 311 |
+  | of them while driving | 64, 58, 58 | 12, 3, 14 |
+  | "preparing shaders" shown, whole run | 24.6, 22.2, 21.2 s | 11.6, 7.9, 12.9 s |
+  | pictures later than 100 ms | 5, 3, 3 | 3, 3, 4 |
+
+  So the work is about half, but **the long freezes are not fewer**: about 0.4 s and 0.2 s remain while
+  the race is set up, both before and now. Opponents are random, and the driver's own cache was warm in
+  all runs, so a first drive after a driver update may gain more. Not measured.
+- **Open.** One run (now) stood still for 2.6 s while driving. The game sent no picture; nothing was
+  pending, being built or written at that time. Pauses of 1.0 to 2.3 s of that kind are in two
+  recordings of 15 December too. Cause unknown.
+- **Checked.** Two races in one session with a full cache: both recognised, ended and prepared, picture
+  right. `race_prewarm.py` (new step 14, fails on the old code), `pso_async.py`, `setup_runtime.py --check`.
+- **Not checked.** Leaving a race by its end screen with the new labels, online races, other events.
+  `gpu_stamp.py` does not compile; it did not before this either.
+- **Known limits.** The race list starts empty: each track, car and weather has to be seen once.
+  Setups learned with antialiasing off stay without it, so turning it on later learns the scene again.
+- **Files:** `config/targets.json`, `scripts/test/race_prewarm.c`, `pso_async.c`, runtime
+  `libs/video/rsx_d3d12_backend.c` (`patches/incremental/gt6-recipe-antialiasing.patch`, main patch refreshed).
+
 ## 2026-12-27 - Races and voice between players encrypted and signed; a needless loss of the way fixed
 
 - **Symptom.** With the `https://` service, what went from PC to PC could be read on the way, and
