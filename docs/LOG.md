@@ -2,6 +2,43 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-28 - Four changes from Project Tourline 5: whole saves, a race freeze, two savings in the SPU runtime
+
+- **Looked at:** upstream `8d6613b5` (0.8.8), 732 commits past our base `b56bb98`. A merge would conflict in most
+  files, so single changes are brought over by hand. Credit for the ideas and most of the code: Project Tourline 5.
+- **Saves (`PS3_SAVEDATA_ATOMIC`, 1; 0 as before).** Cause: `cellSaveData.c` wrote straight over the old save, so a
+  crash in between left a mixed one. Now everything goes to the hidden folder `savedata/.<save folder>.new`, is
+  flushed, and a commit file is written; only then does each file replace the old one. The next access to the saves
+  finishes or drops what a stopped save left. Ours keeps the paged reads and writes (`vm_paged_*`), which GT6 needs.
+  `savedata_split.py` stops it at every step (15 and 13), and again while it recovers: always the whole old or the
+  whole new save. In the game: GT6 wrote its backup save (`BKUP6`) this way, nothing was left over. **Not checked in
+  the game:** the autosave after a race, and loading a save written this way (the files themselves are the same).
+- **Freeze (`SPU_PUT_HEAD_LAST`, 1; `GCM_STUCK_BAD_BRANCH`, 0; `GCM_BAD_BRANCH_RETRY_MS`, now 500, was 50).** An SPU job
+  releases a block of drawing commands with one copy whose first word is the one the walker waits at. Copied in
+  order, the walker could run into last frame's words; the list was then dropped after about 8 ms and the race stood
+  still. The first 16 bytes are written last now, and a jump that makes no sense is waited at. `spu_put_head_last.py`:
+  474 of 3.3 million blocks had old words before, 0 of 4.1 million now. GT6 does release blocks this way (three
+  kinds seen in a race). **Not proven for GT6:** no freeze of ours is known to have had this cause.
+- **Interrupt return (`SPU_IRQ_LJ`, 1; 0 as before; 3 with `SPU_EXP_AB=1`).** `longjmp` unwound every host frame
+  through the exception tables: 7,996 cycles, now 88 (`irq_longjmp.py`, same values both ways).
+- **Job manager (`GT6_SPU_PM_CHAIN`, 1; 0 as before; 3 with `SPU_EXP_AB=1`).** `scripts/spu_pm_chain.py`, a new last
+  step after the SPU lift: a block of the job manager calls the next one directly when the drain loop would do nothing
+  else. 251 transfers, 25 computed branches, 78 calls; `--restore` gives back the exact file.
+- **Measured** (Brands Hatch, Sunday Cup, 6 cars, 1080p, own car standing, about 56 FPS, switched every 5 s in one
+  race, 38 windows each): both together -3.5% +- 1.9 lane CPU a frame, FPS +0.7% +- 1.6, so **no gain in frame rate
+  shown**. Alone: -1.6% +- 3.8 and -3.1% +- 4.6, not told apart from nothing. Upstream had more on GT5 with a full
+  field. The build used the old PGO profile, which does not know the changed job manager.
+- **Not taken:** the native job manager (GT6's is another build, 12,160 bytes against 12,032), `SPURS_TID_WID` (ours is
+  read by the profiler only), the big-endian VMX repairs (none of those instructions that were counted are in GT6's
+  lifted code). **Left for later:** fused `vmaddfp`/`vnmsubfp` (about 4,600 places, may change the physics), timed
+  waits that start over, a muted sound port played at full volume, keys stuck after Alt+Tab, HDR, XeSS, FSR frame
+  generation, haptics.
+- **Mistake, repaired:** a time limit on a measuring run killed the script before it put the user's save back. It was
+  restored from the checked copy, identical. No outer time limit on scripts that swap the save.
+- **Files:** runtime `libs/system/cellSaveData.c`, `libs/video/cellGcmSys.c`, `runtime/spu/spu_dma.h`,
+  `runtime/spu/spu_drain.c`; `scripts/spu_pm_chain.py`, `src/gt6_spu_native.c`, `src/gt6_debug_export.cpp`,
+  `scripts/player/build_game.py`, `scripts/release/clean_build.py`, the tests named above, `docs/ARCHITECTURE.md`.
+
 ## 2026-12-28 - Races prepare their shaders on the loading screen; saved ones survive an antialiasing change
 
 - **Symptom.** Many shaders are built while loading and racing, with drops in fps, although the same

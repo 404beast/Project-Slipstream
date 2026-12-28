@@ -29,7 +29,8 @@ ELF_SHA256 = "fc834ef41709d38081a6aa01e5156a8295200600ae9214b87646da2f44f24f3f"
 LOG = ROOT / "logs/build_game.log"
 STAMP = ROOT / "generated/lift-complete.txt"
 PATCHES = ("spin_patch", "ui_mask_patch", "script_error_patch", "guest_eh_patch",
-           "spu_native_patch", "spu_regpromo", "spu_region", "spu_vecloop")
+           "spu_native_patch", "spu_regpromo", "spu_region", "spu_vecloop",
+           "spu_pm_chain")
 
 
 def runtime_dir():

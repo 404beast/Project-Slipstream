@@ -118,7 +118,7 @@ Order matters; each step's input is the previous step's output.
     `analysis/spu/dump` has no captures** unless given `--policy-only`.
 11. `spin_patch.py`, `ui_mask_patch.py`, `script_error_patch.py`,
     `guest_eh_patch.py`, `spu_native_patch.py`, `spu_regpromo.py`,
-    `spu_region.py` (in that order).
+    `spu_region.py`, `spu_vecloop.py`, `spu_pm_chain.py` (in that order).
     For GT6, `spu_native_patch.py` writes the sound fix's rounding scopes: skip
     it after an SPU lift and the sound is wrong.
 12. `ps3recomp/tools/gen_hle_nids.py --all --out src/gen/ppu_hle_nids.cpp`

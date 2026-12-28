@@ -91165,10 +91165,10 @@ index 90f3221e..263bf309 100644
                        spu->image_id, value, spu->mfc_tag_mask, mfc->tag_completed,
                        spu->mfc_tag_status,
 diff --git a/runtime/spu/spu_drain.c b/runtime/spu/spu_drain.c
-index 931d3b34..2f997ae7 100644
+index 931d3b34..00f3f4ed 100644
 --- a/runtime/spu/spu_drain.c
 +++ b/runtime/spu/spu_drain.c
-@@ -1,471 +1,728 @@
+@@ -1,471 +1,746 @@
 -/* SPU_DRAIN trampoline model -- runtime state + stub hooks (faithful-adopt).
 - *
 - * Milestone 1 lands the execution-model plumbing; the per-transfer hooks
@@ -92004,6 +92004,23 @@ index 931d3b34..2f997ae7 100644
 +    return 0;
 +}
 +
++/* SPU_IRQ_LJ=1 (default): the way back from an interrupt restores the registers of the loop that took it and
++ * jumps there. Windows' longjmp first unwinds every host frame in between through the exception tables, about
++ * 5,000 cycles, and the job manager of GT5 and GT6 takes two interrupts per job.
++ * Between the two points there are only frames of lifted code and of this file, none with anything to clean up.
++ * A jump buffer without a frame asks longjmp for the plain way. 0: unwinds, as before; 3: only while g_spu_exp (SPU_EXP_AB=1).
++ * Offline: scripts/test/irq_longjmp.py. */
++#if defined(_WIN64) && defined(_M_X64)
++static inline void spu_irq_lj_plain(jmp_buf env)
++{
++    static int on = -1;
++    if (__builtin_expect(on < 0, 0)) { const char* e = getenv("SPU_IRQ_LJ"); on = e && *e ? atoi(e) : 1; }
++    if (on == 1 || (on == 3 && g_spu_exp)) ((_JUMP_BUFFER*)env)->Frame = 0;
++}
++#else
++static inline void spu_irq_lj_plain(jmp_buf env) { (void)env; }
++#endif
++
 +void (*spu_take_interrupt(spu_context* ctx,
 +                          void (*tf)(spu_context*)))(spu_context*)
 +{
@@ -92250,6 +92267,7 @@ index 931d3b34..2f997ae7 100644
 +                        ctx->irq_frame = &f;
 +                    }
 +                    if (setjmp(f.env) == 0) {
++                        spu_irq_lj_plain(f.env);
 +                        vf(ctx);
 +                    } else {
 +                        /* iret fired deeper: registers restored, pc = srr0 */

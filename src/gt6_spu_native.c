@@ -378,6 +378,22 @@ void gt6_spu_capture(spu_context* ctx, uint32_t addr)
     ReleaseSRWLockExclusive(&lk);
 }
 
+/* GT6_SPU_PM_CHAIN (scripts/spu_pm_chain.py, from Project Tourline 5): the job manager's blocks hand over directly
+ * instead of through the drain loop, when the loop would only call the next one. 1 (default); 0 as before;
+ * 3 only while g_spu_exp is set (SPU_EXP_AB=1 SPURS_LANE_CYC=1 flips it: A/B within one boot). */
+volatile int g_gt6_pm_chain = -1;
+int gt6_pm_chain_slow(int mode)
+{
+    if (mode < 0) {
+        const char* e = getenv("GT6_SPU_PM_CHAIN");
+        mode = e && *e ? atoi(e) : 1;
+        if (mode != 0 && mode != 3) mode = 1;
+        if (mode != 1 && g_gt6_pm_chain < 0) fprintf(stderr, "[spu-pm-chain] mode %d%c", mode, 10);
+        g_gt6_pm_chain = mode;
+    }
+    return mode == 1 || (mode == 3 && g_spu_exp);
+}
+
 /* GT6_SPU_REGION (scripts/spu_region.py, GT5 Phase 45): 1 (default) the
  * merged copies of the listed lifted loops, with the registers in locals;
  * 0 the lifted functions as they are; 3 the merged copy while g_spu_exp is
