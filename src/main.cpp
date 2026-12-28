@@ -983,6 +983,10 @@ static int locate_project_root(void)
  *   wanted value, as hardware does. GT6's movie converter hands each frame
  *   over through one label; with the wait skipped, a release was lost and the
  *   converter ran one frame behind until the movie ended, then hung.
+ * - GCM_VBLANK_HOLD=60, GT6 only: when drawing stands still for 1 s with work
+ *   to do, the refreshes the title counts stop until it goes on. Late by 128
+ *   of them (2.1 s) GT6 sorts its finished pictures wrong and the race
+ *   freezes. =0: they always count.
  * - SPURS_WWS_PENDING_POLL_MS=1, GT6 only: a WWS job list with published
  *   work beyond its slowest SPU is re-run every ms without a kick.
  *   GPUSyncArray waits (type-5 command) on a GPU report; when the report lands
@@ -1073,6 +1077,7 @@ static void apply_env_defaults()
         {"RSX_LOD_BIAS",         "-1",               gt6},   /* textures one mip level finer with 4x antialiasing */
         {"GCM_PREPARE_FLIP_ID",  "1",                gt6},
         {"GCM_SEMA_ACQUIRE",     "1",                gt6},
+        {"GCM_VBLANK_HOLD",      "60",               gt6},   /* the title's clock waits while drawing is held up */
         {"RSX_EARLY_FLUSH",      "75",               gt6},
         {"RSX_READBACK_MODE",    "3",                gt6},
         {"PS3_USLEEP_GCM_WAKE",  "1",                gt6},   /* the RSX's user command: at once, not at the next 1 ms poll */

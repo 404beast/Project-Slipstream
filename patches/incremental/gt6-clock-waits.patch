@@ -1,0 +1,84 @@
+diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
+index 492d51df..42ab16d6 100644
+--- a/libs/video/cellGcmSys.c
++++ b/libs/video/cellGcmSys.c
+@@ -784,7 +784,48 @@ void ppu_gcm_pump(void)
+ 
+ /* Back-compat: the old direct entry points now just mark a tick pending (so any
+  * caller other than the ticker still works) -- delivery stays on the main thread. */
+-void cellGcmTickVBlank(void) { s_vblank_count++; GCM_PENDING_SET(1); }
++/* GCM_VBLANK_HOLD=<n> (0: off): the title's refresh clock waits while drawing
++ * is held up. Gran Turismo 6 gives each finished picture the refresh it is due
++ * at, in one byte, and compares bytes: a picture late by 128 refreshes (2.1 s)
++ * looks due in the future, is sorted wrong, and the display buffer the drawing
++ * waits for is never released. A console's GPU does not stop for 2 s; a PC's
++ * does (driver, disk, a dragged window). So after n refreshes with commands to
++ * draw, the walker not waiting for the title and no label released, no more are
++ * counted until one is, for 30 s at most. */
++static volatile u32 s_walk_park_ea;   /* tentative: defined below */
++static u32 s_sema_wait_io;
++static volatile LONG s_drew_n;        /* labels the walker has released */
++typedef struct { LONG drew; u32 still, held; } GcmClock;
++/* 1: count this refresh. *resumed: refreshes left out before it, else 0. */
++static int gcm_clock_tick(GcmClock* c, u32 hold, LONG drew, int waiting, u32* resumed)
++{
++    *resumed = 0;
++    if (!hold || waiting || drew != c->drew) {
++        *resumed = c->held;
++        c->drew = drew; c->still = 0; c->held = 0;
++        return 1;
++    }
++    if (c->still < hold) { c->still++; return 1; }
++    if (c->held >= 1800u) return 1;
++    c->held++;
++    return 0;
++}
++void cellGcmTickVBlank(void)
++{
++    static int hold = -1; static GcmClock c;
++    if (hold < 0) { const char* e = getenv("GCM_VBLANK_HOLD"); hold = e ? atoi(e) : 0; if (hold < 0) hold = 0; }
++    if (hold) {
++        const int waiting = s_walk_park_ea != 0 || s_sema_wait_io == s_fifo_getoff ||
++                            s_fifo_getoff == vm_read32(GCM_CONTROL_GUEST_ADDR + 0);
++        u32 resumed;
++        const int count = gcm_clock_tick(&c, (u32)hold, s_drew_n, waiting, &resumed);
++        static unsigned n;
++        if (resumed && n < 32 && ++n)
++            fprintf(stderr, "[cellGcmSys] drawing was held up: the title's clock waited %u refreshes%c", resumed, 10);
++        if (!count) return;
++    }
++    s_vblank_count++; GCM_PENDING_SET(1);
++}
+ /* Only deliver a flip completion when a flip is actually outstanding.
+  *
+  * Ticking unconditionally at 60 Hz fires the guest's flip handler even when
+@@ -2482,6 +2523,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+                     if (m == 0x64u)      s_sema_offset = v;
+                     else if (m == 0x6Cu) {
+                         vm_write32(la, v);
++                        InterlockedIncrement(&s_drew_n);
+                         { extern void gcm_label_log(char, u32, u32, u32);
+                           gcm_label_log('R', s_sema_offset & 0xFFFFu, v, s_fifo_getoff); }
+                         /* GCM_SEMALOG=1: every 5 s, each label the stream
+diff --git a/libs/video/rsx_commands.c b/libs/video/rsx_commands.c
+index a03a234a..2f099fb7 100644
+--- a/libs/video/rsx_commands.c
++++ b/libs/video/rsx_commands.c
+@@ -43,7 +43,7 @@ u32 g_gcm_cmd_getoff = 0;   /* IO offset of the command being processed (cellGcm
+ u32 g_rsx_sema_epoch = 0;
+ 
+ /* The last writes to the GCM labels a render job waits on (offsets
+- * 0x500-0x5FF): 'R' by the FIFO, 'P' by an SPU PUT, 'W' the first read of an
++ * 0x480-0x5FF): 'R' by the FIFO, 'P' by an SPU PUT, 'W' the first read of an
+  * SPU wait; L5FF is the FIFO's put pointer ('K' seen by the walker, 'S' stored
+  * by an SPU). Printed with the stall report; a deadlock on a label is decided by
+  * the order of these, which is gone by the time the stall is noticed. */
+@@ -53,7 +53,7 @@ static volatile long s_lblog_n;
+ void gcm_label_log(char src, u32 off, u32 val, u32 at)
+ {
+     extern unsigned long long ps3_ms_now(void);
+-    if (off < 0x500u || off >= 0x600u) return;
++    if (off < 0x480u || off >= 0x600u) return;
+ #ifdef _MSC_VER
+     u32 i = (u32)(_InterlockedIncrement(&s_lblog_n) - 1) & 255u;
+ #else

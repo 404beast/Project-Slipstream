@@ -2,6 +2,29 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-28 - Fixed: a race freezes for good after a pause of more than two seconds
+
+- **Symptom.** Four of 24 test runs of this day stood still; three of them in a race, for good but for the 10 s way out
+  (`label 4E0 still 00000001 (want 00000000) after 10000 ms`). SPUs asleep, their queues empty, GPU idle, no Direct3D error.
+- **Cause.** GT6 notes for each finished picture the refresh it is due at, in one byte (labels 0x480 to 0x4B0), and compares bytes
+  (`func_007F95F8`). Late by 128 refreshes, 2.1 s, a picture looks due in the future. It is left lying, later ones overtake it, and
+  the display buffer that drawing waits for (labels 0x4C0 to 0x4F0) is not released again. In all three freezes drawing had stood
+  still just before, for 2.67, 2.22 and 2.16 s.
+- **Shown.** Drawing held up on purpose (developer build only): 2.6 s froze the race at the 4th and, in another run, at the 10th
+  hold; 1.5 s did not in 12 or more.
+- **Fix (`GCM_VBLANK_HOLD`, 60 for GT6; 0 off).** After 60 refreshes with commands to draw, the walker not waiting for the title and
+  no label released, the title's refreshes are not counted until drawing goes on, for 30 s at most. The game's clock then
+  stands with the picture. The log says `drawing was held up: the title's clock waited N refreshes`.
+- **Checked.** The same 2.6 s holds: 29 in one run, no freeze. `scripts/test/vblank_hold.py`.
+  Final build, 9 minutes of throttle, camera changes and pauses: no freeze, but no natural pause came either, so the fix has
+  only met pauses made on purpose.
+- **Wrong turn.** The first suspects were the SPU changes of the same day, as earlier runs had no freeze. The mechanism
+  does not need them. Whether they make the pauses more frequent is not known.
+- **Open.** What stops drawing for 1 to 2.7 s, rarely. The pause itself remains; it no longer ends the race.
+- **How to test.** Nothing to set. Should a race stand still for good again, keep the log.
+- **Files:** runtime `libs/video/cellGcmSys.c`, `libs/video/rsx_commands.c` (stall report keeps these labels too)
+  (`gt6-clock-waits.patch`); `src/main.cpp`, `src/gt6_debug_export.cpp`, `scripts/test/vblank_hold.py`, `vblank_hold.c`.
+
 ## 2026-12-28 - Fixed: no contact shadows on the cars and in the cockpit
 
 - **Symptom.** Contact shadows showed on the track only: none on a car's bumper, plate recess or wheels, none on

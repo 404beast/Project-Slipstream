@@ -31892,7 +31892,7 @@ index f6e4e31f..473d86e4 100644
      vm_write32(user - 12, 0);                            /* poison: catch double free */
      slot_lock();
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index cdb04646..492d51df 100644
+index cdb04646..42ab16d6 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
 @@ -14,6 +14,7 @@
@@ -32065,7 +32065,57 @@ index cdb04646..492d51df 100644
          if (s_user_handler_opd && g_ps3_guest_caller)
              g_ps3_guest_caller(s_user_handler_opd, (uint64_t)cmd, 0, 0, 0, 0, 0, 0, 0);
      }
-@@ -754,6 +821,80 @@ static u32 gcm_io2ea(u32 io)
+@@ -717,7 +784,48 @@ void ppu_gcm_pump(void)
+ 
+ /* Back-compat: the old direct entry points now just mark a tick pending (so any
+  * caller other than the ticker still works) -- delivery stays on the main thread. */
+-void cellGcmTickVBlank(void) { s_vblank_count++; GCM_PENDING_SET(1); }
++/* GCM_VBLANK_HOLD=<n> (0: off): the title's refresh clock waits while drawing
++ * is held up. Gran Turismo 6 gives each finished picture the refresh it is due
++ * at, in one byte, and compares bytes: a picture late by 128 refreshes (2.1 s)
++ * looks due in the future, is sorted wrong, and the display buffer the drawing
++ * waits for is never released. A console's GPU does not stop for 2 s; a PC's
++ * does (driver, disk, a dragged window). So after n refreshes with commands to
++ * draw, the walker not waiting for the title and no label released, no more are
++ * counted until one is, for 30 s at most. */
++static volatile u32 s_walk_park_ea;   /* tentative: defined below */
++static u32 s_sema_wait_io;
++static volatile LONG s_drew_n;        /* labels the walker has released */
++typedef struct { LONG drew; u32 still, held; } GcmClock;
++/* 1: count this refresh. *resumed: refreshes left out before it, else 0. */
++static int gcm_clock_tick(GcmClock* c, u32 hold, LONG drew, int waiting, u32* resumed)
++{
++    *resumed = 0;
++    if (!hold || waiting || drew != c->drew) {
++        *resumed = c->held;
++        c->drew = drew; c->still = 0; c->held = 0;
++        return 1;
++    }
++    if (c->still < hold) { c->still++; return 1; }
++    if (c->held >= 1800u) return 1;
++    c->held++;
++    return 0;
++}
++void cellGcmTickVBlank(void)
++{
++    static int hold = -1; static GcmClock c;
++    if (hold < 0) { const char* e = getenv("GCM_VBLANK_HOLD"); hold = e ? atoi(e) : 0; if (hold < 0) hold = 0; }
++    if (hold) {
++        const int waiting = s_walk_park_ea != 0 || s_sema_wait_io == s_fifo_getoff ||
++                            s_fifo_getoff == vm_read32(GCM_CONTROL_GUEST_ADDR + 0);
++        u32 resumed;
++        const int count = gcm_clock_tick(&c, (u32)hold, s_drew_n, waiting, &resumed);
++        static unsigned n;
++        if (resumed && n < 32 && ++n)
++            fprintf(stderr, "[cellGcmSys] drawing was held up: the title's clock waited %u refreshes%c", resumed, 10);
++        if (!count) return;
++    }
++    s_vblank_count++; GCM_PENDING_SET(1);
++}
+ /* Only deliver a flip completion when a flip is actually outstanding.
+  *
+  * Ticking unconditionally at 60 Hz fires the guest's flip handler even when
+@@ -754,6 +862,80 @@ static u32 gcm_io2ea(u32 io)
      return ((u32)ea_page << 20) | (io & 0xFFFFFu);
  }
  
@@ -32146,7 +32196,7 @@ index cdb04646..492d51df 100644
  /* RSX get pointer (IO offset) + one-deep CALL return slot. The FIFO-wrap
   * recycle path teleports these when it resets a ring without a JUMP command. */
  unsigned long long ps3_ms_now(void)
-@@ -845,13 +986,31 @@ static u32 nv309e_swz(u32 x, u32 y, u32 l2w, u32 l2h)
+@@ -845,13 +1027,31 @@ static u32 nv309e_swz(u32 x, u32 y, u32 l2w, u32 l2h)
      return off;
  }
  
@@ -32179,7 +32229,7 @@ index cdb04646..492d51df 100644
      /* NV3089_GATE=<file>: log every blit's geometry while <file> exists, so a
       * capture covers the scene of interest instead of the first N since boot. */
      { static const char* gate = (const char*)-1; static unsigned poll; static int open_gate;
-@@ -963,9 +1122,10 @@ static void nv3089_blit(void)
+@@ -963,9 +1163,10 @@ static void nv3089_blit(void)
                   cellGcmResolveLocated(_dl, s_gcm2d.dst_offset), dst_pitch, _dl?"LOCAL":"MAIN",
                   out_x, out_y, 10); }
          static int _w = 0;
@@ -32191,7 +32241,7 @@ index cdb04646..492d51df 100644
      int src_local = (s_nv3089.src_dma != 0xFEED0001u);
      int dst_local = (s_gcm2d.dst_dma  != 0xFEED0001u);
      u32 src = cellGcmResolveLocated(src_local, s_nv3089.in_off);
-@@ -988,6 +1148,52 @@ static void nv3089_blit(void)
+@@ -988,6 +1189,52 @@ static void nv3089_blit(void)
      u32 dbpp = (s_gcm2d.color_fmt == 4u /* R5G6B5 */) ? 2u
               : (s_gcm2d.color_fmt == 1u /* Y8 */)     ? 1u : 4u;
      u32 bpp = (sbpp == dbpp) ? sbpp : 4u;
@@ -32244,7 +32294,7 @@ index cdb04646..492d51df 100644
      for (u32 y = 0; y < out_h; y++) {
          u32 dy = out_y + y;
          if (dy < cy0 || dy >= cy1) continue;
-@@ -1011,7 +1217,14 @@ static void nv3089_blit(void)
+@@ -1011,7 +1258,14 @@ static void nv3089_blit(void)
          printf("[NV3089] %ux%u fmt=0x%X src=0x%08X(pitch %u) -> dst=0x%08X(pitch %u) at %u,%u\n",
                 out_w, out_h, f, src, in_pitch, dst, dst_pitch, out_x, out_y); } }
  }
@@ -32259,7 +32309,7 @@ index cdb04646..492d51df 100644
  static void gcm_2d_method(u32 subch, u32 method, u32 data)
  {
      /* GCM2D_TRACE=1: histogram of (subchannel, method) actually seen. The
-@@ -1038,6 +1251,68 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
+@@ -1038,6 +1292,68 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
                printf("---%c", 10);
            }
        } }
@@ -32328,7 +32378,7 @@ index cdb04646..492d51df 100644
      /* Subchannel bindings are libgcm-version-specific (SET_OBJECT binds are
       * not tracked): demosaic's SDK emits dest-surface on sub 3 and image-from-
       * CPU on sub 5 (cellGcmSetInlineTransfer: 0x4630C / 0xCA304 / 0xA400
-@@ -1056,7 +1331,7 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
+@@ -1056,7 +1372,7 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
           * NV308A, so seeing it identifies the object bound here. */
          if (method == 0x0300) { s_nv309e.fmt = data; s_nv309e.active = 1;
                                  s_nv309e.subch = (int)subch;
@@ -32337,7 +32387,7 @@ index cdb04646..492d51df 100644
                  printf("[NV309E] format=0x%08X (log2 %ux%u fmt=0x%X)%c", data,
                         1u << ((data >> 16) & 0xFF), 1u << ((data >> 24) & 0xFF),
                         data & 0xFFFF, 10); }
-@@ -1079,10 +1354,21 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
+@@ -1079,10 +1395,21 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
              int local = (s_gcm2d.dst_dma != 0xFEED0001u);
              u32 base = cellGcmResolveLocated(local, s_gcm2d.dst_offset);
              { static int _it = 0;
@@ -32360,7 +32410,7 @@ index cdb04646..492d51df 100644
              vm_write32(base + py * dst_pitch + px * 4, data);
              return;
          }
-@@ -1169,7 +1455,7 @@ static volatile u32 s_ref_qhead = 0, s_ref_qtail = 0;   /* single producer+consu
+@@ -1169,7 +1496,7 @@ static volatile u32 s_ref_qhead = 0, s_ref_qtail = 0;   /* single producer+consu
  static void gcm_fifo_bad_branch(const char* kind, u32 target, u32 word)
  {
      static int n = 0;
@@ -32369,7 +32419,7 @@ index cdb04646..492d51df 100644
          fprintf(stderr, "[cellGcmSys] FIFO %s to unmapped IO 0x%08X (word 0x%08X) "
                  "-- not taken, drain stops here\n", kind, target, word);
  }
-@@ -1232,12 +1518,95 @@ void gcm_forget_spu_blocks(void)
+@@ -1232,12 +1559,95 @@ void gcm_forget_spu_blocks(void)
      s_spu_blk_w = 0;
  }
  
@@ -32468,7 +32518,7 @@ index cdb04646..492d51df 100644
  
      /* Coalesce with the previous block when an SPU emits one buffer in several
       * transfers -- otherwise only the last fragment is remembered and the
-@@ -1279,10 +1648,66 @@ static u32 gcm_spu_block_for_put(u32 put)
+@@ -1279,10 +1689,66 @@ static u32 gcm_spu_block_for_put(u32 put)
   *
   * Dropping DRAWS on a resync is survivable: a frame is lost. Dropping a FENCE
   * is not, it deadlocks the title. Sweep the skipped range first. */
@@ -32536,7 +32586,7 @@ index cdb04646..492d51df 100644
          fprintf(stderr, "[cellGcmSys] FIFO resync (%s) 0x%08X -> put 0x%08X\n",
                  why, *getoff, put);
      /* If an SPU DMA'd a pushbuffer that ends just short of `put`, that is the
-@@ -1293,7 +1718,7 @@ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
+@@ -1293,7 +1759,7 @@ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
       * by the backend as prim=0. */
      u32 land = gcm_spu_block_for_put(put);
      if (land == 0xFFFFFFFFu) land = put;
@@ -32545,7 +32595,7 @@ index cdb04646..492d51df 100644
          fprintf(stderr, "[cellGcmSys] resync landing on SPU pushbuffer "
                  "0x%08X (put 0x%08X) instead of skipping to put\n", land, put); }
  
-@@ -1311,17 +1736,20 @@ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
+@@ -1311,17 +1777,20 @@ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
              gcm_ref_push_at(vm_read32(dea), io);
              rescued++;
          }
@@ -32569,7 +32619,7 @@ index cdb04646..492d51df 100644
      for (u32 t = 0; t < GCM_TRACE_N; t++) {
          u32 k = (s_tr_i + t) % GCM_TRACE_N;
          if (!s_tr_w[k]) continue;
-@@ -1347,7 +1775,7 @@ static void gcm_ref_push_at(u32 v, u32 getoff)
+@@ -1347,7 +1816,7 @@ static void gcm_ref_push_at(u32 v, u32 getoff)
      if (t - s_ref_qhead >= GCM_REF_QLEN) {   /* overflow: drop oldest (keeps liveness) */
          s_ref_qhead++;
          static int _o = 0;
@@ -32578,7 +32628,7 @@ index cdb04646..492d51df 100644
      }
      s_ref_q[t % GCM_REF_QLEN] = v;
      s_ref_qtail = t + 1;
-@@ -1399,6 +1827,7 @@ static void gcm_ref_publish_one(void)
+@@ -1399,6 +1868,7 @@ static void gcm_ref_publish_one(void)
   * poll-path below. TryAcquire on the poll path avoids re-entrancy (the walker
   * itself performs guest reads) and never blocks a spinning game thread. */
  static SRWLOCK s_gcm_fifo_lock = SRWLOCK_INIT;
@@ -32586,7 +32636,7 @@ index cdb04646..492d51df 100644
  static void gcm_rsx_process_fifo_unlocked(void);
  
  /* Kick event: a game thread whose fence wait finds the queue DRY signals the
-@@ -1459,15 +1888,84 @@ void cellGcm_ref_on_poll(void)
+@@ -1459,15 +1929,84 @@ void cellGcm_ref_on_poll(void)
          SetEvent(s_gcm_kick_ev);       /* dry: ask the present thread to walk */
  }
  
@@ -32671,7 +32721,7 @@ index cdb04646..492d51df 100644
      { static unsigned _n = 0; static unsigned long long _t0 = 0;
        extern unsigned long long ps3_ms_now(void);
        _n++;
-@@ -1507,6 +2005,12 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1507,6 +2046,12 @@ static void gcm_rsx_process_fifo_unlocked(void)
       * then runs off the end of the previous frame's bytes until it meets a
       * word that is not a command, and parks there forever. */
      atomic_thread_fence(memory_order_acquire);
@@ -32684,7 +32734,7 @@ index cdb04646..492d51df 100644
  
      /* GCM_CTXDBG=1: which context the title is actually driving. Ours is written
       * once at init; if the title repoints gCellGcmCurrentContext at a buffer of
-@@ -1531,9 +2035,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1531,9 +2076,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
      if (getenv("GCM_DRAINDBG")) {
          static int n = 0;
          if (n++ % 60 == 0)
@@ -32697,7 +32747,7 @@ index cdb04646..492d51df 100644
      }
  
      /* GCM_SCANREF=1 (one-shot): list every NV406E_SET_REFERENCE actually
-@@ -1596,7 +2101,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1596,7 +2142,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
              static u32 last_bad; static int n;
              if (s_fifo_getoff != last_bad || n < 4) {
                  last_bad = s_fifo_getoff;
@@ -32706,7 +32756,7 @@ index cdb04646..492d51df 100644
                      fprintf(stderr, "[cellGcmSys] FIFO get=0x%08X has no IO "
                              "mapping -- resyncing to put=0x%08X\n",
                              s_fifo_getoff, put);
-@@ -1613,7 +2118,64 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1613,7 +2159,64 @@ static void gcm_rsx_process_fifo_unlocked(void)
          s_tr_off[s_tr_i % GCM_TRACE_N] = s_fifo_getoff;
          s_tr_w[s_tr_i % GCM_TRACE_N] = w;
          s_tr_i++;
@@ -32771,7 +32821,7 @@ index cdb04646..492d51df 100644
  
          if ((w & 0xFFFF0000u) == 0xFEAD0000u) {
              /* lv1 driver flip: statically-linked libgcm cellGcmSetFlip writes
-@@ -1653,18 +2215,86 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1653,18 +2256,86 @@ static void gcm_rsx_process_fifo_unlocked(void)
               * "Command Buffer Overflow" forever. Past the threshold keep
               * draining -- the intermediate presents are frames we are too far
               * behind to show anyway. No-op for a title that is keeping up. */
@@ -32862,7 +32912,7 @@ index cdb04646..492d51df 100644
                /* A JUMP to its own address is the "park the RSX here" idiom:
                 * the title leaves it at the write head so the GPU stops if it
                 * catches up, and overwrites it when the next segment is
-@@ -1672,14 +2302,100 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1672,14 +2343,100 @@ static void gcm_rsx_process_fifo_unlocked(void)
                 * times in one Twisted Metal run, which is the drain burning the
                 * CPU the guest needs. Stop this pass instead; the next one
                 * re-reads the word, so a patched jump is still followed. */
@@ -32966,7 +33016,7 @@ index cdb04646..492d51df 100644
                    break;
                }
                s_fifo_getoff = tgt; }
-@@ -1687,7 +2403,24 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1687,7 +2444,24 @@ static void gcm_rsx_process_fifo_unlocked(void)
          }
          if ((w & 3) == 2) {                    /* CALL: offset | 2 */
              { u32 tgt = w & 0x1FFFFFFCu;
@@ -32992,7 +33042,7 @@ index cdb04646..492d51df 100644
                s_fifo_calloff = s_fifo_getoff + 4;
                s_fifo_getoff  = tgt; }
              continue;
-@@ -1699,6 +2432,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1699,6 +2473,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
          }
          if (type == 0 || type == 2) {          /* method (incrementing / NI) */
              u32 count  = (w >> 18) & 0x7FF;
@@ -33003,7 +33053,7 @@ index cdb04646..492d51df 100644
              u32 method = w & 0x1FFCu;
              u32 subch  = (w >> 13) & 7;
              /* TCONST_FIFO=1: how the title actually streams vertex constants.
-@@ -1740,10 +2477,34 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1740,10 +2518,35 @@ static void gcm_rsx_process_fifo_unlocked(void)
                      u32 m = (type == 0) ? method + i * 4 : method;
                      u32 v = vm_read32(dea);
                      u32 la = GCM_LABEL_GUEST_BASE + (s_sema_offset & 0xFFFFu);
@@ -33014,6 +33064,7 @@ index cdb04646..492d51df 100644
 -                    else if (m == 0x6Cu) vm_write32(la, v);
 +                    else if (m == 0x6Cu) {
 +                        vm_write32(la, v);
++                        InterlockedIncrement(&s_drew_n);
 +                        { extern void gcm_label_log(char, u32, u32, u32);
 +                          gcm_label_log('R', s_sema_offset & 0xFFFFu, v, s_fifo_getoff); }
 +                        /* GCM_SEMALOG=1: every 5 s, each label the stream
@@ -33040,7 +33091,7 @@ index cdb04646..492d51df 100644
                      else if (m == 0x68u && vm_read32(la) != v) {
              /* GCM_SEMA_ACQUIRE=1 makes ACQUIRE actually block, which is what
               * the hardware does. Off by default: a title whose label nothing
-@@ -1751,13 +2512,162 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1751,13 +2554,162 @@ static void gcm_rsx_process_fifo_unlocked(void)
               * its own is the half that unblocks a waiting guest. */
              static int blk = -1;
              if (blk < 0) { const char* e = getenv("GCM_SEMA_ACQUIRE"); blk = e ? atoi(e) : 0; }
@@ -33204,7 +33255,7 @@ index cdb04646..492d51df 100644
              for (u32 i = 0; i < count; i++) {
                  u32 dea = gcm_io2ea(s_fifo_getoff + 4 + i * 4);
                  if (!dea) break;
-@@ -1770,12 +2680,23 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1770,12 +2722,23 @@ static void gcm_rsx_process_fifo_unlocked(void)
                   * blocks on. */
                  { static int sd = -1; static unsigned long s7 = 0;
                    if (sd < 0) sd = getenv("GCM_SUBCH7") ? 1 : 0;
@@ -33230,7 +33281,7 @@ index cdb04646..492d51df 100644
                      continue;
                  }
                  /* GCM_SUBCH1_3D=1: treat subchannel 1 as the 3D object too.
-@@ -1813,7 +2734,8 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1813,7 +2776,8 @@ static void gcm_rsx_process_fifo_unlocked(void)
                   * does not claim as 3D. GCM_SUBCH1_2D=1 restores the old split.
                   */
                  static int s1_2d = -1;
@@ -33240,7 +33291,7 @@ index cdb04646..492d51df 100644
                  /* GCM_SUBCH_GATE=<file>: while <file> exists, log every method on a
                   * non-zero subchannel -- what each binding slot actually carries. */
                  { static const char* sg = (const char*)-1; static unsigned poll; static int open_g;
-@@ -1822,9 +2744,24 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1822,9 +2786,24 @@ static void gcm_rsx_process_fifo_unlocked(void)
                    /* GCM_VAL_WATCH=<hex>: every FIFO word carrying that value, any method. */
                    { static u32 vw = 1;
                      if (vw == 1) { const char* e = getenv("GCM_VAL_WATCH"); vw = e ? (u32)strtoul(e, 0, 16) : 0; }
@@ -33267,7 +33318,7 @@ index cdb04646..492d51df 100644
                      } }
                    /* ...and surface offsets (colour 0x210/0x218/0x288/0x28C, zeta 0x214) and texture 1 offset */
                    if (sg && !subch && (cm3 == 0x210 || cm3 == 0x214 || cm3 == 0x218 || cm3 == 0x288 || cm3 == 0x28C ||
-@@ -1878,31 +2815,33 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1878,31 +2857,33 @@ static void gcm_rsx_process_fifo_unlocked(void)
                  } else if (mfull == 0xE920u || mfull == 0xE924u) {
                      cellGcmSetFlipCommand(vm_read32(dea) & 7u);
                  } else if (subch == 0 || (subch == 1 && !s1_2d)) {
@@ -33315,7 +33366,7 @@ index cdb04646..492d51df 100644
              fprintf(stderr, "[FIFOUW] unknown word 0x%08X at getoff 0x%X\n", w, s_fifo_getoff); }
          s_fifo_getoff += 4;                    /* unknown word: skip */
      }
-@@ -1938,7 +2877,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1938,7 +2919,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
        if (passes && budget <= 0 && s_fifo_getoff != put) {
            if (++burned >= passes) {
                static int n = 0;
@@ -33324,7 +33375,7 @@ index cdb04646..492d51df 100644
                    fprintf(stderr, "[cellGcmSys] FIFO walker circling (get=0x%08X, "
                            "put=0x%08X, full budget burned x%d) -- following the "
                            "write head\n", s_fifo_getoff, put, burned);
-@@ -1948,8 +2887,60 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1948,8 +2929,60 @@ static void gcm_rsx_process_fifo_unlocked(void)
        } else burned = 0; }
  
      { static u32 last = 0xFFFFFFFFu; static int stuck = 0;
@@ -33386,7 +33437,7 @@ index cdb04646..492d51df 100644
                               gcm_fifo_resync_why("stuck-get", &s_fifo_getoff, put); stuck = 0; }
        } else { stuck = 0; last = s_fifo_getoff; } }
  
-@@ -1957,6 +2948,11 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -1957,6 +2990,11 @@ static void gcm_rsx_process_fifo_unlocked(void)
       * per tick (gcm_ref_push/gcm_ref_publish_one above) so every SET_REFERENCE
       * value stays observable to equality-waiters. The wrap recycle path polls
       * the drained EA. */
@@ -33398,7 +33449,7 @@ index cdb04646..492d51df 100644
      if (getenv("GCM_DRAINDBG")) {
          static int n2 = 0;
          if (n2++ % 60 == 0)
-@@ -2040,7 +3036,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2040,7 +3078,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
                  s_fifo_getoff = io_begin;                          /* get */
                  put = io_begin;
                  static int n = 0;
@@ -33407,7 +33458,7 @@ index cdb04646..492d51df 100644
                      fprintf(stderr, "[cellGcmSys] recycled the title's own ring "
                              "(ctx=0x%08X begin=0x%08X end=0x%08X) -- its callback "
                              "does not%c", ctx, begin, end, 10);
-@@ -2122,7 +3118,7 @@ void cellGcm_fifo_recycle(u32 ctx_ea)
+@@ -2122,7 +3160,7 @@ void cellGcm_fifo_recycle(u32 ctx_ea)
      while (g_gcm_fifo_drained_ea != begin && spins < 2000) { Sleep(1); spins++; }
      if (spins >= 2000) {
          static int warned = 0;
@@ -33416,7 +33467,7 @@ index cdb04646..492d51df 100644
              printf("[cellGcmSys] fifo recycle: drain stalled (drained=0x%08X begin=0x%08X)\n",
                     g_gcm_fifo_drained_ea, begin);
      }
-@@ -2175,6 +3171,24 @@ int cellGcmOffsetIsDisplay(u32 offset)
+@@ -2175,6 +3213,24 @@ int cellGcmOffsetIsDisplay(u32 offset)
      return 0;
  }
  
@@ -33441,7 +33492,7 @@ index cdb04646..492d51df 100644
  /* NID: 0xEAA52F23 */
  /* How many display buffers the title has actually registered. cellResc needs
   * it to know how far to rotate its flip target; nothing else about the set is
-@@ -2189,6 +3203,7 @@ u32 cellGcm_display_buffer_count(void)
+@@ -2189,6 +3245,7 @@ u32 cellGcm_display_buffer_count(void)
  
  static s32 gcm_flip_request(u32 bufferId, int in_fifo)
  {
@@ -33449,7 +33500,7 @@ index cdb04646..492d51df 100644
      /* GCM_FLIPCOUNT=1: every flip, with a timestamp. FLIP_DBG caps at 20 lines,
       * which answers "did it ever flip?" and not "is it still flipping, and how
       * fast?" -- the question that matters when a title stops appearing on
-@@ -2230,7 +3245,7 @@ static s32 gcm_flip_request(u32 bufferId, int in_fifo)
+@@ -2230,7 +3287,7 @@ static s32 gcm_flip_request(u32 bufferId, int in_fifo)
            }
        } }
  
@@ -33458,7 +33509,7 @@ index cdb04646..492d51df 100644
          fprintf(stderr, "[FLIP] SetFlipCommand(buf=%u) set=%d\n",
                  bufferId, bufferId < CELL_GCM_MAX_DISPLAY_BUFFER_NUM ? s_display_buffer_set[bufferId] : -1); }
      if (bufferId >= CELL_GCM_MAX_DISPLAY_BUFFER_NUM)
-@@ -2331,6 +3346,26 @@ s32 cellGcmSetFlipCommandWithWaitLabel(u32 bufferId, u32 labelIndex, u32 labelVa
+@@ -2331,6 +3388,26 @@ s32 cellGcmSetFlipCommandWithWaitLabel(u32 bufferId, u32 labelIndex, u32 labelVa
  s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
  {
      (void)ctx;  /* command buffer context -- not used in HLE */
@@ -33485,7 +33536,7 @@ index cdb04646..492d51df 100644
  
      if (bufferId >= CELL_GCM_MAX_DISPLAY_BUFFER_NUM)
          return CELL_GCM_ERROR_INVALID_VALUE;
-@@ -2339,20 +3374,49 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
+@@ -2339,20 +3416,49 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
          return CELL_GCM_ERROR_INVALID_VALUE;
  
      printf("[cellGcmSys] SetPrepareFlip(bufferId=%u)\n", bufferId);
@@ -33538,7 +33589,7 @@ index cdb04646..492d51df 100644
  }
  
  /* NID: 0x1BFAB6EE */
-@@ -2554,7 +3618,7 @@ s32 cellGcmAddressToOffset(u32 address, u32* offset)
+@@ -2554,7 +3660,7 @@ s32 cellGcmAddressToOffset(u32 address, u32* offset)
      printf("[cellGcmSys] WARNING: AddressToOffset failed for 0x%08X\n", address);
      vm_write32(off_ea, 0);
      { static int _d = -1; if (_d < 0) _d = getenv("A2O_FAILDBG") ? 1 : 0;
@@ -33547,7 +33598,7 @@ index cdb04646..492d51df 100644
            fprintf(stderr, "[A2O] FAILED ea=0x%08X (not in local or IO space)%c",
                    address, 10); } }
      return CELL_GCM_ERROR_FAILURE;
-@@ -2662,6 +3726,16 @@ s32 cellGcmMapEaIoAddress(u32 ea, u32 io, u32 size)
+@@ -2662,6 +3768,16 @@ s32 cellGcmMapEaIoAddress(u32 ea, u32 io, u32 size)
      return CELL_OK;
  }
  
@@ -33564,7 +33615,7 @@ index cdb04646..492d51df 100644
  /* NID: 0xDB23E867 (disambiguation by context) */
  s32 cellGcmUnmapEaIoAddress(u32 ea)
  {
-@@ -2802,7 +3876,7 @@ CellGcmReportData* cellGcmGetReportDataAddress(u32 index)
+@@ -2802,7 +3918,7 @@ CellGcmReportData* cellGcmGetReportDataAddress(u32 index)
  u32 cellGcmGetReport(u32 type, u32 index)
  {
      { static int n = 0;
@@ -33573,7 +33624,7 @@ index cdb04646..492d51df 100644
                            index < CELL_GCM_MAX_REPORT_COUNT ? s_report_data[index].value : 0u, 10); }
      if (index >= CELL_GCM_MAX_REPORT_COUNT) return 0;
      return s_report_data[index].value;
-@@ -2943,7 +4017,7 @@ u32 cellGcmGetTiledPitchSize(u32 size)
+@@ -2943,7 +4059,7 @@ u32 cellGcmGetTiledPitchSize(u32 size)
              if (s_valid_pitches[i] >= size) { r = s_valid_pitches[i]; break; }
          }
      }
@@ -33582,7 +33633,7 @@ index cdb04646..492d51df 100644
      return r;
  }
  
-@@ -3087,6 +4161,7 @@ void cellGcmTerminate(void)
+@@ -3087,6 +4203,7 @@ void cellGcmTerminate(void)
      memset(s_tiles, 0, sizeof(s_tiles));
      memset(s_zcull, 0, sizeof(s_zcull));
      memset(s_report_data, 0, sizeof(s_report_data));
@@ -33590,7 +33641,7 @@ index cdb04646..492d51df 100644
      memset(s_labels, 0, sizeof(s_labels));
      memset(s_io_address_table, 0xFF, sizeof(s_io_address_table));
      memset(s_ea_address_table, 0xFF, sizeof(s_ea_address_table));
-@@ -3251,6 +4326,7 @@ u32 cellGcmGetDefaultSegmentWordSize(void)
+@@ -3251,6 +4368,7 @@ u32 cellGcmGetDefaultSegmentWordSize(void)
  s32 cellGcmSetFlipImmediate(u32 bufferId)
  {
      printf("[cellGcmSys] SetFlipImmediate(bufferId=%u)\n", bufferId);
@@ -33598,7 +33649,7 @@ index cdb04646..492d51df 100644
      return cellGcmSetFlipCommand(bufferId);
  }
  
-@@ -3299,9 +4375,44 @@ void cellGcmSetUserCommand(u32 cmd)
+@@ -3299,10 +4417,45 @@ void cellGcmSetUserCommand(u32 cmd)
   * Like the driver cause register, multiple pending commands coalesce. */
  void cellGcmQueueUserCommand(u32 cmd)
  {
@@ -33622,8 +33673,8 @@ index cdb04646..492d51df 100644
 +      if (gw < 0) { const char* e = getenv("PS3_USLEEP_GCM_WAKE"); gw = (e && *e == '1') ? 1 : 0; }
 +      if (gw) { void* ps3_gcm_wake_event(void); void* h = ps3_gcm_wake_event(); if (h) SetEvent((HANDLE)h); } }
 +#endif
-+}
-+
+ }
+ 
 +#ifdef _WIN32
 +/* Auto-reset: set when the FIFO raises a user command, so one thread
 + * sleeping in sys_timer_usleep delivers it (PS3_USLEEP_GCM_WAKE, sys_timer.c). */
@@ -33638,11 +33689,12 @@ index cdb04646..492d51df 100644
 +        if (e) CloseHandle(n); else e = n;
 +    }
 +    return e;
- }
++}
 +#endif
- 
++
  /* Invalidate a tile region (unbind + clear) */
  s32 cellGcmSetInvalidateTile(u8 index)
+ {
 diff --git a/libs/video/cellGcmSys.h b/libs/video/cellGcmSys.h
 index 96846675..6c38015c 100644
 --- a/libs/video/cellGcmSys.h
@@ -34196,7 +34248,7 @@ index 00000000..a32e0ee9
 +}
 +#endif
 diff --git a/libs/video/rsx_commands.c b/libs/video/rsx_commands.c
-index d8506de1..a03a234a 100644
+index d8506de1..2f099fb7 100644
 --- a/libs/video/rsx_commands.c
 +++ b/libs/video/rsx_commands.c
 @@ -15,10 +15,13 @@
@@ -34226,7 +34278,7 @@ index d8506de1..a03a234a 100644
 +u32 g_rsx_sema_epoch = 0;
 +
 +/* The last writes to the GCM labels a render job waits on (offsets
-+ * 0x500-0x5FF): 'R' by the FIFO, 'P' by an SPU PUT, 'W' the first read of an
++ * 0x480-0x5FF): 'R' by the FIFO, 'P' by an SPU PUT, 'W' the first read of an
 + * SPU wait; L5FF is the FIFO's put pointer ('K' seen by the walker, 'S' stored
 + * by an SPU). Printed with the stall report; a deadlock on a label is decided by
 + * the order of these, which is gone by the time the stall is noticed. */
@@ -34236,7 +34288,7 @@ index d8506de1..a03a234a 100644
 +void gcm_label_log(char src, u32 off, u32 val, u32 at)
 +{
 +    extern unsigned long long ps3_ms_now(void);
-+    if (off < 0x500u || off >= 0x600u) return;
++    if (off < 0x480u || off >= 0x600u) return;
 +#ifdef _MSC_VER
 +    u32 i = (u32)(_InterlockedIncrement(&s_lblog_n) - 1) & 255u;
 +#else
