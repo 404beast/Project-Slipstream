@@ -1,0 +1,27 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 4f54dbba..7eacf97f 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -13645,13 +13645,20 @@ static u32 s_mask_zeta_off;
+ 
+ /* Cached glyph ownership can outlive that surface's use as a mask. A real
+  * depth clear must still reach the DSV when that address is reused by a scene.
+- * Stencil clears retain their colour-mask substitute. */
++ * A clear of stencil alone retains its colour-mask substitute; one of both
++ * planes is a scene's. GT6 stamps its cockpit mirrors' shapes into the scene's
++ * stencil and draws their views where they are. Text had used that surface, so
++ * the stamps were never cleared: they added up as the head moved, until the
++ * inner mirror's view filled its scissor and covered its own frame.
++ * RSX_STENCIL_CLEAR_REUSE=0: depth only, as before. */
+ static u32 depth_clear_flags(const rsx_state* st, u32 flags)
+ {
+     if (!st || !st->surface_zeta_offset || rsx_stencil_mask_pass(st)) return 0;
+     if (st->surface_zeta_offset != s_mask_zeta_off) return flags & 3u;
+     const char* e = getenv("RSX_DEPTH_CLEAR_REUSE");
+-    return (!e || strcmp(e, "0")) ? flags & 1u : 0u;
++    if (e && !strcmp(e, "0")) return 0;
++    e = getenv("RSX_STENCIL_CLEAR_REUSE");
++    return (flags & 1u) && (!e || strcmp(e, "0")) ? flags & 3u : flags & 1u;
+ }
+ 
+ /* RSX_DISPLAY_SPLIT=1 (off by default): every registered display buffer is an

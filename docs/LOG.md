@@ -2,6 +2,28 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-28 - Fixed: the interior mirror loses its frame and round corners
+
+- **Symptom.** In the cockpit the interior mirror loses its black frame and round corners some time into a race, becomes a
+  plain rectangle and stays one. Brands Hatch, Honda Fit, at race times from 1:56 to 2:50.
+- **Cause.** GT6 stamps the shapes of its cockpit mirrors into the scene's stencil (1 the inner, 3 the outer) and draws each
+  mirror's view only where its number is. It clears the stencil with the depth before each scene (`mask=0xF3`). Text and
+  menus draw their masks under the same address, `0x01980000`, and the renderer then took every stencil clear there for
+  one of a mask: the scene got the depth part only. The stamps stayed and added up as the head moved, until the inner
+  mirror's view filled its scissor (398x198) and covered its own frame. Not the race time but the time spent in the cockpit counts.
+- **Fix (`RSX_STENCIL_CLEAR_REUSE`, on; `0` as before).** A clear of depth and stencil together clears both. One of stencil
+  alone still goes to the masks only. Tourline's Phase 95 had brought back the depth part of these clears.
+- **Checked (1080p, Brands Hatch, same build).** Off, 4x antialiasing: framed on entering the cockpit at 3:16, the frame
+  going within the first minute of driving there. On: whole in all pictures, 28 without antialiasing up to race time 4:42 with
+  all cameras gone through in between, 18 at 4x up to 4:39.
+  In frames saved whole the scene's clears now have both parts. HUD, pause menu and track map as before, no device errors (Direct3D checker not used).
+- **Not checked.** A race driven to its finish, other cars and tracks, replays, 1440p and 4K, GT5 and GT5 Prologue.
+- **Test.** `scripts/test/depth_clear_reuse.ps1` covers the rule. It no longer compiled: it cut out too much of the renderer.
+- **How to test.** A race from the cockpit, looking at the interior mirror for some minutes. `RSX_STENCIL_CLEAR_REUSE=0`
+  brings the fault back.
+- **Files.** Runtime `libs/video/rsx_d3d12_backend.c` (`patches/incremental/gt6-mirror-stencil.patch`, main patch
+  refreshed), `src/gt6_debug_export.cpp`, `scripts/test/depth_clear_reuse.c`, `.ps1`.
+
 ## 2026-12-28 - Discord status
 
 - **Wish.** Show on Discord that the game is being played.
@@ -86,7 +108,7 @@ Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts to
 - **Cost.** GPU 0.24 to 0.42 ms a scene at 4x, 0.18 to 0.41 without antialiasing, most 1.3; before 0.15 to 0.2.
 - **Not checked.** Close traffic, replays, night and rain, 1440p and 4K, 21:9, DLSS.
 - **Found beside it, open.** At Brands Hatch the interior mirror loses its frame and round corners after some 2 minutes in the
-  race. Also with `RSX_AO_LATE=0`, so not from this. Cause unknown.
+  race. Also with `RSX_AO_LATE=0`, so not from this. Mended since, see the entry on the interior mirror.
 - **How to test.** F1, VIDEO, Contact shadows on; look at the bumper and the dashboard. `RSX_AO_LATE=0` for the old way.
 - **Files:** runtime `libs/video/rsx_ao.inc`, `libs/video/rsx_d3d12_backend.c` (`gt6-contact-shadows-cars.patch`);
   `scripts/test/contact_shadows.py` (now also the pass for new pixels only), `src/gt6_debug_export.cpp`.

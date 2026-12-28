@@ -11,6 +11,9 @@ int main(void)
     rsx_state st = {0};
     const char* e = getenv("RSX_DEPTH_CLEAR_REUSE");
     int fixed = !e || strcmp(e, "0");
+    const char* se = getenv("RSX_STENCIL_CLEAR_REUSE");
+    /* A clear of both planes is a scene's: GT6's mirror stamps go with it. */
+    u32 both = !fixed ? 0u : (!se || strcmp(se, "0")) ? 3u : 1u;
     CHECK(depth_clear_flags(NULL, 3) == 0);
     CHECK(depth_clear_flags(&st, 3) == 0);
     st.surface_zeta_offset = 0x100000;
@@ -21,7 +24,7 @@ int main(void)
      * The next mirror pass uses that allocation as real scene depth. */
     s_mask_zeta_off = st.surface_zeta_offset;
     CHECK(depth_clear_flags(&st, 1) == (fixed ? 1u : 0u));
-    CHECK(depth_clear_flags(&st, 3) == (fixed ? 1u : 0u));
+    CHECK(depth_clear_flags(&st, 3) == both);
     CHECK(depth_clear_flags(&st, 2) == 0); /* stencil retains its colour substitute */
     st.stencil_test_enable = 1;
     st.color_mask = 0;

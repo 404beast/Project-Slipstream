@@ -11,7 +11,7 @@ import sys
 s = Path(sys.argv[1]).read_text(encoding='utf-8')
 pieces = []
 for name, end in [('rsx_stencil_mask_pass', '/* The guest\'s depth test'),
-                  ('depth_clear_flags', 'static u32 current_rt_off')]:
+                  ('depth_clear_flags', '/* RSX_DISPLAY_SPLIT=1')]:
     start = s.index('static ' + ('int ' if name.startswith('rsx_') else 'u32 ') + name + '(')
     pieces.append(s[start:s.index(end, start)])
 Path(sys.argv[2]).write_text('\n'.join(pieces), encoding='utf-8')
@@ -27,17 +27,24 @@ if errorlevel 1 exit /b 1
 if ($LASTEXITCODE) { throw 'Clear test build failed' }
 $old = $env:RSX_DEPTH_CLEAR_REUSE
 $oldMask = $env:RSX_NO_STENCIL_MASK_RT
+$oldStencil = $env:RSX_STENCIL_CLEAR_REUSE
 try {
     Remove-Item Env:RSX_NO_STENCIL_MASK_RT -ErrorAction SilentlyContinue
     foreach ($mode in @($null, '0')) {
         if ($null -eq $mode) { Remove-Item Env:RSX_DEPTH_CLEAR_REUSE -ErrorAction SilentlyContinue }
         else { $env:RSX_DEPTH_CLEAR_REUSE = $mode }
-        & "$dir/test.exe"
-        if ($LASTEXITCODE) { throw 'Clear regression check failed' }
+        foreach ($stencil in @($null, '0')) {
+            if ($null -eq $stencil) { Remove-Item Env:RSX_STENCIL_CLEAR_REUSE -ErrorAction SilentlyContinue }
+            else { $env:RSX_STENCIL_CLEAR_REUSE = $stencil }
+            & "$dir/test.exe"
+            if ($LASTEXITCODE) { throw 'Clear regression check failed' }
+        }
     }
 } finally {
     if ($null -eq $old) { Remove-Item Env:RSX_DEPTH_CLEAR_REUSE -ErrorAction SilentlyContinue }
     else { $env:RSX_DEPTH_CLEAR_REUSE = $old }
+    if ($null -eq $oldStencil) { Remove-Item Env:RSX_STENCIL_CLEAR_REUSE -ErrorAction SilentlyContinue }
+    else { $env:RSX_STENCIL_CLEAR_REUSE = $oldStencil }
     if ($null -eq $oldMask) { Remove-Item Env:RSX_NO_STENCIL_MASK_RT -ErrorAction SilentlyContinue }
     else { $env:RSX_NO_STENCIL_MASK_RT = $oldMask }
 }
