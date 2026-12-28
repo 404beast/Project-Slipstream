@@ -2,6 +2,26 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-28 - Discord status
+
+- **Wish.** Show on Discord that the game is being played.
+- **How.** `src/gt6_discord.cpp` talks to the Discord app on the same PC over its local pipe; no library, no network
+  connection of our own. Sent: the process number, the start time and one of "Starting the game", "My Home", "In the
+  menus", "On the track", "In a race menu". Never names, rooms or addresses. A race is known from the race scope of the
+  same day (`g_spurs_race_scope`), a menu and My Home from the menu cursor's hook (`gt6_kbm_screen`). Without that hook
+  (`GT6_KBM_MOUSE=0`, `GT6_KBM_CURSOR=0`) only the race is known.
+- **Limits.** A state shows once it has lasted 2 s, at most one change in 5 s (Discord drops more than five in 20 s).
+  Without Discord it looks again every 15 s. The loading screen of a race counts as "On the track".
+- **Off switch.** `[game] discord`, F1 > GAME > Discord status (live), the launcher, or `GT6_DISCORD=0`.
+- **Application number.** `kAppId`, public: Discord shows that application's name and icon. `GT6_DISCORD_APP_ID`: another one.
+- **Checked.** `scripts/test/discord_status.py` against a stand-in: an answer in two parts, quick changes, ping, off and
+  on, Discord missing, leaving and refusing. In the game with the same stand-in: menus, My Home, race and pause each
+  gave their text. The real Discord app accepts the number (greeting only).
+- **Not done.** Track and car names: where the game keeps them is not known yet.
+- **Files.** `src/gt6_discord.cpp/.h`, `src/gt6_present.cpp`, `src/gt6_kbm.cpp/.h`, `src/gt6_settings.cpp/.h`,
+  `src/gt6_settings_ui.cpp`, `src/gt6_debug_export.cpp`, `launcher/modern/settings_schema.json`, `CMakeLists.txt`,
+  `README.md`, the test.
+
 ## 2026-12-28 - Launcher: "Preload race pipelines" is no longer greyed out
 
 - **Symptom.** The launcher greyed the setting out for GT6; `launcher_modern.py` failed.

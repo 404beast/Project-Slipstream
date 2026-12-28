@@ -186,6 +186,8 @@
       "settings": [
         {"key": "game.player_name", "label": "Player name", "type": "text", "default": "", "placeholder": "User", "maxlength": 16, "pattern": "^[A-Za-z0-9 ._'-]{0,16}$",
          "help": "Your name in the game: up to 16 letters, digits, spaces or . - _ '"},
+        {"key": "game.discord", "label": "Discord status", "type": "toggle", "default": true,
+         "help": "Show on your Discord profile that you are playing, for how long, and whether you are in the menus or on the track. Never your name or rooms."},
         {"key": "game.skip_movie", "label": "Skip opening movie", "type": "toggle", "default": false,
          "unavailable": true, "unavailable_value": false},
         {"key": "game.looser_chase_camera", "label": "Looser chase camera", "type": "toggle", "default": false,

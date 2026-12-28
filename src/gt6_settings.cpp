@@ -337,7 +337,7 @@ bool known_key(std::string_view section, std::string_view key)
         {"game", "skip_movie"},       {"game", "smooth_colour"},    {"game", "anisotropy"},
         {"game", "looser_chase_camera"}, {"game", "chase_cam_damper"}, {"game", "chase_cam_max_angle"},
         {"game", "unlock_fps"}, {"game", "throttle_linearity"},
-        {"game", "player_name"},
+        {"game", "player_name"}, {"game", "discord"},
         {"audio", "output"},
         {"online", "enabled"}, {"online", "server"}, {"online", "name"}, {"online", "unlock"}, {"online", "voice"},
         {"online", "friends"}, {"online", "blocked"}, {"online", "hide_address"},
@@ -589,6 +589,7 @@ void parse_into(const toml::table& tbl, Gt6Settings& s)
     }
     read_bool(tbl["game"]["skip_movie"], "game.skip_movie", s.skip_movie);
     read_bool(tbl["game"]["smooth_colour"], "game.smooth_colour", s.smooth_colour);
+    read_bool(tbl["game"]["discord"], "game.discord", s.discord);
     if (auto n = tbl["game"]["anisotropy"]) {
         const auto v = n.value<int64_t>();
         if (v && (*v == 1 || *v == 4 || *v == 8 || *v == 16)) s.anisotropy = (int)*v;
@@ -717,6 +718,7 @@ void apply_env(const Gt6Settings& s)
         set_default_env("PAD_SKIP_MOVIE", m && *m ? m : "MovieRoot");
     }
     if (!s.smooth_colour)   set_default_env("RSX_HIGH_PRECISION", "0");
+    if (!s.discord)         set_default_env("GT6_DISCORD", "0");
     snprintf(buf, sizeof buf, "%d", s.anisotropy);
     set_default_env("RSX_ANISO", buf);
     if (s.looser_chase_camera) set_default_env("GT6_PATCH_LOOSER_CHASE_CAMERA", "1");
@@ -822,6 +824,7 @@ void reflect_env(Gt6Settings& s)
     if (const char* e = getenv("PS3_WHEEL_BUTTONS")) s.wheel_buttons = e;
     { const char* e = getenv("PAD_SKIP_MOVIE"); s.skip_movie = e && *e && strcmp(e, "0") != 0; }
     { const char* e = getenv("RSX_HIGH_PRECISION"); s.smooth_colour = !(e && e[0] == '0'); }
+    { const char* e = getenv("GT6_DISCORD"); s.discord = !(e && e[0] == '0'); }
     if (const char* e = getenv("PS3_USER_NAME"); e && gt6_player_name_ok(e)) s.player_name = e;
     if (const char* e = getenv("RSX_ANISO")) { const int a = atoi(e); s.anisotropy = a >= 16 ? 16 : a >= 8 ? 8 : a >= 4 ? 4 : 1; }
     { const char* e = getenv("GT6_PATCH_LOOSER_CHASE_CAMERA"); s.looser_chase_camera = e && e[0] && e[0] != '0'; }
@@ -1070,6 +1073,9 @@ bool gt6_settings_save(const Gt6Settings& s, const std::string& path)
          "# linearity to 1:1 with your input without altering brake, steering, or\n"
          "# wheel pedals. Applies live. [GT6_PATCH_ACCURATE_THROTTLE_LINEARITY]\n"
          "throttle_linearity = " << (s.throttle_linearity ? "true" : "false") << "\n"
+         "# Show on Discord that you are playing, for how long, and whether you are in\n"
+         "# the menus or on the track. Never your name or rooms. [GT6_DISCORD]\n"
+         "discord = " << (s.discord ? "true" : "false") << "\n"
          "# Your name in the game (profile, race results), up to 16 letters, digits,\n"
          "# spaces or . - _ '. Empty: \"User\". Restart to apply. [PS3_USER_NAME]\n"
          "player_name = \"" << s.player_name << "\"\n"

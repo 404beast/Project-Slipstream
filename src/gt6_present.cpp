@@ -34,6 +34,8 @@
 #include "ps3emu/thread_name.h"
 #include "gt6_settings.h"
 #include "gt6_debug_export.h"
+#include "gt6_discord.h"
+#include "gt6_kbm.h"
 #include "slipstream_resources.h"
 #include "slipstream_restart.h"
 #include "gt6_build_info.h"
@@ -827,6 +829,14 @@ static void stall_dump_check(unsigned long long presents_total, bool suspended =
 extern "C" void gt6_start_profview(void);
 extern "C" void gt6_start_settings_ui(void);   /* F1 settings page: gt6_settings_ui.cpp */
 extern "C" void gt6_start_shader_indicator(void);   /* gt6_shaderbusy.cpp */
+extern "C" volatile long g_spurs_race_scope;        /* cellSpurs.c: 1 from a race's loading to the next menu */
+static Gt6DiscordState discord_state(void)
+{
+    const int s = gt6_kbm_screen();
+    if (s == 1) return GT6_DISCORD_HOME;
+    if (g_spurs_race_scope) return s == 2 ? GT6_DISCORD_RACE_MENU : GT6_DISCORD_TRACK;
+    return s ? GT6_DISCORD_MENU : GT6_DISCORD_START;
+}
 extern "C" void gt6_pv_frame(double fifo_total, double pres_total, double pump_total,
                              double vblank_total, double flip_total, double wait_total);
 extern "C" volatile double g_rsx_gpu_ms_last, g_rsx_gpu_ms_sum, g_rsx_gpu_ms_max;
@@ -1058,7 +1068,7 @@ static DWORD WINAPI present_thread(LPVOID)
         f_walk = f_walk_cpu = 0;
         if (++frame_log_n % 30 == 0) fflush(frame_log);
     };
-    if (rsx_ok) { gt6_start_profview(); gt6_start_settings_ui(); gt6_start_shader_indicator(); }
+    if (rsx_ok) { gt6_start_profview(); gt6_start_settings_ui(); gt6_start_shader_indicator(); if (!getenv("PS3_HEADLESS")) gt6_start_discord(discord_state); }
     if (s_startup_ready) {
         if (rsx_ok && !s_rsx_live) {
             rsx_d3d12_backend_prepare_library();

@@ -92,6 +92,7 @@ struct Gt6Settings {
     int chase_cam_max_angle = 35;     /* chase camera max rotation angle, 0..100 (vanilla 30) */
     bool unlock_fps = false;          /* RPCS3 Unlock FPS patch (GT6_PATCH_UNLOCK_FPS, 02.11) */
     bool throttle_linearity = false;  /* RPCS3 Accurate Throttle Linearity patch (GT6_PATCH_ACCURATE_THROTTLE_LINEARITY) */
+    bool discord = true;        /* show on Discord that the game runs (GT6_DISCORD, gt6_discord.cpp) */
     std::string player_name;    /* the PS3 user name the game shows; "" = "User" (PS3_USER_NAME) */
 
     /* [audio] */

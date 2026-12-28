@@ -203,6 +203,9 @@ It opens a window with:
   instead, and then nothing is downloaded.
 - **Settings:** display, graphics, shaders, controls, keyboard keys, wheel,
   audio, gameplay, performance and online play, saved to `gt6_settings.toml`.
+  **Gameplay > Discord status** (also F1 > GAME) shows on your Discord profile
+  that you are playing, for how long, and whether you are in the menus or on
+  the track; never your name or rooms. It is on by default and needs the Discord app.
 - **Build the game:** converts and compiles the game in its own window.
 - **Play:** starts `build\gt6.exe`. Logs go to `logs\`.
 

@@ -321,6 +321,7 @@ add_executable(gt6
     src/gt6_native_eiger.c
     src/gt6_settings.cpp
     src/gt6_online.cpp
+    src/gt6_discord.cpp
     src/gt6_patches.cpp
     src/gt6_controls.cpp
     src/gt6_profview.cpp

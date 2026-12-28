@@ -5,6 +5,7 @@
  * the mouse. Nothing under GT6_KBM=0. */
 void gt6_kbm_start();
 bool gt6_kbm_enabled();
+int gt6_kbm_screen();   /* 0 nothing seen yet, 1 My Home, 2 another menu, 3 no menu */
 
 /* The game's text boxes (gt6_settings_ui.cpp): whether to show them in the
  * picture (GT6_KBM_OSK), and while one is up, the window's typed characters

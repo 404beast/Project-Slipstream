@@ -82,6 +82,7 @@ void rsx_d3d12_set_present_sync(int interval);  /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_dlss_mode(int mode);         /* rsx_d3d12_backend.c */
 void rsx_d3d12_set_contact_shadows(int on);     /* rsx_ao.inc */
 void rsx_d3d12_set_fg_mode(int mode);           /* rsx_d3d12_backend.c */
+void gt6_discord_enable(int on);               /* gt6_discord.cpp */
 void gt6_shader_indicator_enable(int on);      /* gt6_shaderbusy.cpp */
 void gt6_preload_indicator_enable(int on);
 extern void (*g_pad_screen_hook)(const char*);  /* cellPad.c: every file the title opens */
@@ -675,6 +676,13 @@ const std::vector<Item>& items()
           [](const UiSettings& s) { return s.preload_indicator ? 1 : 0; },
           [](UiSettings& s, int v) { s.preload_indicator = v != 0; },
           [](int v) { gt6_preload_indicator_enable(v); } },
+        { L"GAME", L"Discord status",
+          L"Show on your Discord profile that you are playing, for how long, and whether you are in "
+          L"the menus or on the track. Never your name or rooms. Needs the Discord app. Applies live.",
+          "GT6_DISCORD", kOnOff,
+          [](const UiSettings& s) { return s.discord ? 1 : 0; },
+          [](UiSettings& s, int v) { s.discord = v != 0; },
+          [](int v) { gt6_discord_enable(v); } },
         { L"SYSTEM", L"Frame clock",
           L"The vblank the game paces its frames to. 59.94 Hz is the console's (30 fps at "
           L"most). 62.5 Hz allows 31 fps, but a frame that just misses two vblanks drops to 20.",

@@ -1839,6 +1839,13 @@ void snap_install()
     fprintf(stderr, "[kbm] tracing the mouse manager's reads\n");
 }
 
+/* For the Discord status: 0 nothing seen yet, 1 My Home, 2 another menu, 3 no menu. */
+int gt6_kbm_screen()
+{
+    if (!s_menu_hooked || !s_menu_at.load()) return 0;
+    return !in_menu() ? 3 : s_at_home ? 1 : 2;
+}
+
 void gt6_kbm_start()
 {
     s_on = env_on("GT6_KBM", true);
