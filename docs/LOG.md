@@ -2,6 +2,58 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-28 - Fixed: no contact shadows on the cars and in the cockpit
+
+- **Symptom.** Contact shadows showed on the track only: none on a car's bumper, plate recess or wheels, none on
+  the dashboard and the pillars.
+- **Cause.** GT6 draws a scene in two parts and leaves its target in between. The passes ran at that first exit. By then
+  only the track is drawn, and a rough stand-in for each car; the real cars and the cockpit are painted over the shadows.
+- **Fix (`RSX_AO_LATE`, 1; 0 as before).** The track is shaded as before. Before the first car (its shadow map, or
+  without sun its soft shadow on the ground) the depth is kept. After the last solid part, before the first glass, dust or
+  smoke, the passes run again for the pixels whose depth has changed since: cars and cockpit. Where a batch ends in
+  between they run once more, at most three times a scene. On these pixels the shadow is weaker, never below 0.56, or
+  the inside of a tail lamp, deep but bright, goes dark.
+- **Failed attempts.** (1) One pass at the first draw that reads the scene: at Brands Hatch the sky does so after 86
+  draws; grass tufts got dark patches and black specks; an opponent's glass can come before the own cockpit. (2) The
+  shadows of part one laid late: the stand-in is too rough, blocks on the body (0.02 of 255), and no cockpit.
+- **Two faults of the fix, found by the Direct3D checker and by comparing, both mended.** (1) Where GT6 leaves
+  the scene straight for a shadow map, the depth was kept at that map's second draw and the map was not bound again: the rest
+  of it was lost (`D3D12_DBG=1 D3D12_IQ=1`: errors 613, 615, 538; none now). (2) Without antialiasing the passes refreshed the depth
+  copy that the title's dust fades out by, and the dust beside the car changed. They read the depth buffer itself now, which
+  is made readable for it.
+- **Checked (1080p).** Paused, before against after: High Speed Ring at 4x, bumper, plate recess, tyres, pillars, vents and
+  dashboard get shadows, rear window and glass stay clean; Brands Hatch without antialiasing, gravel and dust stay the same. No
+  flicker in 8 s behind the car and in the cockpit. No Direct3D errors, also with `RSX_MV=2`. By eye while driving:
+  behind the car, bumper, cockpit; the garage.
+- **Cost.** GPU 0.24 to 0.42 ms a scene at 4x, 0.18 to 0.41 without antialiasing, most 1.3; before 0.15 to 0.2.
+- **Not checked.** Close traffic, replays, night and rain, 1440p and 4K, 21:9, DLSS.
+- **Found beside it, open.** At Brands Hatch the interior mirror loses its frame and round corners after some 2 minutes in the
+  race. Also with `RSX_AO_LATE=0`, so not from this. Cause unknown.
+- **How to test.** F1, VIDEO, Contact shadows on; look at the bumper and the dashboard. `RSX_AO_LATE=0` for the old way.
+- **Files:** runtime `libs/video/rsx_ao.inc`, `libs/video/rsx_d3d12_backend.c` (`gt6-contact-shadows-cars.patch`);
+  `scripts/test/contact_shadows.py` (now also the pass for new pixels only), `src/gt6_debug_export.cpp`.
+
+## 2026-12-28 - Tried and dropped: bounced light (screen-space global illumination)
+
+- **Idea.** Lit surfaces light what is near them: grass onto a wall, a red car onto the road. Two more passes beside
+  the contact shadows: colour and normals at half size, then 4 rays of 8 steps over the picture within 4 m
+  (after Mayaux, Horizon-Based Indirect Lighting, 2018). Only what is on the screen can give light.
+- **Result: nothing to see, so it is not in the code.** One paused picture, off against on (High Speed Ring, 1080p, 4x):
+  from behind the car +0.05 of 255 on average, in the cockpit +0.03; 0.0% of the values changed by more than 4 in both.
+  Three times as strong: 0.13 and 0.09. Ten times: 0.42 and 0.30, a faint red patch on the road behind the car and
+  still nothing by eye in the cockpit; blocky up close. The pause menu darkens the picture, so the real change is somewhat larger.
+- **Cost.** 0.7 to 0.9 ms of GPU time a scene together with the contact shadows, which take 0.15 to 0.2 alone.
+- **Not tried:** a tunnel, night, other cars and tracks, and how it looks in motion.
+- **Wrong turn, and a fault in the contact shadows.** At first the light missed cars and cockpit altogether. GT6 draws a
+  scene in two parts and leaves its target in between (161 draws, then the glow's target, HUD and the cars' shadow maps,
+  then about 400 more: cars, cockpit, road markings, glass). Our passes run at that first exit. The entry of 2026-12-26
+  says "with everything solid drawn": that is wrong. The cars are in the depth by then, so the ground under them is
+  shaded, but car bodies and the cockpit are painted over the shadows and get none.
+- **Mended since:** next entry up.
+- **Also learnt.** `frame_count` counts batches, not pictures. A picture pair is only comparable in a paused race: GT6
+  adapts its exposure and puts a car back that stands off the track.
+- **Files.** None changed. How to test: nothing to test.
+
 ## 2026-12-28 - Four changes from Project Tourline 5: whole saves, a race freeze, two savings in the SPU runtime
 
 - **Looked at:** upstream `8d6613b5` (0.8.8), 732 commits past our base `b56bb98`. A merge would conflict in most
