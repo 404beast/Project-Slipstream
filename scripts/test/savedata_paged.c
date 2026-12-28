@@ -69,7 +69,8 @@ static void round_trip(const char* dir, uint32_t size, uint32_t seed)
     set.fileBuf = vm_base + BUF;
     for (uint32_t i = 0; i < size; i++) vm_base[BUF + i] = want(i, seed);
     page_out_all();
-    s32 rc = process_file_op(dir, &set);
+    static SavedataStage in_place;   /* off: no staging, the file itself */
+    s32 rc = process_file_op(dir, &set, &in_place);
     printf("write %8u bytes: %d, %d pages brought in\n", size, rc, faults);
     CHECK(rc == (s32)size);
 
@@ -78,7 +79,7 @@ static void round_trip(const char* dir, uint32_t size, uint32_t seed)
     page_out_all();
     set.fileOperation = CELL_SAVEDATA_FILEOP_READ;
     set.fileSize = set.fileBufSize = SIZE;
-    rc = process_file_op(dir, &set);
+    rc = process_file_op(dir, &set, &in_place);
     const int in = faults;
     printf("read  %8u bytes: %d, %d pages brought in\n", size, rc, in);
     CHECK(rc == (s32)size);
