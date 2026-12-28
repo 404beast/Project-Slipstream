@@ -3,6 +3,8 @@
 #include "../../src/gt6_spu_native.c"
 void spurs_share_hold(void) {}   /* the runtime's, not under test here */
 void spurs_share_took(void) {}
+volatile int g_spu_exp;
+int gt6_spu_edge_row(spu_context* c, int fused) { (void)c; (void)fused; return 0; }   /* src/gt6_spu_edge.c: spu_edge_row.py */
 #include "clear.inc"
 int g_spu_ls_watch_n;
 void spu_ls_watch_slow(uint32_t a, int b, const uint8_t* p, uint32_t pc, uint32_t lr) { abort(); }

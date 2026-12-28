@@ -223,7 +223,7 @@ endif()
 # Native replacements hooked into lifted SPU blocks (scripts/spu_native_patch.py).
 # These are always compiled (add_executable below), so their include path must
 # not depend on GT6_ENABLE_SPU: with SPU off they failed on spu_context.h.
-set_source_files_properties(src/gt6_spu_native.c PROPERTIES
+set_source_files_properties(src/gt6_spu_native.c src/gt6_spu_edge.c PROPERTIES
     INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu")
 # The car render job's triangle loop as native code (jump hook at b0196FF40 0xAF88,
 # spu_native_hooks); its AVX2 code is chosen at run time.
@@ -317,6 +317,7 @@ add_executable(gt6
     src/gt6_script_error.cpp
     src/gt6_uifix.cpp
     src/gt6_spu_native.c
+    src/gt6_spu_edge.c
     src/gt6_native_cull.c
     src/gt6_native_eiger.c
     src/gt6_settings.cpp

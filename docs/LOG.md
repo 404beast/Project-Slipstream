@@ -2,6 +2,45 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-28 - Build profile made anew: a little less CPU time, no more frames
+
+- **Why.** `scratch/pgo/gt6.profdata` was from 26 December. Since then the functions that count had changed: in ten hot files
+  10 of the renderer's, 3 of `cellGcmSys.c`'s, 163 of the job manager's no longer fitted it and were built without.
+- **Done.** Counting build, two races at 1080p without antialiasing (London cockpit, Sunday Cup), merged, built: none
+  that no longer fits, 21 unknown. The profile stays out of the repo; a new checkout or an older profile builds as before.
+- **Result.** London cockpit, same sources, four races old, new, new, old: 57.2, 57.0, 56.9, 57.2 fps, so no more frames.
+  CPU time a frame: drawing thread 9.7, 9.1, 9.2, 9.4 ms, SPU lanes 77.1, 74.1, 74.7, 75.7 ms, 3 to 4% less.
+  Sunday Cup race with the final build: 59.6 fps, at the game's limit; picture right, no faults logged.
+- **Note.** The first 40 s on that track cost more than what follows (drawing thread 9 to 10 ms, later 7.5), so races are only
+  comparable over the same stretch.
+
+## 2026-12-28 - Faster: the race picture's two hottest SPU loops written for the PC
+
+- **Symptom.** In the London cockpit race a frame takes 17.6 ms (median, 1080p, no antialiasing), just over the 16.7 ms
+  of 60 FPS. While the drawing waits for the SPU picture jobs (body `0x012F2D00`), two loops take 46% of the SPU
+  samples: LS `0x6700` (edge filter) 30%, LS `0x6E88` (brightness and glow) 16%.
+- **Cause.** Both were the lifted loops as vector code (2026-12-20): the SPU's own schedule, all of its work for every pixel.
+- **Change.** `src/gt6_spu_edge.c` does both rows from the formulas, eight pixels at once.
+  - Edge filter, LS `0x6390`: both of its blends come to nothing where the contrast is at most 34 of 1020 and the edge
+    sum at most 512 of 1008. A cheap look at eight pixels finds that; only the others get the rest. 64% of
+    the groups in London and 79% in the Sunday Cup need no blend. The sums over 16 pixels come from one running sum.
+  - Glow, LS `0x6D00` (new hook in `config/targets.json`): the brightness curve depends on one byte, so it is a table of
+    256 values, worked out at the first row from the numbers in the job's own code.
+  - The lifted code still does it without AVX2 and FMA, in the copy without fused sums, and for rows that overlap or do not fit.
+- **Same picture.** 480 states of both loops taken from two races (London, Sunday Cup): every byte of the local store
+  is the same, none handed back. On made-up rows 10 bytes of 4,000 rows differ, all in the last pixels of a row, where
+  the lifted loop's last pass divides by zero (known, 2026-12-20); the new code holds the value as the SPU does.
+- **Offline, per row.** Edge filter 7.8 -> 2.4-2.8 us, glow 3.9 -> 2.3 us.
+- **In a race.** London cockpit, one race, switched every 5 s, 22 windows: +6.2% +- 1.4 frames per second, SPU time per
+  frame -16.5% +- 0.9.
+  Those windows together: 55.5 -> 58.4 fps, frames over 19.5 ms 19.8 -> 11.7%, median 17.39 -> 16.76 ms (the game's own limit is 16.7).
+- **Not checked.** 4K, a CPU without AVX2, other games of this port.
+- **Tests.** `scripts/test/spu_edge_row.py` (no game files): both against a plain version, one pixel at a time, 12,000 rows.
+  `spu_edge.py`, `spu_startup_clear.py` and `spu_regpromo.py` had not linked since `g_spu_exp` came into `gt6_spu_native.c`; repaired.
+- **How to test.** After an SPU lift run `scripts/spu_native_patch.py` as always (it adds the new hook; needed once now in an
+  existing checkout), then build. `GT6_SPU_EDGE_FAST=0` brings the lifted loops back; `=3` with `SPU_EXP_AB=1 SPURS_LANE_CYC=1` switches in a race.
+- **Files.** `src/gt6_spu_edge.c`, `src/gt6_spu_native.c`, `src/gt6_debug_export.cpp`, `config/targets.json`, `CMakeLists.txt`, the tests.
+
 ## 2026-12-28 - Fixed: the interior mirror loses its frame and round corners
 
 - **Symptom.** In the cockpit the interior mirror loses its black frame and round corners some time into a race, becomes a

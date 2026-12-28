@@ -23,6 +23,8 @@ int gt6_spu_edge_mark(spu_context*, int);
 int gt6_spu_edge_blend(spu_context*, int);
 void spurs_share_hold(void) {}   /* the runtime's, not under test here */
 void spurs_share_took(void) {}
+volatile int g_spu_exp;
+int gt6_spu_edge_row(spu_context* c, int fused) { (void)c; (void)fused; return 0; }   /* src/gt6_spu_edge.c: spu_edge_row.py */
 static uint64_t s = 88172645463325252ull;
 static uint32_t rn(void) { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return (uint32_t)(s >> 16); }
 static spu_context a, b;

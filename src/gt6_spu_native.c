@@ -458,11 +458,11 @@ static int edge_filter_on(void)
     QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f);
     return !((t.QuadPart / (f.QuadPart * 2)) & 1);
 }
+int gt6_spu_edge_row(spu_context* ctx, int fused);
 int gt6_spu_edge_mark(spu_context* ctx, int fused) { (void)ctx; (void)fused; return !edge_filter_on(); }
 int gt6_spu_edge_blend(spu_context* ctx, int fused)
 {
-    (void)fused;
-    if (edge_filter_on()) return 0;
+    if (edge_filter_on()) return gt6_spu_edge_row(ctx, fused);   /* src/gt6_spu_edge.c */
     const uint32_t in = ctx->gpr[7]._u32[0], out = ctx->gpr[3]._u32[0], lines = ctx->gpr[4]._u32[0];
     if (lines > SPU_LS_SIZE / 16u) return 0;
     for (uint32_t i = 0; i < 16u * lines; i += 16u) {
