@@ -69,7 +69,6 @@
         {"key": "video.pipeline_async", "label": "Background pipelines", "type": "toggle", "default": true,
          "help": "Build unexpected driver pipelines on a background worker."},
         {"key": "video.race_preload", "label": "Preload race pipelines", "type": "toggle", "default": true,
-         "unavailable": true, "unavailable_value": false,
          "help": "Prepare learned race pipelines while a race loads."},
         {"key": "video.shader_indicator", "label": "\"Compiling shaders\" notice", "type": "toggle", "default": true,
          "help": "Show a notice over the game while a draw waits on a shader."},

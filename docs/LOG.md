@@ -2,6 +2,12 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-28 - Launcher: "Preload race pipelines" is no longer greyed out
+
+- **Symptom.** The launcher greyed the setting out for GT6; `launcher_modern.py` failed.
+- **Cause.** It works since the race scope labels of the same day, and the launcher's list was not changed with it.
+- **Fix.** `launcher/modern/settings_schema.json`. How to test: `python scripts/test/launcher_modern.py`.
+
 ## 2026-12-28 - README brought up to date
 
 - **Symptom.** The GitHub page listed the bring-up as work still to do, said little about online
