@@ -2,6 +2,15 @@
 
 Newest first. Each entry: symptom, cause, fix, files touched. Failed attempts too.
 
+## 2026-12-28 - README brought up to date
+
+- **Symptom.** The GitHub page listed the bring-up as work still to do, said little about online
+  play and named no known faults.
+- **Fix.** Status is now what works, speed by resolution, known faults and what is untested, taken from
+  this log and the notes for 0.2.1. New: updating, online play (also the Cloudflare service), a roadmap of done, now
+  and next, and which docs are about this port and which were inherited from GT5.
+- **Files.** `README.md`. How to test: read the page on GitHub.
+
 ## 2026-12-28 - Fixed: a race freezes for good after a pause of more than two seconds
 
 - **Symptom.** Four of 24 test runs of this day stood still; three of them in a race, for good but for the 10 s way out

@@ -9,13 +9,14 @@
 
 [![No game files](https://github.com/404beast/Project-Slipstream/actions/workflows/no-game-files.yml/badge.svg)](https://github.com/404beast/Project-Slipstream/actions/workflows/no-game-files.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/404beast/Project-Slipstream?include_prereleases&label=release)](https://github.com/404beast/Project-Slipstream/releases)
 ![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red)
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D6)
 ![Direct3D 12](https://img.shields.io/badge/graphics-Direct3D%2012-555)
 
-**[Install](#install)** · **[Status](#status)** · **[Roadmap](#roadmap)** · **[Building from source](#building-from-source)** · **[Development log](docs/LOG.md)**
+**[Install](#install)** · **[Status](#status)** · **[Online play](#online-play)** · **[Roadmap](#roadmap)** · **[Building from source](#building-from-source)** · **[Development log](docs/LOG.md)**
 
-Project Slipstream aims to bring **Gran Turismo 6** (PS3) to Windows x64 as a
+Project Slipstream brings **Gran Turismo 6** (PS3) to Windows x64 as a
 static recompilation: the game's own PowerPC and SPU code, translated ahead of
 time to native x64 and run with a Direct3D 12 renderer. No emulator runs while
 you play.
@@ -34,7 +35,10 @@ pipeline, runtime patches and renderer. Both are built on
    version 01.00), as an `.iso` or an extracted folder.
 3. Choose **Build the game**. Your PC converts the program on your disc and
    compiles it. This is done once, and again after an update.
-4. Choose **Play**.
+4. Choose **Play**. In the game, **F1** opens the settings.
+
+**Updating:** run the new setup over the old one, then choose **Build the
+game** again. Your saves and settings stay.
 
 **The setup program contains no game**, and neither does this repository. The
 finished `gt6.exe` holds code converted from the disc, so it cannot be shared:
@@ -55,36 +59,76 @@ Windows' Installed apps; it asks before removing saves.
 > **Pre-alpha.** The game starts, its menus work and races can be driven, but
 > expect faults and slowdowns.
 
-- **Target locked:** US disc, title ID **BCUS98296**, disc version 01.00, no
-  update. Details in [docs/TARGET.md](docs/TARGET.md).
-- **Works:** start-up, menus, races, sound, controllers, keyboard and mouse, 21:9.
-- **Online play, experimental:** lobbies and races through servers that players run, never
-  the original ones. Tried between two games on one PC only. See [docs/ONLINE.md](docs/ONLINE.md).
-- **Speed:** about 55-60 frames per second (60 is the game's limit) in most 1080p races
-  measured on a Ryzen 7 5700X with an RTX 3070, about 45-55 at 4K. That build was tuned with a recorded profile that cannot
-  be shared, so a build made by setup may be slower.
-- **Little or not tested:** finishing races, replays, photo mode, online play between
-  two homes, other graphics cards.
+The supported game is the US disc, title ID **BCUS98296**, version 01.00, with
+no update ([docs/TARGET.md](docs/TARGET.md)).
 
-Every step, including failed attempts, is recorded in [docs/LOG.md](docs/LOG.md).
+**What works**
 
-The inherited code now uses this project's names (`gt6.exe`, `slipstream.exe`,
-`gt6_settings.toml`, `GT6_*` switches). "GT5" remains where it is meant: upstream
-credits, measurements and addresses taken from GT5, and GT5-only parts that
-have no GT6 version yet (the launcher's disc and update checks, the GT5 targets).
-The upstream GT5 docs in `docs/` describe upstream behaviour, not this fork's.
+- Start-up, saves, menus, buying and tuning cars, races and sound. 27 tracks
+  have been loaded and driven in short checks.
+- Controllers, and keyboard and mouse, in menus and races.
+- Pictures at 1080p, 1440p and 4K, and 21:9 screens. The port adds sharper
+  textures, sharper car reflections and contact shadows.
+
+**Speed**
+
+60 frames per second is the game's own limit. Measured on a Ryzen 7 5700X with
+an RTX 3070:
+
+| Picture | Frames per second in races |
+|---|---|
+| 1080p | about 55-60 in most |
+| 1440p | about 56-59 (three races) |
+| 4K | about 45-55 |
+
+That build was tuned with a recorded profile that cannot be shared, so a build
+made by setup may be slower.
+
+**Known faults**
+
+- Short pauses while a race loads, longest on the first visit to a track, when
+  its shaders are built. Rarely, a pause of a second or more during a race.
+- Opening Quick Match can show a message about free disk space. It does not mean
+  your disk is full, and Quick Match goes on.
+- Some fixed 16:9 pages have black sides on a 21:9 screen.
+- DLSS and frame generation do not work in this game yet. The launcher greys out
+  options that do nothing yet.
+
+**Little or not tested**
+
+Steering wheels, finishing races, replays, photo mode, long sessions, online play between two
+homes, and graphics cards other than the one above.
+
+Changes in each version are on the
+[Releases page](https://github.com/404beast/Project-Slipstream/releases). `main`
+can be ahead of the latest release. Every step, including failed attempts, is
+in the [development log](docs/LOG.md).
+
+## Online play
+
+**Experimental, and off by default.** Lobbies, Quick Match and chat work
+through the game's own menus, and races go directly between the players' PCs. A
+server only signs players in and lists the rooms. The original servers are never
+contacted.
+
+- **Join:** you need the address of a server that somebody runs. There is no
+  official public one. Enter it in the launcher under **Settings > Online**.
+- **Host:** run the small server that comes with the port, or put the public
+  lobby service on a free Cloudflare account.
+
+So far it has only been tried between two games on one PC, and voice chat has not
+been tried with real speech. Read
+[docs/ONLINE.md](docs/ONLINE.md) first: it explains what other players and
+the host can see, and which connections are encrypted.
 
 ## Roadmap
 
-1. **Prove the toolchain:** build tools, pinned runtime, game-free tests.
-2. **Bring up GT6:** decrypt your own executable, lift PPU code, extract and
-   lift SPU images, boot to `main()`, then graphics, audio and input.
-3. **Stabilise**, then **optimise for PC**: shader and pipeline caching, SPU
-   hot paths, threading, frame pacing, byte-swap overhead.
-4. **Multiplayer, begun:** peer-to-peer races through the game's own menus and
-   race networking, kept behind a small interface. It will never contact the
-   original servers; compatible replacements run by players or the community are
-   allowed.
+1. **Done:** the toolchain, and bringing the game up: start-up, picture, sound,
+   input, saves and races.
+2. **Now:** finding and fixing faults, steadier and faster races, shorter
+   pauses.
+3. **Next:** online play tested between homes and with more players, wheels
+   tested, DLSS made to work.
 
 ## Building from source
 
@@ -96,6 +140,8 @@ expects them):
 - LLVM 18+ (`clang-cl`)
 - CMake 3.20+ and Ninja
 - Git, and Python 3.10+ (3.11+ for `scripts/release/clean_build.py`)
+
+Players do not need these: the launcher's **Build the game** fetches its own tools.
 
 Then:
 
@@ -123,6 +169,13 @@ The setup program is made by `.github/workflows/release.yml` when a tag
 `scripts/release/stage_installer.py`, which refuses game files and firmware,
 and packs them with `packaging/installer/slipstream.iss` (Inno Setup 6).
 
+Much of the engine comes from the GT5 port. Where "GT5" or "Prologue" still
+appears, it means those games: `CHANGELOG.md`, `ROADMAP.md` and many files in `docs/`
+were inherited and describe them. For this port, read
+[LOG.md](docs/LOG.md), [ARCHITECTURE.md](docs/ARCHITECTURE.md),
+[DEV_SETUP.md](docs/DEV_SETUP.md), [TARGET.md](docs/TARGET.md) and
+[ONLINE.md](docs/ONLINE.md).
+
 ## Launcher
 
 **`slipstream-launcher.exe`**, a single program with nothing to install
@@ -149,7 +202,7 @@ It opens a window with:
   copy and deletes it. You can choose your own `EMAIN.ELF` or `rpcs3.exe`
   instead, and then nothing is downloaded.
 - **Settings:** display, graphics, shaders, controls, keyboard keys, wheel,
-  audio, gameplay and performance, saved to `gt6_settings.toml`.
+  audio, gameplay, performance and online play, saved to `gt6_settings.toml`.
 - **Build the game:** converts and compiles the game in its own window.
 - **Play:** starts `build\gt6.exe`. Logs go to `logs\`.
 
